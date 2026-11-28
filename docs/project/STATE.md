@@ -1,6 +1,101 @@
 # Current state
 
-## Current state — 2026-11-27 (session 84)
+## Current state — 2026-11-28 (session 85)
+
+**THE ctlblk STORE OFFSET IS SETTLED (`st.a.d r17, #N` is word N, 0-based), the
+reason session 84's trace read zero is found (a GPU reset MEMSETS the control
+block), and the trace instrument is RECOVERED.**  HANDOFF-84 §0b's TWELFTH PART
+was one boot; it answered the offset question and exposed a measurement trap
+that had been hiding the instrument's correctness.
+
+* **`#N` is word N (0-based).**  A probe (`UK_STORE_PROBE=1`) writes the proven
+  TICKLOG store verbatim at `#0x37` (`0x22222222`), the same form at `#0x3e`
+  (`0x12345678`), and a `0x5a5a5a5a` stamp at `#0x3d`.  Read mid-hang with the
+  fault cleared, every store landed at its immediate's word and the neighbours
+  stayed 0.  This matches the offline emulator's `[moe]` model
+  (`base + off*4`) and the live `0x22222222` at word 0x37.  `ISA.md:1484`'s
+  "base + 4·(i+1)" is the **non-`moe`, repeated** form; every store here carries
+  `[moe]`, so the 1-based rule does not apply.  **Do not write `#(W−1)`.**
+  Trap 443.
+* **A GPU reset memsets the control block — that is why session 84 read 0.**
+  `fw_start(first=false)`, the path every render reset takes, does
+  `memset(fw.data.cpu, 0, …)` and rebuilds (`pvrsgx_fw.c:766`); the ta3dctl block
+  is in that arena.  Measured with the probe: the `do_ta` stamp `0x3d` is present
+  through the whole stalled job (`gen 0`) and **gone after the reset**
+  (`gen 1`); the `event`-entry stamps survive because the event entry re-runs on
+  the post-reset init pass.  Session 84 read 0x3d/0x3e after the render, i.e.
+  after the reset, so it read a zeroed arena.  **A ctlblk instrument must be read
+  MID-HANG, before the reset, or it reads the wipe.**
+* **The trace instrument works.**  `UK_ADDRLOG=1 UK_ADDRLOG_REG=0x21c`, read
+  mid-hang with the fault cleared, gives word `0x3d = 0x21c` (the register) and
+  `0x3e = 0x0c805000` (the value written to `TE_PSGREGION_BASE`), and that equals
+  the live `cmd[0x258]` — the TA_TE write is faithful to the command.  Session
+  84's "the trace could not be validated" is **withdrawn as an instrument
+  failure**; it was a read-timing error.
+* **Production byte-identical, reverts proven.**  Rebuilding `kick18ccb`'s recipe
+  reproduces `d4087521…`; the SGX545 golden `83b5b0a7…` and `test_emu.py` pass
+  with the flags on.  Firmware reverted to `kick18ccb` and named by dmesg.
+* **The render wall is UNCHANGED** (session 82's MTE state emit) and the page
+  fault still bounds the job at `[0x401000, 0x406000)`; the next step is the
+  `do_ta`-site trace of the address the TA computes before its first `stad`, now
+  that the instrument and its read phase are known good.
+
+**Continuation in the same session — the wall re-confirmed on a clean 2 s window,
+two instrument flaws found, and a 540-vs-545 program lead (traps 444–446).**
+
+* **The wall, re-confirmed with a validated instrument on the full window.**
+  `UK_CCBTRACE=1`, fresh boot, page fault cleared (`SGXGEN_MAP_AT=0x400000
+  MAP_SIZE=0x6000`; dmesg shows the job running the full 2.04 s), read mid-hang at
+  `gen 0`: `do_ta` count **1**, `cmd+0x04 = 0x71` (`BASE | FIRST_KICK |
+  INVAL_USE`), `cmd+0x58` ready **1**.  `do_ta` runs once, reads the command, kicks
+  the TA, and no `ta_finished` follows — session 81 reproduced cleanly.  So the
+  VDM still waits for the MTE state emit and the state-copy USSE task never
+  delivers it.
+* **`UK_STAGELOG` is clobbered by `kick` re-entry (trap 444).**  `ta_finished`
+  ends `ba kick`, and `kick` runs `stage(100)` first, so word 0x3e reads 100
+  whatever `do_ta` stamped — reading it as "do_ta never ran" is wrong.  Use
+  `UK_CCBTRACE`'s monotonic count (0x35).  The `stage()` docstring (and its false
+  1-based note) is corrected in place.
+* **The concrete untested lead: the vendor's compiled 540 state-copy program
+  (trap 446).**  SGX540 rev-120 defines `FIX_HW_BRN_27330` (`sgxerrata.h`, the
+  `#if defined(SGX540)` rev-120 block), so the 540 runs a *different*
+  `pds_mte_state_copy` — `{07030203 87040000 90000004 07070203 17000CE0 070B0305
+  AF000000}` (unconditional `doutd`, `mov32 temp_USE2, USE2`, `doutu USE0, USE1,
+  temp_USE2`) — not our 545-derived `tst;bra;doutd;tst;bra;doutd;doutu`.  The
+  `mov32` exists because BRN 27330 says **PDS bank 1 cannot be a source**.  The
+  session-82 "client byte-identical to the DDK capture" proof is against a
+  **CE5300 = 545** capture.  Client-only, never submitted; the next experiment
+  (build it as `SGXGEN_STATE_VEND540`, read the TE wake) — a long shot, since
+  session 82 showed no-DOUTD and bare-HALT both stall.
+* **Open-stack direction confirmed by the operator** (over re-enabling the closed
+  stack): compatibility — the closed 2014 Amber Mesa needs catacomb/apps patched
+  per device; the open stack does not, and leaves room to improve performance.
+
+**Second continuation — the vendor's 540-compiled state-copy program is EXCLUDED;
+the remaining class is task ADMISSION (trap 446 closed, DECISIONS §131).**
+
+* **Built and measured the last unsubmitted program-content difference.**
+  `SGXGEN_STATE_VEND540` emits the vendor's compiled 540 `pds_mte_state_copy`
+  verbatim (`07030203 87040000 90000004 07070203 17000CE0 070B0305 AF000000` —
+  unconditional `doutd` from DS1 row 0x18, `mov32 ds1[0x30]=ds0[6]`, `doutu
+  DS0[4..5], DS1[0x18]`), state block still in ds0[0..5], segment grown to the
+  vendor's 4 rows.  Clean boot, fault cleared, one render: **`CLKGATESTATUS
+  0x001800f0` (TE asleep), `DPM_PAGE_STATUS 0`, `job timed out` — field-for-field
+  the baseline.**  The record's info word `0x12022403` proves it was submitted.
+  So the **program body is not the wall**.
+* **Two static checks, both clean:** our clear record's info word is
+  `0x0e022403` byte-identical to the DDK capture; `SEC_EXEC` (b16) is
+  legitimately 0 because the SGX540 defines
+  `SGX_FEATURE_SECONDARY_REQUIRES_USE_KICK` (`sgxfeaturedefs.h:263`).
+* **Narrowed to one question:** with `do_ta` confirmed running, the program body
+  excluded and the record clean, the open question is **whether a USE
+  (vertex-pipe) task is ever admitted for the VDM's state record**.  The
+  `USE*_SERV_VERTEX` counters read EMPTY through the hang but also under
+  `NO_STATE` (TE wakes), so they are not that observable (trap 430).  The next
+  experiment needs a µkernel- or driver-side observable of **task admission**,
+  not another client program.
+
+## Previous state — 2026-11-27 (session 84)
 
 **THE PAGE FAULT'S WRITER IS BOUNDED AND IS NOT A CLIENT FIELD: it writes a
 fixed 5 pages (20 KiB) at general-heap base + 4 MiB, and every candidate

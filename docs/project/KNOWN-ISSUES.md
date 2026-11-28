@@ -5400,6 +5400,168 @@ report 121 §3/§11/§12.
         `sgx540_ukernel.bin.stagetrace-unvalidated`.  No media write, no flash.
         (Session 84; capture "SESSION 84 TWELFTH PART".)
 
+443. **`st.a.d r17, #N` addresses control-block word N (0-based) — the offset is
+        NOT the reason session 84's ctlblk instruments read 0.**  The session-84
+        twelfth part left the offset open (`ISA.md:1484` says 1-based, the working
+        TICKLOG site says 0-based) and treated it as blocking every ctlblk store.
+        It is not: the store form works, and the zeros had two other causes, both
+        measured this session.
+
+        **The offset, settled by the prescribed one-boot experiment.**  A probe
+        build (`UK_STORE_PROBE=1`) writes the proven TICKLOG store verbatim
+        (`limm r4, #0x22222222` + `st.a.d r17, #0x37`) AND the same form at `#0x3e`
+        with `0x12345678`, then (a second copy) at the `event` entry, and (a third)
+        a `0x5a5a5a5a` stamp at the `do_ta` entry on `#0x3d`.  Read mid-hang with
+        the fault cleared (`SGXGEN_MAP_AT=0x400000 MAP_SIZE=0x6000`), one clean
+        boot:
+
+        | word | value | written by |
+        |---|---|---|
+        | `0x37` | `0x22222222` | `#0x37` (control) |
+        | `0x3d` | `0x5a5a5a5a` | `#0x3d` (do_ta stamp) |
+        | `0x3e` | `0x12345678` | `#0x3e` (the question) |
+        | `0x3f` | `0` | untouched |
+
+        So **`#N` is word N, 0-based** — every store landed at its immediate's
+        word, and the neighbours stayed 0.  This matches the offline emulator's
+        `[moe]` model (`base + off*4`, `tools/ukernel/emu.py:addrs`) and the live
+        `0x22222222` at word `0x37`.  `ISA.md:1484-1486`'s "base + 4·(i+1)" is the
+        **non-`moe`, repeated** form (`#0`/`#2` read words 1 and 3); every st in
+        this µkernel carries `[moe]`, so the 1-based rule does not apply here.
+        **Do not write `#(W−1)`** — that was session 84 hypothesis (2) and it
+        targets the wrong word.
+
+        **Why session 84's six deploys read 0 — a GPU reset memsets the control
+        block.**  `fw_start(first=false)` (the path every render reset takes) does
+        `memset(sdev->fw.data.cpu, 0, …)` and rebuilds the image
+        (`drm/powervr_sgx/pvrsgx_fw.c:766`).  The ta3dctl block lives in that data
+        arena, so **every word an instrument wrote is wiped by the reset that ends
+        the render it measured**.  Measured with the probe build: the `do_ta` stamp
+        `0x3d = 0x5a5a5a5a` is present at 0.9 s / 1.3 s / 1.8 s into the stalled
+        job (`gen 0`) and **gone after the reset** (`gen 1`, word 0).  The
+        `event`-entry stamps survive only because the event entry re-runs on the
+        post-reset init pass.  Session 84 read 0x3d/0x3e **after** the render, i.e.
+        after the reset, so it read a freshly zeroed arena — not a broken store.
+        **A ctlblk instrument must be read MID-HANG, before the reset, or it reads
+        the wipe; and a `do_ta`-site trace must be caught in the same pass.**
+
+        **The instrument is recovered.**  Rebuilt `UK_ADDRLOG=1
+        UK_ADDRLOG_REG=0x21c` and read it mid-hang with the fault cleared: word
+        0x3d = `0x0000021c` (the register), word 0x3e = `0x0c805000` (the value
+        written to `TE_PSGREGION_BASE`).  Both are correct and the value equals the
+        live `cmd[0x258]` (`0x0c805000`, parsed by word index), so the TA_TE write
+        is faithful to the command — no defect there.  So session 84's "the trace
+        instrument could not be validated" is **withdrawn as an instrument
+        failure**: it was a read-timing error, and the trace works when read
+         mid-hang.  (Session 85; capture "SESSION 85"; probe firmware
+         `storeprobe`/`storeprobe3`/`storeprobe4`, trace `addr21c85`; production
+         `kick18ccb` `d4087521…` reverted and proven.)
+
+444. **`UK_STAGELOG` is clobbered by `kick` re-entry — "last wins" on word 0x3e
+        does not name the furthest point, and a stage reading of 100 means the
+        `kick` entry ran LAST, not that `do_ta` was never entered.**  The stage
+        trace (`stage(n)` writes n to word 0x3e, "last stamp wins, so the word
+        names the FURTHEST point reached") is wrong for a `do_ta` milestone,
+        because `ta_finished` ends with `ba kick` (ukernel.py, the deferred-kick
+        relaunch) and `kick` runs `stage(100)` first.  So after any TA that
+        finishes, word 0x3e reads **100** whatever `do_ta` stamped, and `do_ta`'s
+        1-6 are overwritten.  Measured this session: a stage build read 0x3e =
+        `0x64` mid-hang while `SC_TAFLIGHT 0x36 = 1`, `SC_INFLIGHT 0x14` = the RT
+        entry and `SC_RTENTRY 0x34` = the RT entry were all set — i.e. `do_ta` HAD
+        run and set them, and the 100 was a later `kick`.  **Do not read a stage
+        word as "how far do_ta got"; use `UK_CCBTRACE`'s monotonic `do_ta` count
+        (word 0x35) instead** (one writer, counts up, cannot be overwritten).
+        (Session 85; firmware `stage85` `3a203bfa…`.)
+
+445. **Confirmed on a full 2 s fault-cleared window with a validated instrument:
+        `do_ta` runs ONCE, reads the command, kicks the TA, and the TA never
+        finishes — the session-81/82 wall, unchanged.**  `UK_CCBTRACE=1` (the
+        monotonic counter, not the stage word) on a fresh boot with the page fault
+        cleared (`SGXGEN_MAP_AT=0x400000 MAP_SIZE=0x6000`, so the job runs its
+        full ~2 s) reads mid-hang, `gen 0` (live, not post-reset):
+
+        | word | value | meaning |
+        |---|---|---|
+        | 0x35 `do_ta` count | **1** | entered once, never re-entered |
+        | 0x38 `cmd+0x04` | **`0x71`** | `BASE 0x60 \| FIRST_KICK 1 \| INVAL_USE 0x10` |
+        | 0x39 `cmd+0x58` ready | **1** | the µkernel read the command after the host wrote it |
+
+        So the host-kick path is clean and the TA is kicked once, and no
+        `ta_finished` follows (the count would rise / the flags word would change if
+        it did).  This reproduces session 81 exactly, now on the fault-cleared
+        window rather than the 0.07 s fault window, and with the stage-word
+        artefact (trap 444) removed.  `USE0_SERV_VERTEX` and `USE1_SERV_VERTEX`
+        also stay `0x00010000` (EMPTY) right through the hang while
+        `USE0_SERV_EVENT` climbs — the vertex pipe, where the state-copy task runs,
+        services nothing — but per session 82 the counter reads EMPTY even under
+        `NO_STATE` (where the TE wakes), so it is not a valid observable for
+        VDM-dispatched tasks and proves nothing either way (trap 430).
+        **The wall stands: the VDM waits for the MTE state emit and the state-copy
+        USSE task never delivers it.**  (Session 85; firmware `ccb85`
+        `a9996b82…`; production `kick18ccb` reverted and proven.)
+
+446. **The SGX540 rev-120 defines `FIX_HW_BRN_27330`, which forces a DIFFERENT
+        compiled state-copy / aux-vtx PDS program than the 545-derived one we
+        emit — the "client stream is byte-identical to the DDK capture" proof is
+        against a CE5300 (545) capture, so this is the one program-content
+        difference never submitted.**  Two facts pin it:
+
+        * `eurasia/hwdefs/sgxerrata.h`'s `#if defined(SGX540)` block (opened at
+          line 851), `#if SGX_CORE_REV == 120` branch (line 951), defines
+          **`FIX_HW_BRN_27330`** (line 969).  So the `#else` branch of every PDS
+          codegen that guards on it is the one our core takes.
+        * The compiled 540 program is
+          `eurasia/eurasiacon/binary2_540_omap4430_android_release/target/
+          intermediates/pds_mte_state_copy/pds_mte_state_copy.h`:
+          `{…16 data words…, 0x07030203, 0x87040000, 0x90000004, 0x07070203,
+          0x17000CE0, 0x070B0305, 0xAF000000}`, `DATA_SEGMENT_SIZE 64`.  Decoded
+          it is **`movs doutd` (UNCONDITIONAL, no `tst`/`bra`), `tst DMA2; bra`,
+          `movs doutd`, `mov32 temp_USE2, USE2`, `movs doutu, USE0, USE1,
+          temp_USE2`, `halt`** — versus ours,
+          `tst ds0[0]; bra; doutd ds0[0..1]; tst ds0[2]; bra; doutd ds0[2..3];
+          doutu ds0[4..5]; halt`.  The `mov32 temp_USE2, USE2` exists because
+          BRN 27330/25339 say **PDS bank 1 cannot be a source** (the assembler
+          errors "can't be assigned to a bank", `codegen/pdsasm/main.c:1177-1199`),
+          so USE2 (a DS1 value) must be copied to a DS0 temp before the DOUTU
+          can read it.
+
+        **Not yet submitted.**  Our `state_block()` (`tools/gen/sgxgen.c:1357`)
+         emits the 545 form and only ever writes DS0, so it does not violate the
+         bank rule, but it is *not* the program the vendor's 540 build runs.  The
+         catch to respect: session 82 measured that dropping the DOUTD entirely
+         still stalls, and a bare-HALT program stalls too, so a program-content
+         change is a long shot — but it is the one thing named as "never
+         submitted" and it is client-only (no reboot).  Build it as an env-gated
+         variant (e.g. `SGXGEN_STATE_VEND540`) with the vendor's exact 7 code
+         words and our DMA source / USE address, and read the TE wake
+         (`CLKGATESTATUS` b3) and `DPM_PAGE_STATUS` mid-hang, fault cleared.
+         (Session 85, static only — no boot spent on it.)
+
+        **EXCLUDED BY MEASUREMENT (session 85, same session).**  Built exactly
+        that variant — `SGXGEN_STATE_VEND540` emits the vendor's 7 compiled words
+        verbatim (`07030203 87040000 90000004 07070203 17000CE0 070B0305
+        AF000000`) with the state block still DMA'd into ds0[0..5] and the
+        segment grown to the vendor's 4 rows (64 B) so the `mov32`'s ds0[6] read
+        lands inside it.  Clean boot (`resets 0`), page fault cleared, one render:
+        **`CLKGATESTATUS 0x001800f0` (TE asleep), `DPM_PAGE_STATUS 0`,
+        `EVENT_STATUS 0x20000000` (MADD b26), `0/1 frames right`**, and the job
+        ends `job timed out (… events 0x20000000/0x00000010)` — field-for-field
+        the baseline.  The submission is proven (the state record's info word is
+        `0x12022403` in the dump — rows 4 from the grown segment — not the
+        baseline's `0x0e022403`).  So the vendor's own 540-compiled state-copy
+        program does **not** wake the TE either: the program *body* is excluded,
+        and the remaining class is the task's **admission** to the USE pipe (the
+        PDS→USE dispatch), not the program it would run.  **Do not re-run this
+        variant.**  (Session 85; tool `/tmp/frame-vend540` `eed54ce1…`;
+        client-only — firmware and module unchanged and proven.)
+
+        **A related static check that came out clean:** our clear state record's
+        info word is `0x0e022403`, **byte-identical to the DDK capture**, and the
+        record's `SEC_EXEC` (b16) is legitimately 0 because the SGX540 defines
+        `SGX_FEATURE_SECONDARY_REQUIRES_USE_KICK` (`sgxfeaturedefs.h:263`) — the
+        hardware infers the secondary exec from the USE kick, so 0 is correct, not
+        a missing bit.  So the record encoding is not the problem either.
+
 ## 3. Corrections to older reports
 
 These corrections are preserved deliberately. Each is newer than the text it

@@ -861,6 +861,45 @@ flasher can replace at every point:
     store of `0x12345678` to `#0x3e`, then read words 0x37/0x3d/0x3e/0x3f by
     index; the three outcomes are in HANDOFF §0b's TWELFTH PART block.  **Do not
     build another ctlblk instrument until that is settled.**
+    (a4i) **THE OFFSET IS SETTLED (word N, 0-based), the trace zeros are
+    EXPLAINED (a GPU reset memsets the block), and the instrument is RECOVERED
+    (session 85).**  `UK_STORE_PROBE=1` wrote the proven TICKLOG store verbatim
+    at `#0x37` (`0x22222222`), the same form at `#0x3e` (`0x12345678`) and a
+    `0x5a5a5a5a` stamp at `#0x3d`; read mid-hang with the fault cleared, every
+    store landed at its immediate's word and the neighbours stayed 0 — so
+    **`st.a.d r17, #N` is word N (0-based)**, matching the emulator's `[moe]`
+    model.  `ISA.md:1484`'s 1-based rule is the non-`moe`, repeated form, which
+    this µkernel never emits; **do not write `#(W−1)`**.  Session 84's six zeros
+    were a **read-timing** error: `fw_start(first=false)` memsets the firmware
+    data arena (`pvrsgx_fw.c:766`), so the reset that ends every render wipes the
+    control block — the `do_ta` stamp is present through the hang (`gen 0`) and
+    gone after the reset (`gen 1`), while the `event`-entry stamps survive
+    because that entry re-runs on the init pass.  **Read a ctlblk instrument
+    MID-HANG, before the reset.**  The recovered `UK_ADDRLOG=0x21c` read
+    `0x3d=0x21c`, `0x3e=0x0c805000` mid-hang, and that equals the live
+    `cmd[0x258]`, so the TA_TE write is faithful.  Trap 443; DECISIONS §129;
+    capture "SESSION 85".  **Next: the `do_ta`-site trace of the address the TA
+    computes before its first `stad`, fault cleared, read mid-hang — the
+    instrument now works.**  Production byte-identical (`d4087521…`), SGX545
+    golden intact, firmware reverted and proven.
+    (a4j) **THE STATE-COPY PROGRAM BODY IS EXCLUDED; THE WALL REDUCES TO TASK
+    ADMISSION (session 85, measured).**  The vendor's own SGX540 rev-120
+    compiled `pds_mte_state_copy` — forced by `FIX_HW_BRN_27330` and different
+    from our 545-derived one — was built verbatim as `SGXGEN_STATE_VEND540`
+    (`{07030203 87040000 90000004 07070203 17000CE0 070B0305 AF000000}`) and
+    submitted on a clean boot with the fault cleared: **the TE still does not
+    wake** (`CLKGATESTATUS 0x001800f0`, `DPM_PAGE_STATUS 0`, `job timed out` —
+    field-for-field the baseline; the info word `0x12022403` proves submission).
+    The session also re-confirmed the wall with `UK_CCBTRACE` on a full 2 s
+    window (`do_ta` count 1, `cmd+0x04 = 0x71`, no `ta_finished`) and found that
+    `UK_STAGELOG`'s stage word is clobbered by `kick` re-entry (trap 444).  Two
+    static checks came out clean: our clear record's info word is `0x0e022403`
+    (byte-identical to the DDK capture) and `SEC_EXEC` (b16) is legitimately 0
+    (`SGX_FEATURE_SECONDARY_REQUIRES_USE_KICK`).  **Next, and the one question
+    the wall now reduces to: does the VDM's state record ever get its USE
+    (vertex-pipe) task ADMITTED?** — a µkernel instrument of task admission, read
+    mid-hang.  Traps 443/444/445/446; DECISIONS §129/§130/§131.  **Do not vary
+    the state-copy program again.**
     (a2) a
     heavy-redraw/frame-latency measurement (now meaningful — the TILER pressure
     is gone) and trap 350; (b) attach the CPU supply or confirm 1.35 V for all OPPs and settle the

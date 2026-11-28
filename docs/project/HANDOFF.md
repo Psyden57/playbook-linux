@@ -1,83 +1,48 @@
-# Handoff — session 84 (absolute) → session 85
+# Handoff — session 85 (absolute) → session 86
 
 Self-contained.  **A paste-ready kickoff prompt is at the end (§6).**
 Numbering: the reports call the Linux-era sessions "session 1…N", i.e. absolute
-`N+6` — this handoff is for **absolute 85 = Linux-era 79**, written at the
-session-84 close.  See `docs/sessions/NUMBERING.md`.
+`N+6` — this handoff is for **absolute 86 = Linux-era 80**, written at the
+session-85 close.  See `docs/sessions/NUMBERING.md`.
 
-> **SESSION 84 RESULT: the page fault's writer is BOUNDED and is NOT a client
-> field.**  The writer covers **`[0x401000, 0x406000)` — 5 pages, 20 KiB, at
-> general-heap base (`0x1000`) + 4 MiB** — and it is a **sequential forward**
-> write.  Measured on three clean boots by mapping growing ranges at
-> `0x400000`: 4/8/16 KiB land the fault at the range **top**
-> (`0x402000`/`0x404000`/`0x405000`), and **24 KiB clears it** and reverts the
-> job to `job timed out (… events 0x20000000/0x00000010)` — the session-79
-> signature.  **The footprint does not move with the client**: surface
-> `64x64`/`256x256`/`512x512`, `-k 1`/`-k 2`, `NO_PRIM` and `NO_DRAW` all leave
-> it at `0x00401000`, so `pages`, `tail_pointers_size`, `mt_bytes`,
-> `MTRegionArraySize`, region sizes and strides are **ruled out** as the base.
-> `SGXGEN_NO_STATE` alone moves the write to `0x0dc00000` = `PDS_EXEC_BASE`
-> exactly, so the base is picked from two field classes and the defect is the
-> **offset**.  **The render wall is unchanged** (session 82's MTE state emit).
-> Trap 433; DECISIONS §125; capture "SESSION 84"; tool `/tmp/frame-mapto2`
-> `f6b5c81a…`.
+> **SESSION 85 RESULT: the ctlblk store offset is SETTLED (`st.a.d r17, #N` is
+> word N, 0-based), the reason session 84's trace read zero is FOUND (a GPU reset
+> MEMSETS the control block), and the trace instrument is RECOVERED.**
+> `UK_STORE_PROBE=1` wrote the proven TICKLOG store verbatim at `#0x37`
+> (`0x22222222`), the same form at `#0x3e` (`0x12345678`) and a `0x5a5a5a5a`
+> stamp at `#0x3d`; read MID-HANG with the fault cleared, every store landed at
+> its immediate's word and the neighbours stayed 0.  `ISA.md:1484`'s 1-based rule
+> is the **non-`moe`, repeated** form; every store here carries `[moe]`, so the
+> 0-based rule applies — **do not write `#(W−1)`**.  The zeros: `fw_start(
+> first=false)` does `memset(fw.data.cpu, 0, …)` (`pvrsgx_fw.c:766`) and the
+> ta3dctl block is in that arena, so the reset that ends every render WIPES it —
+> the `do_ta` stamp is present through the hang (`gen 0`) and gone after the reset
+> (`gen 1`), while `event`-entry stamps survive (that entry re-runs on the init
+> pass).  **Read a ctlblk instrument MID-HANG, before the reset.**  Trap 443;
+> DECISIONS §129; capture "SESSION 85".
 
-> **The instrument had to be fixed first, and that cost no boot.**  Session 83's
-> `SGXGEN_MAP_AT`/`SGXGEN_MAP_SIZE` did **not** add coverage — `bo_alloc`
-> **relocated the tool's own next general allocation**, so every point mapped the
-> target *and* unmapped the baseline region, and the three smallest prescribed
-> sizes were the identical configuration (it only ever grows a size).  Found with
-> `-n 0` (setup only, no render).  Rebuilt as `map_extra_range()`: the layout
-> stays the baseline's and the tool announces `sgxgen: cover <addr> +<len>`.
-> **Consequence: session 83's second fault (`0x0001f000`, requestor `0x0002`)
-> does not reproduce** — it was that tool's unmapped baseline ring, not a second
-> writer, and trap 432's "two different blocks write into the heap" reading is
-> withdrawn.
+> **The instrument is recovered.**  `UK_ADDRLOG=1 UK_ADDRLOG_REG=0x21c`, read
+> mid-hang with the fault cleared, gives word `0x3d = 0x21c` and
+> `0x3e = 0x0c805000` (the value written to `TE_PSGREGION_BASE`), and that equals
+> the live `cmd[0x258]`.  So the TA_TE write is faithful to the command, and
+> session 84's "the trace could not be validated" is **withdrawn as an instrument
+> failure** — it was a read-timing error.  Production is byte-identical
+> (`d4087521…`), SGX545 golden intact, firmware reverted and proven.
 
-> **SESSION 83 RESULT (2): a REAL 545-shaped port bug was found in the vendor
-> source and fixed, and the render's failure MOVED.**  `EUR_CR_DMS_CTRL`'s
-> `MAX_NUM_VERTEX_PARTITIONS` is per-core — shift 27 / 5 bits on the SGX545,
-> shift **25** / **3** bits on the SGX540 — and the port sent `10 << 27`
-> (`0x50000000`) for every core, i.e. **zero vertex partitions** here.  The pixel
-> half was missing too (render details +0x6c, which the µkernel ORs in at the
-> 3D/SPM, was inside a private pad).  Both are now per-core fields (SGX540
-> `4<<25`/`6<<22`; SGX545 bytes unchanged).  **The failure changed from a silent
-> 2 s `job timed out` to, 3/3, `job page fault at 0x00401000 (BIF status
-> 0x0000e000, requestor 0x2000, write)`** — a WRITE at 4 MiB + 4 KiB, the shape
-> of a relative address used absolutely, in no mapped heap.  The frame still
-> fails.  Trap 431; DECISIONS §124; capture "SESSION 83 CONTINUATION";
-> module `21833840…` (revert `.pre-dms540` `92e14ad4…`).
+> **SESSION 84 RESULT (context): the page fault's writer is BOUNDED and is NOT a
+> client field.**  It writes `[0x401000, 0x406000)` — 5 pages, 20 KiB, at
+> general-heap base (`0x1000`) + 4 MiB — sequentially forward, and is invariant to
+> surface size, kick count, the draw and the primitives.  `SGXGEN_NO_STATE` alone
+> moves it to `0x0dc00000` = `PDS_EXEC_BASE`.  The walk is structurally sound
+> (valid PDE, empty PTE).  The render wall is unchanged.  Trap 433; DECISIONS
+> §125.
 
-> **SESSION 83 RESULT (1): the GPU-side marker was built and submitted, and it is
-> NOT VALIDATED — its zeros are not evidence.  The render wall is therefore
-> UNCHANGED (session 82's MTE state emit).**  Four marker programs, one
-> `H_GENERAL` BO, a `limm` patched at load, cache clean+invalidate on the readback,
-> all behind `SGXGEN_STATE_MARK`.  **Every marker read 0, and so did all four
-> controls** (state-emit task, the clear's vertex task, the pixel-event ptoff
-> task, a `sa0`-base store in the vertex-secondary task), with and without
-> `NO_STATE`.  The measured reason: the **vertex pipe services nothing** on this
-> stack (`USE0/1_SERV_VERTEX`, `USE0_SERV_PIXEL` EMPTY at idle/mid-hang/after),
-> the state-copy task runs on the vertex heap, and the only pipe that services
-> tasks (`USE0_SERV_EVENT`) is the **microkernel's** event handler — the client
-> pixel-event program runs per 3D tile, which never starts.  **So no client task
-> class can positively control the marker in a stalling frame.**  Five instrument
-> defects found and fixed (`st.a.d` writes base+4; the `limm` patch must be
-> read-modify-write or it drops `skipinv`; the shmem BO is cacheable; the marker
-> must follow the `phas`; a `r`-using program needs a nonzero DOUTU temp count).
-> Trap 430; `docs/sessions/session-83.md`.
-
-> **SESSION 82 RESULT (context): the render wall is the MTE state EMIT, and the
-> CLIENT STREAM IS PROVEN — so the wall is the SGX540 µKERNEL.**  `MTE_EMIT`
-> (b17) is what the VDM waits on; the state-copy USSE task never delivers the
-> emit.  The DDK's own 540 capture is byte-identical to our clear record, our
-> `emit.t1` equals `BuildEMITMTE`, the kernel builds the same TA command, and the
-> upstream frame tool renders on CE5310.  Excluded by measurement: record fields
-> (416/425), PDS address encoding (427), state-copy `DOUTD`, USE pipe (0/1/all),
-> `USE_CTRL`, EDM-32 (426/428), `LASTKICK` (420), `IDXFIFO` (419).
-
-> **SESSIONS 78–81 (context): the dispatch pipeline is alive; the first render job
+> **SESSIONS 78–83 (context): the dispatch pipeline is alive; the first render job
 > is consumed end to end; the stream's record layout and the `TA_TE` tail are
-> walked and excluded; the VDM stall is in the STATE_LOAD records.**
+> walked and excluded; the VDM stall is in the STATE_LOAD records; the render wall
+> is the MTE state emit from the state-copy USSE task, the client stream is proven
+> against the DDK's own 540 capture, and the DMS_CTRL vertex-partition bug was
+> fixed (the failure moved from a timeout to a page fault).**
 
 ## 0. The job, and where it stands
 
@@ -112,16 +77,66 @@ browser.  The long-term graphics route is the open `powervr_sgx` stack
 * **A render can (intermittently) storm IRQ 147 and wedge the DMM/TILER**
   (traps 423/424).
 
-## 0b. Where the next session picks up — name the 4 MiB base and the 5-page length
+## 0b. Where the next session picks up — does the VDM's state record ever get its USE task ADMITTED?
 
-**State.**  Session 84 ran the §0b sweep and answered it — but not in the shape
-it was asked.  The fault's writer is **bounded**: it writes **5 pages (20 KiB)
-at general-heap base + 4 MiB**, sequentially forward, and **the footprint does
-not move with the client** (surface size, kick count, draw, prims all leave it at
-`0x00401000`).  So the client-side sizes §0b named are **not** the base.  The
-render wall is unchanged (session 82's MTE state emit).  Trap 433.
+**State (session 85).**  The blocking question is SETTLED and the instrument is
+RECOVERED.  `st.a.d r17, #N` addresses **word N (0-based)** — measured directly
+and matching the emulator's `[moe]` model — so `ISA.md:1484`'s 1-based rule is the
+non-`moe`, repeated form and **must not be "corrected" to `#(W−1)`**.  Session
+84's trace read zero not because of the offset but because a **GPU reset memsets
+the control block** (`fw_start(first=false)`, `pvrsgx_fw.c:766`): a `do_ta`-site
+store is present through the hang and gone after the reset, so it must be read
+**mid-hang**.  Read that way, `UK_ADDRLOG=1 UK_ADDRLOG_REG=0x21c` returns the
+register and the value it was written with, and the value equals the live
+`cmd[0x258]` — the instrument works.
 
-**The measurement, already done (do not repeat it).**  Coverage at `0x400000`
+**THE PROGRAM BODY IS NOW EXCLUDED (session 85, measured).**  The vendor's own
+compiled 540 `pds_mte_state_copy` (`SGXGEN_STATE_VEND540`:
+`{07030203 87040000 90000004 07070203 17000CE0 070B0305 AF000000}` — unconditional
+`doutd` from DS1[0x18], `mov32 ds1[0x30]=ds0[6]`, `doutu DS0[4..5],DS1[0x18]`) was
+built verbatim and submitted on a clean boot with the fault cleared: **the TE
+still does not wake** (`CLKGATESTATUS 0x001800f0`, `DPM_PAGE_STATUS 0`,
+`job timed out` — field-for-field the baseline; the record's info word `0x12022403`
+proves submission).  So do not vary the state-copy program further.  Two more
+static checks came out clean: our clear record's info word is `0x0e022403`
+(byte-identical to the DDK capture) and `SEC_EXEC` (b16) is legitimately 0 (the
+SGX540 defines `SGX_FEATURE_SECONDARY_REQUIRES_USE_KICK`).
+
+**THE NEXT EXPERIMENT — does a USE (vertex-pipe) task ever get ADMITTED?**  This
+is what the wall now reduces to, after every client-side and program-body cause
+was excluded by measurement.  The question is narrow and answerable:
+**when the VDM processes the state record, does the µkernel ever start the USE
+task at all?**  Build a µkernel instrument that records **task admission**
+(a store at the moment the µkernel issues the task start for a state record —
+i.e. around the PDS program's DOUTU path or the µkernel's own USE dispatch, NOT
+the client program), read it mid-hang with the fault cleared, on a fresh boot
+(`resets 0`), with `gen 0` and a live `TAFLIGHT` in the same dump.  Use the
+session-85 instrument rules below (monotonic counter, not the stage word; parsed
+by word index).  The possible results and what each means:
+
+* **admission counter increments and the TE still sleeps** → the task was started
+  but never ran to its emit: a USE-pipe execution problem (the pipe's own state
+  or a dependency), not dispatch.
+* **admission counter stays 0 while `do_ta` count is 1** → the µkernel never
+  issues the task start: the defect is in the µkernel's dispatch of the PDS
+  program (`pd_load`/the PDS fetch/its own event handler), and the next step is a
+  trace of that path.
+* **neither the counter nor `USE0_SERV_EVENT` moves at all** → the instrument
+  itself is suspect (trap 430/443): fix the read phase before interpreting.
+
+`USE0/1_SERV_VERTEX` is NOT this instrument — it reads EMPTY under `NO_STATE`
+too, where the TE wakes (trap 430).
+
+**Instrument rules that now apply (session 85).**  Use `UK_CCBTRACE`'s monotonic
+`do_ta` count (word 0x35) for "how far did the TA path get" — NOT the
+`UK_STAGELOG` stage word (0x3e), which `kick` re-entry overwrites with 100 (trap
+444).  Clear the page fault (`SGXGEN_MAP_AT=0x400000 MAP_SIZE=0x6000`) so the job
+runs its full 2 s, and read only dumps with `gen 0` AND a live `TAFLIGHT` (post-
+reset dumps read the wipe).  Do NOT re-run the offset experiment (`#N` is word N,
+trap 443), the VEND540 program variant (trap 446, excluded), or the
+bounded-writer size sweep.
+
+**The measurement already done (do not repeat it).**  Coverage at `0x400000`
 with `/tmp/frame-mapto2` `f6b5c81a…`, three clean boots: 4/8/16 KiB → the fault
 lands at the range top (`0x402000`/`0x404000`/`0x405000`); 20 KiB → `0x405000`;
 **24 KiB → no fault**, `job timed out (… events 0x20000000/0x00000010)`.
@@ -560,20 +575,20 @@ arm-buildroot-linux-gnueabihf-gcc -static -O2 -Wall -DSGXGEN_DRM \
 ## 6. Paste-ready kickoff prompt
 
 ```
-PlayBook (OMAP4430 "winchester") — session 85 (absolute; Linux-era 79)
+PlayBook (OMAP4430 "winchester") — session 86 (absolute; Linux-era 80)
 
 Workspace: this repository — a git checkout.  Map: docs/README.md.
 
 READ FIRST, in this order: docs/project/SAFETY.md, STATE.md, HANDOFF.md (this
-file), ROADMAP.md item 7a (a4f then a4e), KNOWN-ISSUES.md §2 (traps 416-436) and
-§3 (3.36), DEVELOPMENT.md §2/3/3a/4/5/7a, DECISIONS.md 112-126,
+file), ROADMAP.md item 7a (a4j then a4e), KNOWN-ISSUES.md §2 (traps 416-446) and
+§3 (3.36), DEVELOPMENT.md §2/3/3a/4/5/7a, DECISIONS.md 112-131,
 docs/reports/INDEX.md, report 283 AND 282,
 docs/reference/sgx540-factsheet.md AND docs/reference/sgx540-ddk18-facts.md,
-docs/captures/sgx540-first-render-2026-11-27.txt (ALL session-81, session-82,
-session-83 and session-84 sections incl. CONTINUATION),
+docs/captures/sgx540-first-render-2026-11-27.txt (the SESSION 85 section AND all
+session-81 through session-84 sections incl. CONTINUATION),
 docs/contradictions/sgx540-cache-ctrl-breaks-dispatch.md,
-docs/sessions/session-84.md, session-83.md, session-82.md, session-81.md and
-session-80.md.
+docs/sessions/session-85.md, session-84.md, session-83.md, session-82.md,
+session-81.md and session-80.md.
 
 WHERE IT STANDS: Linux 7.3.3 on hd3 (Nura).  region 0 0x02C1DDC2 (no flash),
 region 1 20a5edd3..., hd3 5d3eac8f grown to 62.5 G, BOOTCTR_FCTRY 0x21.
@@ -591,49 +606,66 @@ MEASUREMENT: the record fields (416/425), the PDS address (427), the state-copy
 DOUTD, the USE pipe (0/1/all), USE_CTRL and EDM-32 (426/428), LASTKICK (420),
 IDXFIFO (419).
 
-SESSION 84 RESULT: THE PAGE FAULT'S WRITER IS BOUNDED AND IS NOT A CLIENT FIELD.
-It writes [0x401000, 0x406000) -- 5 pages, 20 KiB, at general-heap base (0x1000)
-+ 4 MiB -- sequentially forward; 4/8/16 KiB coverage lands the fault at the
-range TOP and 24 KiB clears it (reverting the job to "job timed out ... events
-0x20000000/0x00000010").  It is INVARIANT to surface 64x64/256x256/512x512, to
--k 1/-k 2, and to NO_PRIM/NO_DRAW -- so pages, tail_pointers_size, mt_bytes,
-MTRegionArraySize, region sizes and strides are RULED OUT as the base.
-SGXGEN_NO_STATE alone moves the write to 0x0dc00000 = PDS_EXEC_BASE exactly, so
-the base is picked from two field classes and the OFFSET is the defect.  Trap
-433.  THE INSTRUMENT HAD TO BE FIXED FIRST and it cost no boot: session 83's
-SGXGEN_MAP_AT/MAP_SIZE RELOCATED the tool's own general allocations instead of
-adding coverage (found with `-n 0`), which also means session 83's second fault
-(0x1f000, requestor 0x0002) does not reproduce -- it was the unmapped baseline
-ring, not a second writer.
+SESSION 85 RESULT: THE ctlblk STORE OFFSET IS SETTLED, THE TRACE ZEROS ARE
+EXPLAINED, AND THE INSTRUMENT IS RECOVERED.  `st.a.d r17, #N` is word N
+(0-based) -- measured directly (control 0x37=22222222, #0x3e=12345678,
+do_ta #0x3d=5a5a5a5a, neighbours 0), matching the emulator's [moe] model;
+ISA.md:1484's 1-based rule is the non-moe repeated form -- do NOT write #(W-1).
+Session 84's six zeros were a READ-TIMING error: fw_start(first=false) memsets
+the fw data arena (pvrsgx_fw.c:766), so the reset that ends every render WIPES
+the control block -- the do_ta stamp survives the hang (gen 0) and is gone after
+the reset (gen 1), while event-entry stamps re-land on the init pass.  READ A
+ctlblk INSTRUMENT MID-HANG, before the reset.  Read that way, UK_ADDRLOG
+UK_ADDRLOG_REG=0x21c gives 0x3d=0x21c, 0x3e=0x0c805000 = the live cmd[0x258] --
+the instrument works.  Trap 443; DECISIONS 129; capture "SESSION 85".
 
-WORK NEXT (HANDOFF section 0b).  ALL of the cheap discriminations are now done
-and NEGATIVE: the SB field names nothing (sb 0x00), MMU bypass is excluded by
-measurement (BIF_CTRL is 0x00000000 at idle and mid-hang), and the ldad-site diff
-finds no mixed-up field.  Session 84 also built the trace instrument and COULD NOT
-VALIDATE IT -- its positive control reads 0 too (trap 442).
+SESSION 84 RESULT (context): THE PAGE FAULT'S WRITER IS BOUNDED AND IS NOT A
+CLIENT FIELD.  It writes [0x401000, 0x406000) -- 5 pages, 20 KiB, at
+general-heap base (0x1000) + 4 MiB -- sequentially forward; 4/8/16 KiB coverage
+lands the fault at the range TOP and 24 KiB clears it (reverting the job to
+"job timed out ... events 0x20000000/0x00000010").  It is INVARIANT to surface
+64x64/256x256/512x512, to -k 1/-k 2, and to NO_PRIM/NO_DRAW -- so pages,
+tail_pointers_size, mt_bytes, MTRegionArraySize, region sizes and strides are
+RULED OUT as the base.  SGXGEN_NO_STATE alone moves the write to 0x0dc00000 =
+PDS_EXEC_BASE exactly.  Trap 433.  THE WALK IS STRUCTURALLY SOUND (valid PDE,
+empty PTE; trap 435).  THE INSTRUMENT HAD TO BE FIXED FIRST and it cost no
+boot: session 83's SGXGEN_MAP_AT/MAP_SIZE RELOCATED the tool's own general
+allocations instead of adding coverage (found with `-n 0`), which also means
+session 83's second fault (0x1f000, requestor 0x0002) does not reproduce -- it
+was the unmapped baseline ring, not a second writer.
 
-SO THE NEXT STEP IS NOT THE TRACE YET.  It is: settle whether `st.a.d r17, #N`
-addresses word N or word N+1, by copying the PROVEN TICKLOG store
-(`limm r4, #0x22222222` + `st.a.d r17, #0x37`) verbatim and adding a second store
-of `0x12345678` to `#0x3e`, then reading words 0x37/0x3d/0x3e/0x3f by index.  The
-three outcomes and what each means are spelled out in the TWELFTH PART block
-above -- do not build another ctlblk instrument until one of them is settled.
-Only then: the µkernel trace of the address the TA computes before its first
-`stad`, and `FIX_HW_BRN_33181`.
+WORK NEXT (HANDOFF section 0b).  The offset question that blocked every ctlblk
+instrument is SETTLED (`#N` is word N, 0-based; trap 443), the trace instrument
+is RECOVERED, and the state-copy PROGRAM BODY is EXCLUDED (the vendor's own
+compiled 540 program does not wake the TE either; trap 446).  Also NEGATIVE
+earlier: the SB field names nothing, MMU bypass is excluded, the ldad-site diff
+finds no mixed-up field.
 
-CARRIED FORWARD from this session, they change how to measure: the page fault ENDS
-the job in ~0.07 s and has been MASKING the 2 s wall (clear it before any mid-hang
-sample); with the fault cleared the writer deposits NO data -- 16384 dwords all
-untouched -- which is directional (a page-table walk, not a mis-addressed store)
-but NOT evidence (trap 430).  Do NOT re-run the size sweep, the invariance tests,
-the VDM-ring doubt, the SB build, covering 0x1000 alone, or the trace as built.
+SO THE NEXT STEP IS: does the VDM's state record ever get its USE (vertex-pipe)
+task ADMITTED?  Build a ukernel instrument that records task ADMISSION (a store
+where the ukernel issues the state-record task start, or the PDS->USE dispatch),
+read it MID-HANG with the fault cleared, fresh boot, gen 0 with a live TAFLIGHT.
+Counter increments + TE sleeps -> a USE-pipe execution problem; counter 0 with
+do_ta count 1 -> the ukernel never starts the task (trace that dispatch);
+nothing moves -> the instrument is suspect (fix the read phase).  Then
+`FIX_HW_BRN_33181` (`IDLETA`/`RESUME_TA`).
+
+CARRIED FORWARD from the earlier sessions, they change how to measure: the page
+fault ENDS the job in ~0.07 s and MASKS the 2 s wall (clear it before any
+mid-hang sample); with the fault cleared the writer deposits NO data -- 16384
+dwords all untouched -- directional (a page-table walk) but NOT evidence (trap
+430).  Do NOT re-run the size sweep, the invariance tests, the VDM-ring doubt,
+the SB build, covering 0x1000 alone, the offset experiment (settled, trap 443),
+the VEND540 program (excluded, trap 446), or reading a ctlblk instrument after a
+render (the reset wipes it).
 Every measurement set starts from a FRESH boot (resets 0): a swept GPU returns
 empty messages.  Time every failure with /proc/uptime -- BusyBox date has no %N,
 and "0 ms" for everything is the tell.
 
 SETTLED EARLIER -- do not re-open: TA_CTL's provenance (trap 431), TE_STATE=0,
 TE_PSG b24, the 0x618 page-table base, the 0x234 OTPM base.  Do NOT read a marker
-zero as evidence (trap 430): the instrument is still unvalidated.
+zero as evidence (trap 430): the client-side marker is still unvalidated.  But a
+CTLBLK instrument IS validated now (trap 443) -- read it mid-hang.
 
 READ THE DDK DROP, IT IS ALL EVIDENCE (DECISIONS 118).  DECISIONS 115 stands: the
 microkernel we RUN is ours; the vendor binary is evidence, never a deployment
@@ -660,7 +692,8 @@ wlan0 down; parse every ctlblk dump BY WORD INDEX; one word, one instrument
 (422); do not build an argument on EVENT_STATUS2 (417); a render can storm IRQ
 147 and wedge the DMM/TILER, INTERMITTENTLY (423/424); the SGX545 init offsets
 are NOT the 540's (428); a GPU marker's zero needs a same-pipe control (430); a
-knob that relocates is not a knob that covers (433).
+knob that relocates is not a knob that covers (433); a GPU reset MEMSETS the
+control block, so read a ctlblk instrument MID-HANG (443).
 
 BENCH: region 0 0x02C1DDC2; region 1 20a5edd3...; hd3 live /dev/loop0 ext4 rw;
 BOOTCTR 0x21; nproc 2, PID 1 affinity 0,1; battery Full; panel
@@ -669,7 +702,11 @@ it times out check the cable, the host VPN (trap 341) and ufw (trap 342) first).
 iw is NOT installed.  Firmware kick18ccb (d4087521), .working = kick10
 (3fbbd11b); module 96368b07 (per-core DMS_CTRL + fault diagnostics), reverts
 .pre-dms540 (92e14ad4), .pre-reqlog (91729a08), .pre-pdlog (21833840),
-.pre-reqbase (2c191e1a).  Tools: /tmp/frame-cover (756ffd30, coverage + READBACK + pre-fill
+.pre-reqbase (2c191e1a).  Also on the unit: instrument firmware
+sgx540_ukernel.bin.{storeprobe,storeprobe3,storeprobe4,a21,stage85,ccb85}
+(session 85: the store-offset probe, the recovered ADDRLOG trace, the stage and
+CCBTRACE builds).  Client tool /tmp/frame-vend540 (eed54ce1, SGXGEN_STATE_VEND540
+-- excluded, do not re-run).  Tools: /tmp/frame-cover (756ffd30, coverage + READBACK + pre-fill
 flush -- use this one), /tmp/frame-mapto2 (f6b5c81a, the COVERAGE map only), /tmp/frame-vdm8k (56a55161, the VDM-ring negative),
 /tmp/powervr_sgx_frame (1177fafd), .loc (68bc15af, production default +
 SGXGEN_* knobs), .s83 (3da50fab, the marker build), .doutd (d285cd17),

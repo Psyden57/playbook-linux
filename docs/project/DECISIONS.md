@@ -5022,3 +5022,157 @@ proven (`kick18ccb` `d4087521…`).  Nothing goes upstream (§110).
 `docs/captures/sgx540-first-render-2026-11-27.txt` (eleventh/twelfth parts);
 `local/work/powervr_sgx/docs/ISA.md:1484` and the UK_TICKLOG site in `ukernel/ukernel.py` (the
 contradiction that blocks it).
+
+## 130. An instrument that a later path re-writes cannot measure the earlier path — and the wall is confirmed unchanged on a validator-clean 2 s window (session 85)
+
+**Decision.**  Two rules for GPU-side timing instruments, plus the confirmation
+the session bought.
+
+1. **A "last stamp wins" word cannot name the furthest point when a later path
+   writes it.**  `UK_STAGELOG`'s `stage(n)` puts n in control-block word 0x3e and
+   claimed "last stamp wins, so the word names the FURTHEST point".  It does not:
+   `ta_finished` ends with `ba kick` (the deferred-kick relaunch) and `kick` runs
+   `stage(100)` first, so after any TA that finishes word 0x3e reads **100**
+   whatever `do_ta` stamped.  This session read 0x3e = `0x64` mid-hang and almost
+   concluded "do_ta never ran" — but `SC_TAFLIGHT`, `SC_INFLIGHT` and
+   `SC_RTENTRY` were all set, i.e. `do_ta` had run and the 100 was a later `kick`.
+   **Use a monotonic counter with one writer** (`UK_CCBTRACE`, word 0x35) for
+   "how far did the path get".  Trap 444.
+2. **Confirm the sign of a counter before trusting it, and read the fault-cleared
+   window.**  With the page fault cleared (`SGXGEN_MAP_AT=0x400000
+   MAP_SIZE=0x6000`) the job runs its full ~2 s (measured `23.888 → 25.929`, 2.04 s
+   in dmesg), which is the window a `do_ta`/TA measurement needs — the 0.07 s
+   fault window only ever shows the pre-kick zeros and the post-reset wipe.
+
+**What the clean measurement says (the wall, unchanged).**  `UK_CCBTRACE=1`,
+fresh boot, fault cleared, read mid-hang with `gen 0` (live, not post-reset):
+`do_ta` count **1** (entered once, never re-entered), `cmd+0x04 = 0x71` (`BASE |
+FIRST_KICK | INVAL_USE`, i.e. kick 1 and no LASTKICK), `cmd+0x58` ready **1** (the
+µkernel read the command after the host wrote it).  So the host-kick path and the
+TA programming are clean and the TA is kicked once, and no `ta_finished` follows.
+That is session 81 reproduced on a validator-clean window with the stage artefact
+removed — **the render wall is unchanged: the VDM waits for the MTE state emit and
+the state-copy USSE task never delivers it.**  (`USE0/1_SERV_VERTEX` stay EMPTY
+through the hang but read EMPTY under `NO_STATE` too, so they are not a valid
+observable and prove nothing — trap 430.)
+
+**The concrete untested lead this session found (trap 446).**  The SGX540 rev-120
+defines `FIX_HW_BRN_27330` (`sgxerrata.h`, the `#if defined(SGX540)` block's
+rev-120 branch), which forces a **different compiled PDS program** — the 540's
+`pds_mte_state_copy` is `{07030203 87040000 90000004 07070203 17000CE0 070B0305
+AF000000}` (unconditional `doutd`, `mov32 temp_USE2, USE2`, `doutu USE0, USE1,
+temp_USE2`), not our 545-derived `tst;bra;doutd;tst;bra;doutd;doutu`.  The
+`mov32` is there because BRN 27330 says **PDS bank 1 cannot be a source**.  The
+"client stream is byte-identical to the DDK capture" proof (session 82) is against
+a **CE5300 = SGX545** capture, so our state program is 545-shaped.  It is
+client-only and never submitted; it is a long shot (session 82 showed no-DOUTD and
+bare-HALT both stall) but it is the one program-content difference left.
+
+**Constraint.**  Static analysis plus instrument builds only this session; production
+is byte-identical (`d4087521…`), the SGX545 golden and `test_emu.py` pass, and the
+firmware is reverted to `kick18ccb` and proven.  `stage()`'s docstring and the
+false 1-based note in it are corrected in place (trap 443 supersedes that note).
+No media write, no flash, no RPMB write.  Nothing goes upstream (§110).
+
+**Evidence.**  Traps 444/445/446; `docs/sessions/session-85.md`;
+`eurasia/hwdefs/sgxerrata.h:851/951/969` and
+`eurasiacon/binary2_540_omap4430_android_release/…/pds_mte_state_copy/pds_mte_state_copy.h`;
+`codegen/pdsasm/main.c:1177-1199`; firmware `stage85` `3a203bfa…`, `ccb85`
+`a9996b82…`; dmesg's `job timed out … 23.888 → 25.929`.
+
+## 131. The state-copy PROGRAM BODY is excluded too — the vendor's own 540-compiled program does not wake the TE, so the remaining class is the task's ADMISSION to the USE pipe (session 85)
+
+**Decision.**  Stop varying the state-copy PDS program.  The vendor's own
+SGX540-compiled `pds_mte_state_copy` — the last unsubmitted program-content
+difference — was built verbatim and measured, and it stalls identically.  The
+next work is the **PDS→USE task admission** (whether the VDM's state record ever
+gets a USE task started on the vertex pipe), not the program the task would run.
+
+**Why.**  Trap 446 found that rev-120 defines `FIX_HW_BRN_27330`, forcing the
+`#else` branch of `pds_mte_state_copy.asm`; its compiled 540 form is
+`{07030203 87040000 90000004 07070203 17000CE0 070B0305 AF000000}` (unconditional
+`doutd` sourcing DS1 row 0x18, `mov32 ds1[0x30]=ds0[6]` to avoid reading the
+bank-1 USE2 directly, `doutu DS0[4..5], DS1[0x18]`) — different from our
+545-derived `tst;bra;doutd;tst;bra;doutd;doutu`.  `SGXGEN_STATE_VEND540` emits
+those 7 words verbatim, keeps the state block DMA'd into ds0[0..5], and grows the
+segment to the vendor's 4 rows (64 B) so the `mov32`'s ds0[6] read is in-segment.
+One render on a clean boot (`resets 0`, page fault cleared): `CLKGATESTATUS
+0x001800f0` (**TE asleep**), `DPM_PAGE_STATUS 0`, `EVENT_STATUS 0x20000000`, and
+`job timed out (… events 0x20000000/0x00000010)` — field-for-field the baseline.
+The submission is proven by the record's info word changing to `0x12022403`
+(rows 4, the grown segment) from the baseline `0x0e022403`.  So the program body
+is not the wall.
+
+**A static check that came out clean, recorded so it is not re-derived.**  The
+clear record's info word is `0x0e022403`, byte-identical to the DDK capture, and
+`SEC_EXEC` (b16) is legitimately 0: the SGX540 defines
+`SGX_FEATURE_SECONDARY_REQUIRES_USE_KICK` (`sgxfeaturedefs.h:263`), and the
+hardware infers the secondary exec from the USE kick.  So neither the record
+encoding nor the `SEC_EXEC` bit is missing.
+
+**What this narrows to.**  Together with trap 445 (`do_ta` runs once, kicks the
+TA, no `ta_finished`), the excluded program body, the clean record encoding, and
+`USE0/1_SERV_VERTEX` reading EMPTY through the hang, the remaining question is a
+single one: **is a USE (vertex-pipe) task ever admitted for the VDM's state
+record at all?**  Settling that needs a µkernel-side or driver-side observable of
+task admission — not another client program.  (The `USE*_SERV_VERTEX` counter is
+not it: it reads EMPTY under `NO_STATE` too, where the TE wakes — trap 430.)
+
+**Constraint.**  Client-side only; firmware and module unchanged and proven
+(`kick18ccb` `d4087521…`, `96368b07…`).  Tool `/tmp/frame-vend540` `eed54ce1…`.
+Nothing went to media, the bootrom, or RPMB, and nothing goes upstream (§110).
+
+**Evidence.**  Trap 446 (the exclusion appended in place); `docs/sessions/
+session-85.md` (the continuation); `tools/gen/sgxgen.c` (`SGXGEN_STATE_VEND540`);
+the on-device dump's `12022403` info word and `job timed out` line.
+
+## 129. A GPU reset wipes the control block — read a ctlblk instrument MID-HANG, or it reads the wipe; and `st.a.d r17,#N` is word N (session 85)
+
+**Decision.**  Three rules, each earned by a measurement that would otherwise have
+been read wrong.
+
+1. **A control-block instrument must be sampled mid-hang, before the reset that
+   ends the job.**  This kernel's restart path — the one every render takes, since
+   `resets` climbs one per render — does `memset(fw.data.cpu, 0)` and rebuilds the
+   image (`pvrsgx_fw.c:766`), and the ta3dctl block lives in that arena.  So a
+   stored word survives only until the next reset: session 84's `UK_ADDRLOG`/
+   `UK_STAGELOG` deploys were read *after* the render, i.e. after the reset, and
+   read a freshly zeroed arena.  The instrument was not broken; the read was
+   mistimed.  (The `event`-entry stores survive a reset only because the event
+   entry re-runs on the post-reset init pass — a `do_ta` store does not, and is
+   gone.)
+2. **`st.a.d r17, #N` addresses word N (0-based).**  Settled directly, one boot:
+   the proven TICKLOG store at `#0x37` and the same form at `#0x3e` and `#0x3d`
+   each landed at their immediate's word and left the neighbours 0.  The offline
+   emulator's `[moe]` model agrees.  `ISA.md:1484-1486`'s "base + 4·(i+1)" is the
+   **non-`moe`, repeated** form; every store in this µkernel carries `[moe]`, so
+   the 1-based rule does not apply.  **Do not write `#(W−1)`** (session 84's
+   hypothesis (2) — it targets the wrong word).
+
+**Why.**  HANDOFF-84 §0b ended with "do not build another ctlblk instrument until
+the offset is settled"; the offset was never the blocker, and the misread cost
+session 84 its trace.  The one-boot experiment the handoff prescribed — copy the
+proven TICKLOG store to a different word and read both — settles it and, done at
+the `event` entry as well as `do_ta`, shows exactly which stamps survive a reset.
+The trap is general: any future GPU-side ctlblk store read in the wrong phase
+reads a zero that means nothing.
+
+**Consequence — the trace instrument is recovered.**  `UK_ADDRLOG=1
+UK_ADDRLOG_REG=0x21c`, read mid-hang with the fault cleared, gives word 0x3d =
+`0x21c` (the register) and 0x3e = `0x0c805000` (the value written to
+`TE_PSGREGION_BASE`), and that value equals the live `cmd[0x258]` parsed by word
+index — so the TA_TE write is faithful to the command, no defect there.  Session
+84's "the trace instrument could not be validated" is **withdrawn as an instrument
+failure**.
+
+**Constraint.**  Firmware-side only, all default off and production
+byte-identical: rebuilding `kick18ccb`'s recipe reproduces `d4087521…` bit for
+bit; the SGX545 golden `83b5b0a7…` and `test_emu.py` pass with the flags on.  The
+probe/trace images are kept on the unit (`storeprobe*`, `addr21c85`), the live
+firmware reverted to `kick18ccb` and proven by dmesg.  No media write, no flash,
+no RPMB write.  Nothing goes upstream (§110).
+
+**Evidence.**  Trap 443; `docs/sessions/session-85.md`; capture "SESSION 85";
+`drm/powervr_sgx/pvrsgx_fw.c:766` (the restart memset);
+`tools/ukernel/emu.py` (`addrs`, the `[moe]` model); `docs/ISA.md:1484-1486`;
+`ukernel/ukernel.py` (`UK_STORE_PROBE`, the event-entry and `do_ta` stamps).

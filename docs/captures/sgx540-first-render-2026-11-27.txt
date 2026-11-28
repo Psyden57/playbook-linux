@@ -2546,3 +2546,139 @@ word), which is why none of them isolated it.
 The firmware was REVERTED and the revert proven (`kick18ccb` `d4087521...`,
 named by dmesg).  The unvalidated images are kept on the unit as
 `sgx540_ukernel.bin.stagetrace-unvalidated`.  **No media write, no flash.**
+
+
+SESSION 85 — the ctlblk store offset is settled (word N), a GPU reset wipes the
+block, and the trace instrument is RECOVERED
+================================================================================
+Session 85 (absolute; Linux-era 79), 2026-11-28.  HANDOFF-84 section 0b TWELFTH
+PART: does `st.a.d r17, #N` address word N or word N+1?  Four firmware builds
+(probe + trace), four boots, one clean render per measurement point.  No flash,
+no media write; firmware reverted to kick18ccb and proven.
+
+STATIC CHECK BEFORE ANY BOOT (the live dump is itself a datum)
+--------------------------------------------------------------
+The deployed image's TICKLOG store disassembles as
+    limm r4, #572662306           (= 0x22222222)
+    st.a.d r17, #55, r4 [moe]     (#55 = 0x37)
+and word 0x37 READS 0x22222222 live.  So a #0x37 store lands at word 0x37 --
+which contradicts ISA.md:1484's "base + 4*(i+1)".  The offline emulator settles
+which is right: tools/ukernel/emu.py addrs() gives
+    moe, no increment:      base + off        (0-BASED)
+    repeat, no increment:   base + off + 1 + k (the 1-BASED form ISA.md describes)
+Every st in this ukernel carries [moe], so the 0-based rule applies.
+
+THE PROBE (UK_STORE_PROBE=1)
+----------------------------
+Writes, at the EVENT ENTRY (runs on every dispatch):
+    limm r4, #0x22222222
+    st.a.d r17, #0x37, r4 [moe]        PROVEN control word
+    limm r4, #0x12345678
+    st.a.d r17, #0x3e, r4 [moe]        the question
+and at the DO_TA entry:
+    limm r4, #0x5a5a5a5a
+    st.a.d r17, #0x3d, r4 [moe]        a render-site stamp (survives a reset?)
+
+Built with the production flags (UK_ENTRYFIRST UK_NO_PHAS UK_TIMERDIV=100) plus
+UK_STORE_PROBE, minus UK_TICKLOG/UK_CCBTRACE (both use 0x37/0x38, trap 422).
+Disassembly confirms
+    limm r4, #572662306 / st.a.d r17, #55   (event entry)
+    limm r4, #305419896 / st.a.d r17, #62   (event entry)
+    limm r4, #1515870810 / st.a.d r17, #61  (do_ta)
+
+RESULT 1 — THE OFFSET IS word N (0-based)
+-----------------------------------------
+Clean boot, render with the fault CLEARED (SGXGEN_MAP_AT=0x400000
+SGXGEN_MAP_SIZE=0x6000) so the job runs the full 2 s, ctlblk dumped at 0.5/0.9/
+1.3/1.8 s through the hang, parsed by word index:
+
+    T1  gen 0   0x07=000002b9  0x2c=0  0x3d=00000000  0x37=22222222  0x3e=12345678
+    T2  gen 0   0x07=000002c2  0x2c=0  0x3d=5a5a5a5a  0x37=22222222  0x3e=12345678
+    T3  gen 0   0x07=000002c2  0x2c=0  0x3d=5a5a5a5a  0x37=22222222  0x3e=12345678
+    T4  gen 0   0x07=000002c2  0x2c=0  0x3d=5a5a5a5a  0x37=22222222  0x3e=12345678
+
+Every store is at its immediate's word; 0x3f stayed 0.  => #N is word N.
+(Outcome #1 of the three in the handoff.)
+
+RESULT 2 — A GPU RESET MEMSETS THE CONTROL BLOCK (why session 84 read 0)
+------------------------------------------------------------------------
+After the render (gen 1, resets 1):
+    0x07=000002f7  0x37=22222222  0x3d=00000000  0x3e=12345678
+The do_ta stamp 0x3d -- present through the whole hang -- is GONE.  fw_start
+(first=false), the path every render reset takes, does
+    memset(sdev->fw.data.cpu, 0, sdev->fw.data.size);   (pvrsgx_fw.c:766)
+and the ta3dctl block is in that arena.  The event-entry stamps (0x37/0x3e)
+survive only because the event entry re-runs on the post-reset init pass.
+Session 84 read 0x3d/0x3e AFTER the render, i.e. after the reset -> a zeroed
+arena, not a broken store.
+
+RESULT 3 — THE TRACE INSTRUMENT IS RECOVERED
+--------------------------------------------
+UK_ADDRLOG=1 UK_ADDRLOG_REG=0x21c (the session-84 addr21c experiment), fault
+cleared, read mid-hang:
+    T1  gen 0  0x3d=00000000  0x3e=00000000
+    T2  gen 0  0x3d=0000021c  0x3e=0c805000      <- the register, and the value
+    T3  gen 0  0x3d=0000021c  0x3e=0c805000
+    post (gen 1): 0x3d=0 0x3e=0   (wiped, as above)
+So the TA wrote TE_PSGREGION_BASE (0x21c) = 0x0c805000, and that equals the live
+cmd[0x258] = 0c805000 (TA command parsed by word index).  The TA_TE write is
+faithful to the command -- no defect there.  Session 84's "the trace could not
+be validated" is WITHDRAWN: it was a read-timing error, and the instrument
+works when read mid-hang.
+
+WHAT THIS CHANGES FOR THE NEXT STEP
+-----------------------------------
+A ctlblk instrument's zero means nothing unless it was read mid-hang; a
+render-site store is wiped by the render's own reset.  So the trace the fault
+needs (the address the TA computes before its first stad) must be a do_ta-site
+store read in the same pass, with the fault cleared to give the full 2 s.  The
+store path is proven; nothing about the offset blocked it.
+
+RESULT 4 — THE RENDER WALL, RE-CONFIRMED ON A CLEAN 2 s WINDOW
+---------------------------------------------------------------
+UK_CCBTRACE=1 (the monotonic do_ta counter), fresh boot, page fault cleared
+(dmesg: the job runs the full 2.04 s, 23.888 -> 25.929), read mid-hang at gen 0:
+
+    0x35 do_ta count = 1
+    0x38 cmd+0x04    = 0x00000071  (BASE 0x60 | FIRST_KICK | INVAL_USE)
+    0x39 cmd+0x58    = 1           (the ukernel read the command after the host)
+
+do_ta runs once, reads the command, kicks the TA, and no ta_finished follows.
+USE0/1_SERV_VERTEX stay 0x00010000 (EMPTY) through the hang while
+USE0_SERV_EVENT climbs -- but they read EMPTY under NO_STATE too (TE wakes), so
+they are not a valid observable (trap 430).  => session 81 reproduced; the wall
+is unchanged (the VDM waits for the MTE state emit).
+
+RESULT 5 — UK_STAGELOG IS CLOBBERED BY kick RE-ENTRY (trap 444)
+----------------------------------------------------------------
+A stage build read 0x3e = 0x64 (100) mid-hang while SC_TAFLIGHT (0x36) = 1 and
+SC_INFLIGHT (0x14) = SC_RTENTRY (0x34) = the RT entry were all set -- i.e. do_ta
+HAD run.  ta_finished ends with `ba kick` and kick runs stage(100) first, so the
+"last wins" word names the LAST entry, not the furthest point.  Use UK_CCBTRACE's
+monotonic count (0x35) for "how far", not the stage word.
+
+RESULT 6 — THE VENDOR'S COMPILED 540 STATE-COPY PROGRAM DOES NOT WAKE THE TE
+----------------------------------------------------------------------------
+SGXGEN_STATE_VEND540 emits the vendor's own rev-120 pds_mte_state_copy verbatim
+(07030203 87040000 90000004 07070203 17000CE0 070B0305 AF000000 -- unconditional
+doutd from DS1[0x18], mov32 ds1[0x30]=ds0[6], doutu DS0[4..5],DS1[0x18]), state
+block still DMA'd into ds0[0..5], segment grown to the vendor's 4 rows (64 B).
+Clean boot, fault cleared, one render:
+
+    CLKGATESTATUS 0x001800f0 (TE asleep)   DPM_PAGE_STATUS 0
+    EVENT_STATUS  0x20000000 (MADD b26)    0/1 frames right
+    job timed out (... events 0x20000000/0x00000010)  -- field-for-field baseline
+
+Submission proven: the state record's info word is 0x12022403 (rows 4) in the
+dump, not the baseline's 0x0e022403.  So the program BODY is excluded; the
+remaining class is the task's ADMISSION to the USE pipe.
+Two static checks also came out clean: our clear record's info word is
+0x0e022403 (byte-identical to the DDK capture), and SEC_EXEC (b16) is
+legitimately 0 because the SGX540 defines SGX_FEATURE_SECONDARY_REQUIRES_USE_KICK.
+
+Bench at the close: firmware kick18ccb (d4087521...) reverted and named by
+dmesg, module 96368b07..., resets 0, BOOTCTR_FCTRY 0x21 (>= threshold, no write),
+region 0 0x02C1DDC2 (no flash), region 1 20a5edd3..., hd3 /dev/loop0 ext4 rw.
+Probe/trace/instrument images kept on the unit: storeprobe af8aaa50, storeprobe3
+ce5e820b, storeprobe4 e1ec0f68, a21 25be0d0a, stage85 3a203bfa, ccb85 a9996b82.
+No media write, no flash.
