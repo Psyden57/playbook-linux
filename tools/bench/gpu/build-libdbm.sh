@@ -70,7 +70,12 @@ sysroot=$("$CC" -print-sysroot)
 
 mkdir -p "$out"
 echo "build-libdbm: source $(basename "$file")"
+# The shipped library carries SONAME libdbm.so.1 (verified on the unit: the
+# string is present in /usr/lib/libdbm.so.1.17.4948957).  A build without it
+# would let the loader record the FILE NAME instead, so set it explicitly --
+# upstream gets this from libtool's -version-info in dbm/Makefile.am.
 "$CC" -fPIC -O2 -Wall -shared \
+	-Wl,-soname,libdbm.so.1 \
 	-o "$out/libdbm.so" \
 	"$file" "$src/dbm_helpers.c" \
 	-I"$src" -I"$inc" \

@@ -113,6 +113,35 @@ and the operator decides when that happens.  Also note the hd3 rebake
 (`tools/rebake-hd3.sh`) takes no `DBMFIX_SO` once the shim is retired, so the
 rebake path needs the same edit when the deploy is made.
 
+
+## DEPLOYED (session 87, same session) — the shim is retired
+
+The operator approved the deploy as "cleaner than the shim, which was a
+workaround".  Done in one boot with the acceptance test passed:
+
+| check | result |
+|---|---|
+| `/usr/lib/libdbm.so.1.17.4948957` | **`fb3b33507ea7b552088fa1104220e8c8`** (the patched build) |
+| `.stock` preserved beside it | `9a49693765ec8d10d4710b7e9c897afc` |
+| SONAME | `libdbm.so.1` — **matched to the shipped library**; the first build had none, because upstream gets it from libtool's `-version-info` and our direct `-shared` link did not.  Without it the loader would record the *file name*, a real latent difference.  `build-libdbm.sh` now passes `-Wl,-soname,libdbm.so.1`. |
+| `/usr/share/wayland-sessions/catacomb.desktop` | `Exec=catacomb` (plain), matching the shipped `.orig`; the old file kept as `.dbmfix-bak` |
+| processes preloading `dbmfix.so` | **0** |
+| catacomb | running, maps the patched `/usr/lib/libdbm.so.1.17.4948957` |
+| panel | LVDS `dpms On`, backlight `bl_power` 0 |
+| omapdrm GEM | **7 700 480 B in 3 objects — identical to the shim's result** |
+
+**The identical GEM total is the correct outcome, not a null result:** the shim
+already produced 1.00×, so the source patch must reproduce it.  What changes is
+that the fix is now unconditional — no `LD_PRELOAD`, no exec wrapper, no repointed
+`.desktop` — so a client launched outside catacomb's environment gets it too.
+
+**Still owed:** `tools/rebake-hd3.sh` takes a `DBMFIX_SO=` argument that should be
+retired now that the shim is gone, so the next hd3 rebake does not reintroduce it.
+
+**One thing this deploy does not touch:** `dbmfix.c` and `.so` remain on the unit
+and in the tree as the revert and as this report's control arm
+(`build-libdbm.sh --stock` builds the same comparison from source).
+
 ## What this does NOT establish
 
 * **Nothing about the render wall.**  omapdrm is the scan-out path; the SGX540

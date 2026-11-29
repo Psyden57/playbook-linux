@@ -40,8 +40,8 @@ match what `apk` installed on the unit.  Pull them with:
 
 Usage
 -----
-    DBMFIX_SO=$PWD/local/work/dbmfix.so tools/rebake-hd3.sh --dry-run
-    DBMFIX_SO=$PWD/local/work/dbmfix.so tools/rebake-hd3.sh
+    tools/rebake-hd3.sh --dry-run
+    tools/rebake-hd3.sh
 
 The operator flashes the result at loader block 0x4915 (see HANDOFF §0f.1).
 """
@@ -417,8 +417,10 @@ def main():
         raise Fatal(f"missing reference world file: {args.ref_world}\n"
                     "  tools/pbssh.sh 'cat /etc/apk/world' > " + args.ref_world)
 
-    if args.dbmfix and not Path(args.dbmfix).is_file():
-        raise Fatal(f"DBMFIX_SO is set but not a file: {args.dbmfix}")
+    # DBMFIX_SO is obsolete (report 285): the pitch fix is now source-patched
+    # into libdbm, so the shim is neither copied nor required.  An old value is
+    # accepted and ignored rather than being an error, so existing invocations
+    # keep working; it is reported below.
     modules_dir = Path(args.modules_dir)
     if not args.no_modules:
         if not modules_dir.is_dir():
@@ -467,10 +469,10 @@ def main():
             print(f"  /lib/modules/7.3.3     -> the live ARMv7 SMP set ({modules_dir})")
         print("  permissions           -> polkit rule + backlight udev rule + /etc/deviceinfo")
         print("                           + playbook in the video group")
+        print("  libdbm                -> the SOURCE-patched build (report 285);")
+        print("                           the LD_PRELOAD shim is retired, not copied")
         if args.dbmfix:
-            print(f"  pitch fix             -> {args.dbmfix} ({sha256_file(args.dbmfix)[:16]}…)")
-        else:
-            print("  pitch fix             -> NOT included (set DBMFIX_SO)")
+            print(f"  (DBMFIX_SO is obsolete: ignoring {args.dbmfix})")
 
         if args.dry_run:
             print("rebake: DRY RUN — no image written.")

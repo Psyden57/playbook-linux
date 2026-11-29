@@ -3,8 +3,9 @@
 ## Current state — 2026-11-28 (session 87)
 
 **THE LAUNCH STUB IS NAMED — `EVENT_OTHER_PDS_{EXEC,DATA,INFO}`, a second PDS task
-that emits the microkernel's `INITUKERNELPRIMARY1` USE task — and we never write
-it.**  This is DECISIONS §118's "largest remaining structural difference" pinned
+that emits the microkernel's `INITUKERNELPRIMARY1` USE task — and the triple is
+CLOSED as a lead: the registers are ones we already write, with our own coherent
+values (report 287 withdraws 286's "one bit" experiment).**  This is DECISIONS §118's "largest remaining structural difference" pinned
 to specific registers and a specific program.  Report 286.  It came from the
 operator's pointer to `codeberg.org/Garnet/sgx540-reversing` (the Galaxy Tab 2 —
 same OMAP4430 + SGX540), whose `pds_init` README correctly claims it is "patched
@@ -38,19 +39,41 @@ contributed the pointer, not new material.
   earlier revision of *our own* µkernel that ORed `TIMER` into `HOST_ENABLE` and
   stormed irq 147 to the kernel's limit (`ukernel.py:1070-1080`).  **Use
   `SC_VERSION` (ctlblk 0x18) or `hostctl init`, never b29 of 0x0130.**
-* **Next, cheapest first:** (1) compute the three `OTHER_PDS_*` values statically
-  for our core from `sgxinit.c`'s formulas — **no boot**; (2) only then one module
-  build + one boot, writing the triple and reading `VDM_WAIT_FOR_KICK` b0
-  mid-hang with the fault cleared, `gen 0`.  The fiddly part is
-  `EVENT_OTHER_PDS_EXEC`, which encodes the USE core/pipe selection, not just a
-  pointer.
+* **The static step was done and it CLOSES the line (report 287).**  286 proposed
+  setting `DM_EVENT` (`0x1800`) as a one-bit experiment.  **`DM_EVENT` is already
+  set in ours:** `0x00013c01 & 0x00001800 = 0x00001800`, so it would have been a
+  **no-op** — and the "bit did not move the wall" result would have been true and
+  meaningless.  The real difference is **b16 alone** (`ours ^ vendor =
+  0x00010000`), bit 3 of `ATTRIBUTE_SIZE`, a *per-program* field.  And our value is
+  **impossible** under the vendor's layout (144 B of attributes in a 16 B
+  segment), which proves the two names share an offset but not an encoding.  **So:
+  `EXEC` we already write, `DATA`/`INFO` are per-program and coherent for ours,
+  and the launch-stub rewrite (§118) is the only remaining option — the operator's
+  call, not a boot.**  Trap 452: never read a bit out of a hex constant by eye.
 
-**THE LIBDBM 8× PITCH BUG IS FIXED AT SOURCE AND A/B-VALIDATED — not yet
-deployed.**  `libdbm` asked for `width=1, height=<bytes>, bpp=8`; omapdrm aligns
-the scanline pitch to 8, so every buffer was allocated 8× too large.  Report 271
-diagnosed it and we worked around it with an `LD_PRELOAD` on `ioctl`
-(`tools/bench/gpu/dbmfix.c`).  maemo-leste publishes the source under LGPL-2.1,
-and it **is** the library we ship.  Report 285; DECISIONS §135; trap 450.
+**THE LIBDBM 8× PITCH BUG IS FIXED AT SOURCE, A/B-VALIDATED AND DEPLOYED — the
+`LD_PRELOAD` shim is RETIRED.**  `libdbm` asked for `width=1, height=<bytes>,
+bpp=8`; omapdrm aligns the scanline pitch to 8, so every buffer was allocated 8×
+too large.  Report 271 diagnosed it and we worked around it with an `LD_PRELOAD`
+on `ioctl` (`tools/bench/gpu/dbmfix.c`).  maemo-leste publishes the source under
+LGPL-2.1, and it **is** the library we ship.  Report 285; DECISIONS §135; trap 450.
+
+* **Deployed the same session with the operator's approval** ("the libdbm patch is
+  cleaner").  The patched library (`fb3b3350…`) is installed as
+  `/usr/lib/libdbm.so.1.17.4948957` with `.stock` (`9a496937…`) preserved beside it,
+  and `catacomb.desktop` `Exec=` is back to the shipped plain `catacomb`
+  (`.dbmfix-bak` kept).  **The first build had no SONAME** — upstream gets
+  `libdbm.so.1` from libtool and a direct `-shared` link does not, which would have
+  let the loader record the *file name*; `build-libdbm.sh` now passes
+  `-Wl,-soname,libdbm.so.1`.
+* **Verified after a reboot:** **zero** processes preload `dbmfix.so`, catacomb is
+  up and maps the patched file, panel `dpms On`, and omapdrm GEM is **7 700 480 B
+  in 3 objects — identical to the shim's result.**  That identity is the correct
+  outcome, not a null: the shim already achieved 1.00×, and what changes is that the
+  fix is now **unconditional** instead of depending on an environment variable
+  inherited from catacomb.
+* **Owed:** retire `tools/rebake-hd3.sh`'s `DBMFIX_SO=` argument so the next hd3
+  rebake does not reintroduce the shim.
 
 * **The fix is `width = size; height = 1`** — one wide 8-bpp scanline, so the
   pitch is already 8-aligned and `size == pitch`.  Upstream has not fixed it

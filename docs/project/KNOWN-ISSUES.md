@@ -5816,6 +5816,44 @@ report 121 §3/§11/§12.
          data-manager event, so that one bit is the experiment.  (Session 87;
          report 286.)
 
+         **WITHDRAWN by report 287 — the experiment was empty and the comparison
+         invalid.**  `DM_EVENT` (`0x1800`) is **already set in ours**:
+         `0x00013c01 & 0x00001800 = 0x00001800`.  Setting it would have been a
+         no-op, and the "it did not move the wall" result would have been true and
+         meaningless.  The real difference is **b16 alone**
+         (`ours ^ vendor = 0x00010000`), which is not a flag but bit 3 of
+         `ATTRIBUTE_SIZE` — so the values differ in a **per-program** field.  And
+         ours cannot be read in the vendor's terms at all: our `INFO` decodes to
+         an `ATTRIBUTE_SIZE` of 9 units = **144 bytes** against a segment our own
+         `DATA` gives as 1 unit = **16 bytes** — attributes larger than their
+         containing segment, which is impossible.  A register holding an impossible
+         value under a field layout does not carry that layout.  **So the
+         `OTHER_PDS` triple is closed as a lead: `EXEC` we already write, and
+         `DATA`/`INFO` are per-program and coherent for ours.**
+
+452. **Never read a bit out of a hex constant by eye — print `& MASK`, `| MASK`
+         and `ours ^ theirs`, and decode every field.**  Session 87 asserted that
+         `DM_EVENT` (`0x1800`) was "absent in ours" and proposed setting it as a
+         one-bit experiment.  **It was already set**: `0x00013c01 & 0x00001800 =
+         0x00001800`.  The operation that would have caught it is four characters
+         long.  Two things follow:
+
+         * **The consequence of not checking is worse than a wrong answer — it is a
+           meaningless one.**  The proposed boot would have run with a no-op write
+           and produced "the bit did not move the wall", which is true and proves
+           nothing.  A null result from an experiment that never varied its variable
+           is the trap-448 class again.
+         * **The real difference was `ours ^ theirs = 0x00010000`, a single bit
+           inside `ATTRIBUTE_SIZE`** — a *field*, not a flag, and a **per-program**
+           one at that.  Decoding it showed our value is *impossible* under the
+           vendor's layout (144 bytes of attributes in a 16-byte segment), which is
+           positive evidence that the two names do not share an encoding and the
+           comparison was invalid from the start (trap 451).
+
+         **Rule, to apply before any bit-level claim:** print the mask AND, the mask
+         OR, the XOR, and decode each field with its MASK/SHIFT.  Do not compare two
+         hex constants by inspection.  (Session 87; report 287.)
+
 ## 3. Corrections to older reports
 
 These corrections are preserved deliberately. Each is newer than the text it

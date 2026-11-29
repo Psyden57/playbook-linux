@@ -117,12 +117,27 @@ HANDOFF §1's BOOTCTR correction.
 **The render wall.**  The VDM never leaves the control stream and `MTE_EMIT` b17
 holds it there (trap 447).  Unchanged by anything this session.
 
-**The one concrete lead this session produced, and it is cheap:** the
-`OTHER_PDS_INFO` `DM_EVENT` bit.  Set it (`0x13c01 | 0x1800`), hold everything
-else, read `VDM_WAIT_FOR_KICK` b0 mid-hang with the fault cleared on a fresh boot.
-One module build, one boot.  If b0 goes 0 -> 1 the data-manager event was the
-missing handshake and the line is alive; if it stays 0 the triple is excluded like
-everything else and the launch-stub rewrite (§118) is the remaining option.
+**The `OTHER_PDS` lead is CLOSED, without a boot (report 287).**  I proposed setting
+the `OTHER_PDS_INFO` `DM_EVENT` bit (`0x13c01 | 0x1800`) as a one-bit experiment.
+**`DM_EVENT` is already set in our value** — `0x00013c01 & 0x00001800 = 0x00001800`
+— so the write would have been a **no-op**, and the resulting "the bit did not move
+the wall" would have been true and meaningless.  The real difference is **b16
+alone** (`ours ^ vendor = 0x00010000`), bit 3 of `ATTRIBUTE_SIZE`, a *per-program*
+field; and reading our value with the vendor's layout gives an **impossible** result
+(144 B of attributes in a 16 B segment), which proves the two names share an offset
+but not an encoding.  So `EXEC` we already write, `DATA`/`INFO` are per-program and
+coherent for ours, and **the launch-stub rewrite (§118) is the only remaining
+option** — the operator's decision, not a boot.
+
+The tell was mechanical and I did not run it: `ours & MASK`.  Recorded as **trap
+452**.  Fourth instance in three sessions of reporting a plausible value without
+computing it — and the first caught before it cost a boot.
+
+**Also recorded: a module rebuild does not reproduce the shipped binary**
+(`a0a2ad3f` vs `96368b07`, 2048 B apart), because the work tree carries the
+project's accumulated driver work and the link is not bit-reproducible here.  So
+"prove the revert" for a module means proving it **at source**; the shipped module
+is preserved on the unit as `powervr_sgx.ko.s87clean`.
 
 **The wider question, still unanswered:** the open µkernel versus the parked
 vendor stack.  Session 87 established that the vendor stack is complete on the

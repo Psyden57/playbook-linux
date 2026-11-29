@@ -9,8 +9,8 @@
 #
 # USAGE (host):
 #
-#   DBMFIX_SO=$PWD/local/work/dbmfix.so tools/rebake-hd3.sh --dry-run
-#   DBMFIX_SO=$PWD/local/work/dbmfix.so tools/rebake-hd3.sh
+#   tools/rebake-hd3.sh --dry-run
+#   tools/rebake-hd3.sh
 #
 # Reference package-database records (once per live root state):
 #
