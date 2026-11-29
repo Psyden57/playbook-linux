@@ -74,14 +74,25 @@ parked vendor stack.
   `ATTRIBUTE_SIZE` are **different quantities** that are not expected to agree
   (trap 453).  Reverted: `a0a2ad3f…` restored, driver bound, zero "did not start",
   `0x0a70` back to `0x00013c01`.
-* **Next: stage 1** — emit `InituKernelPrimary2` from our µkernel so it re-points
-  `0x0a68`/`0x0a6c` at the event program.  Firmware-only (no module rebuild), one
-  `emitpds` with `PDSSEQDEPENDENCY` plus two `str`s; it needs the event program's
-  device address and the task control word as constants, which our image does not
-  yet have.  **Stage 3** (`InituKernelPrimary1` proper, replacing our `init`) is
-  the large one.  **Abort condition, agreed in advance:** if stages 1 and 3 leave
-  `VDM_WAIT_FOR_KICK` b0 at 0 through the full window, the launch-stub axis is
-  excluded like the eight before it and the parked vendor stack becomes the answer.
+* **Stage 1 DOES NOT EXIST either (report 290).**  `pvrsgx_fw.c:680` already writes
+  `cr->event_pds_base` with `event_pds_addr(sdev)`, and that helper performs **the
+  same `PDSExecBase` subtraction the vendor does** — so report 286's "we write a raw
+  address" was wrong (trap 454: the driver reaches the register through a per-core
+  table field, which two name/constant greps missed).  And the debugfs `pds` node
+  shows the target is **our PDS0 stub** (6 words), where the vendor's register holds
+  a **220-word dispatcher**.  **So the remaining difference is WHO DISPATCHES** —
+  PDS in the vendor's design, the µkernel in ours (DECISIONS §132), now visible in
+  the launch registers.
+* **Stage 3 would therefore mean rebuilding our µkernel to *be* the vendor's
+  dispatcher** — a rewrite of the port's central architectural decision, not a
+  launch-stub fix.  **This is a decision for the operator and is not taken.**
+  Recommendation: **do not** take it — the vendor architecture is the one whose
+  dispatcher eight sessions have failed to reproduce, and the parked vendor stack
+  implements it exactly.
+* **`ATTRIBUTE_SIZE` is load-bearing and not understood:** `1` fails the probe
+  (report 289), `9` works, and 9 (144 B = 36 words) is too small to cover the
+  control-block words our event handler reads (to `0x3c` = 240 B), so the field is
+  not a window over our handler either.  Only "9 is required" is established.
 
 **THE LIBDBM 8× PITCH BUG IS FIXED AT SOURCE, A/B-VALIDATED AND DEPLOYED — the
 `LD_PRELOAD` shim is RETIRED.**  `libdbm` asked for `width=1, height=<bytes>,

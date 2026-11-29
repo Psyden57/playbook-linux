@@ -5872,6 +5872,24 @@ report 121 §3/§11/§12.
          experiment module `e68307ec…` kept as `.s87attr`, working `a0a2ad3f…`
          restored and proven.)
 
+454. **A register can be written with the RIGHT encoding by a path you did not
+         look at — check the whole driver before declaring a write missing.**
+         Reports 286 and 288 both concluded that our port did not program the
+         `OTHER_PDS_EXEC` register with the vendor's `PDSExecBase`-relative encoding.
+         **It does, at `pvrsgx_fw.c:680`, and it always did:**
+         `sgx_wr(sdev, cr->event_pds_base, event_pds_addr(sdev))`, where
+         `event_pds_addr()` (`:577-585`) subtracts `pds_pixel.base` under exactly
+         the vendor's `!SGX_FEATURE_EDM_VERTEX_PDSADDR_FULL_RANGE` condition.  Two
+         greps — one for the register name, one for the header constant — missed it
+         because the driver reaches the register through a **per-core table field**
+         (`cr->event_pds_base`), not a literal.  My own report 286 even quoted the
+         line and read it as "a raw device address".  **Rule: to decide whether a
+         register is written, grep for the per-core field name AND the helper that
+         computes its value, not just the offset or the literal.**  Live proof the
+         encoding is right: the debugfs `pds` node reports `offsets match: yes` and
+         `resolved target ... is exactly the PDS0 stub`.  This is the fifth
+         plausible-value-without-a-check in three sessions.  (Session 87; report 290.)
+
 ## 3. Corrections to older reports
 
 These corrections are preserved deliberately. Each is newer than the text it
