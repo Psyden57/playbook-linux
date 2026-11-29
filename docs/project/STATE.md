@@ -51,6 +51,30 @@ contributed the pointer, not new material.
   and the launch-stub rewrite (§118) is the only remaining option — the operator's
   call, not a boot.**  Trap 452: never read a bit out of a hex constant by eye.
 
+**THE 1.17 µKERNEL IS EXTRACTED, AND IT IS A DIFFERENT PROGRAM FROM 1.8 (report
+293).**  The 1.17 drop is kernel-module only, so the µkernel cannot be built from
+source the way the 1.8 one now can — but it **is** shipped, embedded in the userspace:
+
+* **`/usr/lib/libsrv_init.so.1.17.4948957` at offset `0x121e0`, 19 984 B, md5
+  `fb27ce82eaf6b85cdab189c8163ec1b7`**, and its 32-byte header is byte-identical to
+  the 1.8 image's.  Found by searching for that header magic — entropy and
+  printable-ratio scans both missed it.  Disassembles cleanly (2498 instructions).
+* **Measured difference: only `277 / 4996` words (5.5 %) are shared with the 1.8
+  build**, first divergence at word 8.  So the **ABI matches** (every `HOST_CTL`
+  field agrees — report 292) but the **code does not**: the vendor reworked the
+  µkernel substantially between 1.8 and 1.17.  **This is the opposite of what I
+  suggested before measuring**, and it partly deflates report 292's new option.
+* **The fork is therefore three-way, not two:** (a) 1.8 µkernel + 1.8 `libsrv_um` —
+  a coherent pair we can build but do not run; (b) the 1.17 µkernel — now extracted,
+  but only patchable as a binary; (c) the open µkernel — still stalled at the state
+  emit.
+* **By-product worth having:** neither µkernel contains an `emitpds` (0 sites in
+  both), so the PDS dispatcher is a separate PDS program in both — consistent with
+  reports 290 and trap 455.
+* Reproducible: `tools/bench/gpu/extract-uk117-ukernel.sh` (self-checks the md5;
+  non-fatal on mismatch, since a userspace update would legitimately carry a new
+  µkernel).
+
 **THE VENDOR µKERNEL NOW BUILDS FROM SOURCE AND REPRODUCES THE SHIPPED IMAGE
 BYTE-FOR-BYTE (report 292).**  DECISIONS §115 said "the vendor binary is evidence,
 never a deployment target"; that reasoning rested on our loader needing a `mkukfw`
