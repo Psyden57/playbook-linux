@@ -83,17 +83,36 @@ parked vendor stack.
   a **220-word dispatcher**.  **So the remaining difference is WHO DISPATCHES** —
   PDS in the vendor's design, the µkernel in ours (DECISIONS §132), now visible in
   the launch registers.
-* **Stage 3 would therefore mean rebuilding our µkernel to *be* the vendor's
-  dispatcher** — a rewrite of the port's central architectural decision, not a
-  launch-stub fix.  **This is a decision for the operator and is not taken.**
-  Recommendation: **do not** take it — the vendor architecture is the one whose
-  dispatcher eight sessions have failed to reproduce, and the parked vendor stack
-  implements it exactly.
+* **Stage 3 is CLOSED BY MEASUREMENT (report 291) — the launch-stub/dispatcher
+  axis is done.**  The missing mechanism was a USSE-side `emitpds` that re-fetches
+  the PDS program.  The record already had a negative (`rearm9`) with one hole: the
+  one-shot flag was consumed by the **first** task end at boot, so the emit fired
+  once, early, and never on a pass a fetch could follow.  Closed with
+  `UK_REARM_EVERY=1` (emit at **every** task end, no flag) against a one-shot
+  control, same tree:
+
+  | arm | emits | flag loads | entry | tick |
+  |---|---|---|---|---|
+  | control `s87ctl` `d25a6f50…` | 7 | 7 | **2** | `0x101` |
+  | every `s87every` `6ea3abef…` | 7 | **0** | **2** | `0x101` |
+
+  `tick = 0x101` (~257 passes) proves the emit executed hundreds of times; the
+  program was still fetched exactly twice.  Both arms verified in the binary
+  (7 `emit.t2` sites, `sgx-disasm`) and both carry the `pds_size`/`pds_addr`
+  patches.  **So a USSE-side `emitpds` does not cause a PDS fetch at any cadence**,
+  and with the two earlier negatives (emit at `init_set`'s end faults the launch;
+  `phas` at every task end regressed) **stage 3 has no viable construction.**
+* **The launch-stub / dispatcher axis is therefore CLOSED** — the ninth such axis
+  (traps 416, 425, 427, 446, 447, 448, 449, 451–455).  Per the abort condition
+  agreed before this work, **the parked vendor stack is now the answer unless the
+  operator chooses otherwise.**  The remaining difference from the vendor is
+  structural: their `EVENT_PDS_EXEC` points at a 220-word dispatcher that issues
+  its own `doutu` per event; ours points at a 6-word stub that hands every event
+  to the µkernel.
 * **`ATTRIBUTE_SIZE` is load-bearing and not understood:** `1` fails the probe
   (report 289), `9` works, and 9 (144 B = 36 words) is too small to cover the
   control-block words our event handler reads (to `0x3c` = 240 B), so the field is
   not a window over our handler either.  Only "9 is required" is established.
-
 **THE LIBDBM 8× PITCH BUG IS FIXED AT SOURCE, A/B-VALIDATED AND DEPLOYED — the
 `LD_PRELOAD` shim is RETIRED.**  `libdbm` asked for `width=1, height=<bytes>,
 bpp=8`; omapdrm aligns the scanline pitch to 8, so every buffer was allocated 8×

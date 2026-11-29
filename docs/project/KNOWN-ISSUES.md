@@ -5890,6 +5890,31 @@ report 121 §3/§11/§12.
          `resolved target ... is exactly the PDS0 stub`.  This is the fifth
          plausible-value-without-a-check in three sessions.  (Session 87; report 290.)
 
+455. **A USSE-side `emitpds.tasks.taske` does NOT re-fetch the PDS program, at ANY
+         cadence — measured with the one-shot guard removed.**  Session 76 measured
+         that one emit did not re-fetch (`rearm9`: `entry = 2`), but the one-shot flag
+         was consumed by the **first** task end at boot, so the emit fired once, early,
+         and never on a pass a fetch could follow — leaving "the emit does not work"
+         and "the emit never ran when it mattered" indistinguishable.  Session 87
+         closed that with `UK_REARM_EVERY=1` (emit at every task end, no flag) against
+         a one-shot control from the same tree:
+
+         | arm | emits in image | flag loads | entry | tick |
+         |---|---|---|---|---|
+         | control `s87ctl` `d25a6f50…` | 7 | 7 | **2** | `0x101` |
+         | experiment `s87every` `6ea3abef…` | 7 | **0** | **2** | `0x101` |
+
+         `tick = 0x101` (~257 passes) proves the timer path ran, so the emit executed
+         hundreds of times and the program was still fetched exactly twice.  Both arms
+         verified in the binary (`sgx-disasm`, 7 `emit.t2` sites each) and both carry
+         the `pds_size`/`pds_addr` loader patches — the omission that invalidated the
+         earlier `rearm5` attempt.  **Consequence:** the PDS-side re-fetch cannot be
+         chained from the USSE task end, so the vendor's three-task launch structure
+         cannot be reproduced that way.  Combined with the emit at `init_set`'s end
+         faulting the launch (`BIF int 0xe000 fault 0xfef4000`) and the `phas`-at-every-
+         end regression, the launch-stub/dispatcher axis is closed.  (Session 87;
+         report 291; firmwares kept as `.e_ctl` / `.e_every`.)
+
 ## 3. Corrections to older reports
 
 These corrections are preserved deliberately. Each is newer than the text it
