@@ -1,13 +1,33 @@
-# Handoff — session 85 (absolute) → session 86
+# Handoff — session 86 (absolute) → session 87
 
 Self-contained.  **A paste-ready kickoff prompt is at the end (§6).**
 Numbering: the reports call the Linux-era sessions "session 1…N", i.e. absolute
-`N+6` — this handoff is for **absolute 86 = Linux-era 80**, written at the
-session-85 close.  See `docs/sessions/NUMBERING.md`.
+`N+6` — this handoff is for **absolute 87 = Linux-era 81**, written at the
+session-86 close.  See `docs/sessions/NUMBERING.md`.
 
-> **SESSION 85 RESULT: the ctlblk store offset is SETTLED (`st.a.d r17, #N` is
-> word N, 0-based), the reason session 84's trace read zero is FOUND (a GPU reset
-> MEMSETS the control block), and the trace instrument is RECOVERED.**
+> **SESSION 86 RESULT: "TASK ADMISSION" IS DISSOLVED — no µkernel dispatches the
+> state-copy task — and the wall is now a REGISTER FACT.**  The session-85
+> prescription (instrument the µkernel where it "issues the state-record task
+> start") has **no site**, settled statically before any boot: our image writes
+> `VDM_CTRL_STREAM_BASE` (0x238), pulses `VDM_START` (0x200), then `lapc`, and
+> never reads the stream base back; the vendor's `KickTA` writes the same two
+> registers unconditionally (`ta.asm:3450`, `:4630`); the DDK spec says USSE
+> execution "is triggered by the **SGX PDS hardware component**"
+> (`Microkernel.Overview.1.1.5` §5); the clone's own `docs/PDS.md` agrees.  The
+> hardware's own status register answers instead:
+> **`EUR_CR_VDM_WAIT_FOR_KICK` (0x0348) STATUS b0** = "the VDM has finished the
+> control stream and idled".  Measured on four clean boots (module `27d6fedf…`):
+> idle **1**; the stalling frame **0** at every sample through the full 2 s, twice;
+> `SGXGEN_NO_STATE` **1** throughout; and `SGXGEN_STATE_NO_MTEEMIT` **1 → 0** (TE
+> awake, `0x001800f8`) **→ 1** in one tight 0.15 s run — the instrument's own
+> positive control on this silicon.  **So the VDM never leaves the control stream
+> in a stalling frame, and `MTE_EMIT` b17 is what holds it there** — session 82's
+> inference, now a register fact.  Two negatives, same build: `PDS_PC_BASE`
+> (0x0b2c) is **not** a live PC (constant while `USE0_SERV_EVENT` climbed), and
+> USE2/USE3 service counters are EMPTY (no vertex-pipe task on any of the four
+> pipes).  Trap 447; DECISIONS §132; module reverted to `96368b07…` and proven.
+
+> **SESSION 85 RESULT (context): the ctlblk store offset is SETTLED.**
 > `UK_STORE_PROBE=1` wrote the proven TICKLOG store verbatim at `#0x37`
 > (`0x22222222`), the same form at `#0x3e` (`0x12345678`) and a `0x5a5a5a5a`
 > stamp at `#0x3d`; read MID-HANG with the fault cleared, every store landed at
@@ -77,7 +97,7 @@ browser.  The long-term graphics route is the open `powervr_sgx` stack
 * **A render can (intermittently) storm IRQ 147 and wedge the DMM/TILER**
   (traps 423/424).
 
-## 0b. Where the next session picks up — does the VDM's state record ever get its USE task ADMITTED?
+## 0b. Where the next session picks up — WHICH record is the VDM parked in?
 
 **State (session 85).**  The blocking question is SETTLED and the instrument is
 RECOVERED.  `st.a.d r17, #N` addresses **word N (0-based)** — measured directly
@@ -102,15 +122,49 @@ static checks came out clean: our clear record's info word is `0x0e022403`
 (byte-identical to the DDK capture) and `SEC_EXEC` (b16) is legitimately 0 (the
 SGX540 defines `SGX_FEATURE_SECONDARY_REQUIRES_USE_KICK`).
 
-**THE NEXT EXPERIMENT — does a USE (vertex-pipe) task ever get ADMITTED?**  This
-is what the wall now reduces to, after every client-side and program-body cause
-was excluded by measurement.  The question is narrow and answerable:
-**when the VDM processes the state record, does the µkernel ever start the USE
-task at all?**  Build a µkernel instrument that records **task admission**
-(a store at the moment the µkernel issues the task start for a state record —
-i.e. around the PDS program's DOUTU path or the µkernel's own USE dispatch, NOT
-the client program), read it mid-hang with the fault cleared, on a fresh boot
-(`resets 0`), with `gen 0` and a live `TAFLIGHT` in the same dump.  Use the
+**ANSWERED IN SESSION 86 — THE QUESTION WAS MISPOSED, AND THE WALL IS NOW A
+REGISTER FACT.**  The text below (session 85) asked for a µkernel instrument of
+"task admission".  **No µkernel dispatches the state-copy task**, so there was no
+site to instrument: our image writes `VDM_CTRL_STREAM_BASE` then pulses
+`VDM_START` then `lapc` and never reads the stream base back; the vendor's
+`KickTA` writes the same two registers unconditionally (`ta.asm:3450`, `:4630`);
+the DDK spec says USSE execution "is triggered by the **SGX PDS hardware
+component**" (`Microkernel.Overview.1.1.5` §5); and the clone's own `docs/PDS.md`
+agrees.  The hardware's own status register answers it instead:
+**`EUR_CR_VDM_WAIT_FOR_KICK` (0x0348) STATUS b0** — "the VDM has finished the
+control stream and idled".  **Measured, four clean boots, module `27d6fedf…`:**
+idle **1**; the stalling frame **0** at every sample through the full 2 s (twice);
+`SGXGEN_NO_STATE` **1** throughout; and `SGXGEN_STATE_NO_MTEEMIT` **1 → 0** (TE
+awake) **→ 1** in one tight run — the instrument's own positive control here.
+**So the VDM never leaves the control stream in a stalling frame, and `MTE_EMIT`
+b17 is what holds it there** (session 82's inference, now a register fact).  Two
+negatives in the same build: `PDS_PC_BASE` (0x0b2c) is not a live PC, and USE2/USE3
+counters are EMPTY.  Trap 447; DECISIONS §132.  **Do not build the admission
+instrument**; the next read is `VDM_CONTEXT_STORE_STATE0/1` (0x340/0x344), which
+carry a state record's own `MTE_EMIT`/`SD`/`USEPIPE`/`BASEADDR`.
+
+**CONTINUATION (same session): that next read was done and is EXCLUDED, and the
+two-kick A/B produced a new, unexplained state.**  `VDM_CONTEXT_STORE_STATE0/1`
+read **zero in idle, in the stalling baseline, and under `NO_STATE`** — the arm
+where the stream completes — so they are inert here, not a per-record trace (the
+vendor only writes them inside `SGX_FEATURE_VDM_CONTEXT_SWITCH`; the read path was
+controlled in the same dump).  Trap 448; DECISIONS §133.  And **`-k 1` puts the
+MTE clock asleep**: `CLKGATESTATUS 0x001800e0` (bit 4 clear) against the
+baseline's `0x001800f0`, reproducible on two clean boots per arm, with the VDM
+still in the stream and the same timeout in both.  That is a **question, not a
+mechanism** — the correlation runs against the causal direction (the MTE-awake
+baseline still stalls), so do not build on it.
+
+**The session-85 text, kept as the record of what was prescribed:**
+
+**The experiment that was prescribed — does a USE (vertex-pipe) task ever get
+ADMITTED?**  This is what the wall then reduced to, after every client-side and
+program-body cause was excluded by measurement.  Build a µkernel instrument that
+records **task admission** (a store at the moment the µkernel issues the task
+start for a state record — i.e. around the PDS program's DOUTU path or the
+µkernel's own USE dispatch, NOT the client program), read it mid-hang with the
+fault cleared, on a fresh boot (`resets 0`), with `gen 0` and a live `TAFLIGHT`
+in the same dump.  Use the
 session-85 instrument rules below (monotonic counter, not the stage word; parsed
 by word index).  The possible results and what each means:
 
@@ -125,7 +179,8 @@ by word index).  The possible results and what each means:
   itself is suspect (trap 430/443): fix the read phase before interpreting.
 
 `USE0/1_SERV_VERTEX` is NOT this instrument — it reads EMPTY under `NO_STATE`
-too, where the TE wakes (trap 430).
+too, where the TE wakes (trap 430).  **(Session 86 adds: USE2/USE3 read EMPTY as
+well, so no vertex-pipe task is serviced on any of the four pipes.)**
 
 **Instrument rules that now apply (session 85).**  Use `UK_CCBTRACE`'s monotonic
 `do_ta` count (word 0x35) for "how far did the TA path get" — NOT the
@@ -378,6 +433,71 @@ work, **and do not add more marker variants without a positive control** (trap
 
 **SETTLED (trap 417): do not build an argument on `EVENT_STATUS2`.**
 
+## 0d. WHERE SESSION 87 STARTS — two upstream stacks to evaluate (operator's direction, report 284)
+
+The operator has directed the next session to start **off the bench**, reading two
+public repositories.  Report 284 is the survey done at the end of session 86;
+read it first.  The two questions and their short answers:
+
+**1. `github.com/maemo-leste/sgx-ddk-um` — is it a better stack than the closed
+one?  No: it is the SAME stack.**  `configure.ac` pins
+`ddk_version 1.17.4948957` — the exact version we vendor and the one the closed
+`pvrsrvkm_omap4_sgx540_120` UM is built from — and its `AC_OUTPUT` builds only
+`Makefile`, `pvrsrvinit/Makefile` and `dbm/Makefile`, so `ti443x/usr/lib` is
+**still prebuilt blobs**.  **But it carries `dbm/` as source, and `dbm/dbm.c` is
+the library we shimmed**: `buffer_create()` still does
+`width=1; height=size; bpp=8` (report 271's 8× pitch waste, verbatim), and
+`dbm_device_create()` still hard-requires `strcmp("omapdrm", ver->name)` and opens
+the primary node separately from a render node.  **The win is small and real:**
+patch the 8× at source and retire `dbmfix.so` + its exec wrapper + the repointed
+`.desktop`.  Then check whether maemo's `ti443x` blobs differ from our pvrports
+`v23.12/armv7` set (glibc vs musl matters — our root is musl and leans on
+`gcompat`).
+
+**2. `github.com/openpvrsgx-devgroup/linux_openpvrsgx` branch
+`letux/pvrsrvkm-1.8.869593` — anything we need?  Yes, and it is the more
+interesting of the two.**  It is **not** a driver branch: it is a **full Linux
+kernel tree** (1.5 M commits) carrying the **DDK 1.8.869593 kernel module as
+GPL-2 source** at `drivers/gpu/drm/pvrsgx/1.8.869593/eurasia_km/`.  That is the
+*same build* (`PVRVERSION_BUILD 869593`) as the evidence drop we have read since
+session 74 — now **buildable**, and it **includes the OMAP4 system glue** our port
+hand-rolled (`services4/system/omap4/sysconfig.c`).  Two things in that file are
+already useful, verified this session:
+
+* It confirms the **OCP interrupt wrapper gate** we found independently in session
+  76: `EUR_CR_OCP_IRQSTATUS_2 <- 1` then `EUR_CR_OCP_IRQENABLE_SET_2 <- 1`
+  (`SGX_OCP_NO_INT_BYPASS`).  Independent corroboration from a second copy of the
+  vendor source.
+* It carries the timing constants we have been guessing at —
+  `SYS_SGX_CLOCK_SPEED`, `SYS_SGX_HWRECOVERY_TIMEOUT_FREQ`,
+  `SYS_SGX_ACTIVE_POWER_LATENCY_MS`, and **`SYS_SGX_PDS_TIMER_FREQ` →
+  `ui32uKernelFreq`**, which is exactly trap 395's "period vs count" question.
+  The values are in the OMAP4 `syslocal.h`/`sysconfig.h` in that tree.
+
+**Do not over-read it (inference, flagged in the report):** it is still a
+**closed-microkernel** design needing the matching 1.8 UM.  It is a candidate to
+replace our closed *pair* with a **source-buildable pair**, NOT a route to the
+open stack the operator chose in session 85.  Whether it finds or draws a frame
+on our 540 is unknown and is the whole question.
+
+**Five host-side tasks, cheapest first — all boot-free (`report 284 §3`):**
+1. Fetch `dbm/`, build it against our libdrm/GBM, decide whether it replaces
+   `dbmfix.so`; patch the `width=1`/`bpp=8` creation at source if upstream has not
+   (it has not, on `master`).
+2. Read `SYS_SGX_PDS_TIMER_FREQ` and `SYS_SGX_CLOCK_SPEED`; settle trap 395 from
+   primary source.
+3. Check whether `drivers/gpu/drm/pvrsgx/1.8.869593/` **carries the microkernel
+   build**.  If the µkernel builds as part of that driver, that is a materially
+   different proposition from "our own µkernel, hand-written" and changes the
+   whole plan.
+4. Compare its SGX540/OMAP4430 Kconfig and DT binding against
+   `kernel/source/omap4-winchester.dts` and `pvrsgx_of.c`.
+5. Only if we intend to keep the closed UM: diff maemo's `ti443x/usr/lib` against
+   our pvrports set.
+
+**Do not conclude either repo is "better" before (1)–(4).**  What is verified is
+what each repo *is*, the `dbm` source, and the two corroborations above.
+
 ## 0c. The media, and the way back
 
 * **region 0 = `0x02C1DDC2`** — `boot/chainloader/kernel.img`, 10 450 520 B,
@@ -403,11 +523,11 @@ work, **and do not add more marker variants without a positive control** (trap
 | region 0 | **`0x02C1DDC2`** — no flash.  sha256 `70474c01…`, magic `0xD7C82D1F`, 10 450 520 B |
 | region 1 | sha256 **`20a5edd3a791a37ef5e6ab9a50d1c83f8967d8257ed76c9fe23a318d4b887422`** (live) |
 | hd3 | the session-71 rebake **`5d3eac8f…`** at `0x4915`, 62.5 G, `/dev/loop0` ext4 rw |
-| `BOOTCTR_FCTRY` | **`0x21`** at the session-84 close (`pbrpmb: topup: 0x21 >= threshold 0x1e, no write`) |
+| `BOOTCTR_FCTRY` | **`0x31`** at the session-86 close (`pbrpmb: topup: 0x31 >= threshold 0x1e, no write`) |
 | CPU | `nproc` 2; PID 1 affinity `0,1` |
 | GPU | `card1`/`renderD129` = `powervr_sgx`; `card0`/`renderD128` = `omapdrm`.  `resets` climbs **one per render** in a sweep, so start every measurement set from a fresh boot (`resets 0`) — a swept GPU returns empty messages (traps 423/424).  `BIF_FAULT 0` at idle |
 | firmware | `/lib/firmware/powervr_sgx/sgx540_ukernel.bin` = **`kick18ccb`** (`d4087521…`, 14 760 B) — **unchanged in session 84**.  Preserved `.kick17ccbtrace` `79bffc34…` (invalid), `.kick16tail` `744b072d…`, …, `.working` = kick10 `3fbbd11b…` |
-| module | **`96368b07…`** — **unchanged in session 84** (per-core `DMS_CTRL` partitions + the fault message: requestor, direction, `DIR_LIST_BASE0` vs kernel PD, `*_REQ_BASE`, `MEM_REQ_STAT`).  Reverts: `.pre-dms540` `92e14ad4…`, `.pre-reqlog` `91729a08…`, `.pre-pdlog` `21833840…`, `.pre-reqbase` `2c191e1a…`, plus `.pre-edm32` `6ca3b4bf…`, `.pre-usectrl` `f54af284…`, `.pre-serv` `4a928e15…`, `.pre-render` = `.working` `10c6f435…` |
+| module | **`96368b07…`** live (reverted from the session-86 instrument and proven).  The session-86 instrument build **`27d6fedf…`** adds `VDM_WAIT_FOR_KICK` 0x0348, `PDS_PC_BASE` 0x0b2c (per-core field, 0 on the 545) and USE2/USE3 service counters 0x0b88-0x0b9c to the `status` node — kept on the unit as `powervr_sgx.ko.s86vdmwait`, pre-session copy `.pre-s86` `96368b07…`.  `96368b07…` is per-core `DMS_CTRL` partitions + the fault message.  Reverts: `.pre-dms540` `92e14ad4…`, `.pre-reqlog` `91729a08…`, `.pre-pdlog` `21833840…`, `.pre-reqbase` `2c191e1a…`, plus `.pre-edm32` `6ca3b4bf…`, `.pre-usectrl` `f54af284…`, `.pre-serv` `4a928e15…`, `.pre-render` = `.working` `10c6f435…` |
 | desktop | **llvmpipe** (DECISIONS §119).  Do **not** conclude "on the SGX" from `map_files` |
 | panel | LVDS `card0-LVDS-1`, `bl_power` 0, dpms On; gesture handle 0 height (temporary, DECISIONS §114) |
 | WLAN | **`wlan0` UP** (`10.194.186.131/13`); `usb0` `169.254.0.1/16` UP, dropbear running.  **`iw` is not installed** |
@@ -575,39 +695,108 @@ arm-buildroot-linux-gnueabihf-gcc -static -O2 -Wall -DSGXGEN_DRM \
 ## 6. Paste-ready kickoff prompt
 
 ```
-PlayBook (OMAP4430 "winchester") — session 86 (absolute; Linux-era 80)
+PlayBook (OMAP4430 "winchester") — session 87 (absolute; Linux-era 81)
 
 Workspace: this repository — a git checkout.  Map: docs/README.md.
 
 READ FIRST, in this order: docs/project/SAFETY.md, STATE.md, HANDOFF.md (this
-file), ROADMAP.md item 7a (a4j then a4e), KNOWN-ISSUES.md §2 (traps 416-446) and
-§3 (3.36), DEVELOPMENT.md §2/3/3a/4/5/7a, DECISIONS.md 112-131,
-docs/reports/INDEX.md, report 283 AND 282,
+file, especially **section 0d**: session 87 starts on report 284, off the bench),
+ROADMAP.md item 7a (a4k then a4e), KNOWN-ISSUES.md §2 (traps 416-448) and
+§3 (3.36), DEVELOPMENT.md §2/3/3a/4/5/7a, DECISIONS.md 112-133,
+docs/reports/INDEX.md, **report 284** then report 283 AND 282,
 docs/reference/sgx540-factsheet.md AND docs/reference/sgx540-ddk18-facts.md,
-docs/captures/sgx540-first-render-2026-11-27.txt (the SESSION 85 section AND all
-session-81 through session-84 sections incl. CONTINUATION),
+docs/captures/sgx540-first-render-2026-11-27.txt (the SESSION 86 sections AND all
+session-81 through session-85 sections incl. CONTINUATION),
 docs/contradictions/sgx540-cache-ctrl-breaks-dispatch.md,
-docs/sessions/session-85.md, session-84.md, session-83.md, session-82.md,
-session-81.md and session-80.md.
+docs/sessions/session-86.md, session-85.md, session-84.md, session-83.md,
+session-82.md, session-81.md and session-80.md.
+
+SESSION 87'S DIRECTION (operator, at the session-86 close): start by evaluating
+two upstream stacks OFF THE BENCH, and report 284 is the survey done on them.
+
+  (1) github.com/maemo-leste/sgx-ddk-um -- IS IT A BETTER STACK THAN THE CLOSED
+      ONE?  NO: it is the same 1.17.4948957 UM we already run.  configure.ac pins
+      that version and its AC_OUTPUT builds only Makefile, pvrsrvinit/Makefile and
+      dbm/Makefile, so ti443x/usr/lib is still prebuilt blobs.  THE REAL FIND is
+      dbm/dbm.c -- the source of the libdbm we shimmed with LD_PRELOAD.  It still
+      does width=1; height=size; bpp=8 (report 271's 8x pitch waste, verbatim) and
+      still hard-requires strcmp("omapdrm", ver->name).  So: patch the 8x at
+      SOURCE and retire dbmfix.so + its exec wrapper + the repointed .desktop.
+
+  (2) github.com/openpvrsgx-devgroup/linux_openpvrsgx branch
+      letux/pvrsrvkm-1.8.869593 -- ANYTHING WE NEED?  YES, and it matters more.
+      It is NOT a driver branch: it is a FULL LINUX KERNEL TREE carrying the DDK
+      1.8.869593 kernel module as GPL-2 source at
+      drivers/gpu/drm/pvrsgx/1.8.869593/eurasia_km/ -- the SAME build
+      (PVRVERSION_BUILD 869593) as the evidence drop we have read since session 74,
+      now buildable, INCLUDING services4/system/omap4/sysconfig.c, the OMAP4 glue
+      our port hand-rolled.  It independently confirms the OCP interrupt gate we
+      measured in session 76 (IRQSTATUS_2 then IRQENABLE_SET_2 bit 0) and carries
+      SYS_SGX_PDS_TIMER_FREQ / SYS_SGX_CLOCK_SPEED, which is trap 395's question.
+      DO NOT OVER-READ IT (inference): it is still a CLOSED-MICROKERNEL design
+      needing the matching 1.8 UM -- a candidate to replace our closed PAIR with a
+      source-buildable pair, NOT a route to the open stack chosen in session 85.
+
+  FIVE HOST-SIDE TASKS, CHEAPEST FIRST, ALL BOOT-FREE (report 284 section 3):
+   (a) fetch dbm/, build against our libdrm/GBM, decide whether it replaces
+       dbmfix.so; patch the width=1/bpp=8 creation at source if upstream has not
+       (it has not, on master);
+   (b) read SYS_SGX_PDS_TIMER_FREQ and SYS_SGX_CLOCK_SPEED, settle trap 395 from
+       primary source;
+   (c) CHECK WHETHER drivers/gpu/drm/pvrsgx/1.8.869593/ CARRIES THE MICROKERNEL
+       BUILD -- if the ukernel builds as part of that driver, that is a materially
+       different proposition from "our own ukernel, hand-written" and changes the
+       whole plan.  This is the highest-information item of the five;
+   (d) compare its SGX540/OMAP4430 Kconfig and DT binding against
+       kernel/source/omap4-winchester.dts and pvrsgx_of.c;
+   (e) only if we keep the closed UM: diff maemo's ti443x/usr/lib against our
+       pvrports set (glibc vs musl matters -- our root is musl and leans on
+       gcompat).
+
+  Do NOT conclude either repo is "better" before (a)-(d).
 
 WHERE IT STANDS: Linux 7.3.3 on hd3 (Nura).  region 0 0x02C1DDC2 (no flash),
-region 1 20a5edd3..., hd3 5d3eac8f grown to 62.5 G, BOOTCTR_FCTRY 0x21.
+region 1 20a5edd3..., hd3 5d3eac8f grown to 62.5 G, BOOTCTR_FCTRY 0x31.
 card1/renderD129 = powervr_sgx running the open microkernel kick18ccb
-(d4087521); module 96368b07 (per-core DMS_CTRL + fault diagnostics).  wlan0 up,
-usb0 up, desktop LLVMPIPE -- measured.  Do NOT conclude "on the SGX" from
-/proc/PID/map_files -- ask GL (DECISIONS 119).
+(d4087521); module 96368b07 (per-core DMS_CTRL + fault diagnostics).  wlan0 down
+(the resets took it down), usb0 up, desktop LLVMPIPE -- measured.  Do NOT
+conclude "on the SGX" from /proc/PID/map_files -- ask GL (DECISIONS 119).
 
-THE RENDER STALL IS UNCHANGED: the VDM waits for the MTE state EMIT (MTE_EMIT
-b17), and the state-copy USSE task never emits.  THE CLIENT IS PROVEN (session
-82): the DDK's own 540 capture (43040e00 0e022403) is byte-identical to our
-clear record, our emit.t1 equals the vendor's BuildEMITMTE, the kernel builds
-the same TA command, and the upstream frame tool renders on CE5310.  Excluded BY
-MEASUREMENT: the record fields (416/425), the PDS address (427), the state-copy
-DOUTD, the USE pipe (0/1/all), USE_CTRL and EDM-32 (426/428), LASTKICK (420),
-IDXFIFO (419).
+THE RENDER STALL: the VDM waits for the MTE state EMIT (MTE_EMIT b17), and the
+state-copy USSE task never emits.  THE CLIENT IS PROVEN (session 82): the DDK's
+own 540 capture (43040e00 0e022403) is byte-identical to our clear record, our
+emit.t1 equals the vendor's BuildEMITMTE, the kernel builds the same TA command,
+and the upstream frame tool renders on CE5310.  Excluded BY MEASUREMENT: the
+record fields (416/425), the PDS address (427), the state-copy DOUTD, the USE
+pipe (0/1/all), USE_CTRL and EDM-32 (426/428), LASTKICK (420), IDXFIFO (419),
+and the state-copy PROGRAM BODY including the vendor's own 540-compiled form
+(446).
 
-SESSION 85 RESULT: THE ctlblk STORE OFFSET IS SETTLED, THE TRACE ZEROS ARE
-EXPLAINED, AND THE INSTRUMENT IS RECOVERED.  `st.a.d r17, #N` is word N
+SESSION 86 RESULT: "TASK ADMISSION" IS DISSOLVED AND THE WALL IS A REGISTER
+FACT.  No ukernel -- ours or the vendor's -- dispatches the state-copy task, so
+the session-85 prescription had NO SITE to instrument: our image writes
+VDM_CTRL_STREAM_BASE (0x238), pulses VDM_START (0x200), then `lapc`, and never
+reads the stream base back (grep 'ldr #142' = 0 hits); the vendor's KickTA writes
+the same two registers UNCONDITIONALLY (ta.asm:3450, :4630; the guarded copies
+are inside SGX_FEATURE_VDM_CONTEXT_SWITCH, which this core does not define); the
+DDK spec says USSE execution "is triggered by the SGX PDS hardware component"
+(Microkernel.Overview.1.1.5 §5); the clone's own docs/PDS.md agrees.  The
+hardware's own status register answers instead: EUR_CR_VDM_WAIT_FOR_KICK (0x0348)
+STATUS b0 = "the VDM has finished the control stream and idled".  MEASURED, four
+clean boots, module 27d6fedf: idle 1; the stalling frame 0 at every sample
+through the full 2 s, TWICE; SGXGEN_NO_STATE 1 throughout; and
+SGXGEN_STATE_NO_MTEEMIT going 1 -> 0 (TE awake, 0x001800f8) -> 1 in one tight
+0.15 s run -- the instrument's own positive control on this silicon.  So the VDM
+NEVER LEAVES THE CONTROL STREAM in a stalling frame and MTE_EMIT b17 is what
+holds it there: session 82's inference, now a register fact.  TWO NEGATIVES, same
+build: PDS_PC_BASE (0x0b2c) is NOT a live PC (constant 0x00200e50 across 8 tight
+idle samples while USE0_SERV_EVENT climbed 0x1040f -> 0x1043a), and USE2/USE3
+service counters (0x0b88..0x0b9c) are EMPTY -- no vertex-pipe task is serviced on
+any of the four pipes.  Trap 447; DECISIONS 132; module reverted to 96368b07 and
+proven (instrument kept on the unit as powervr_sgx.ko.s86vdmwait).
+
+SESSION 85 RESULT (context): THE ctlblk STORE OFFSET IS SETTLED, THE TRACE ZEROS
+ARE EXPLAINED, AND THE INSTRUMENT IS RECOVERED.  `st.a.d r17, #N` is word N
 (0-based) -- measured directly (control 0x37=22222222, #0x3e=12345678,
 do_ta #0x3d=5a5a5a5a, neighbours 0), matching the emulator's [moe] model;
 ISA.md:1484's 1-based rule is the non-moe repeated form -- do NOT write #(W-1).
@@ -634,21 +823,42 @@ allocations instead of adding coverage (found with `-n 0`), which also means
 session 83's second fault (0x1f000, requestor 0x0002) does not reproduce -- it
 was the unmapped baseline ring, not a second writer.
 
-WORK NEXT (HANDOFF section 0b).  The offset question that blocked every ctlblk
-instrument is SETTLED (`#N` is word N, 0-based; trap 443), the trace instrument
-is RECOVERED, and the state-copy PROGRAM BODY is EXCLUDED (the vendor's own
-compiled 540 program does not wake the TE either; trap 446).  Also NEGATIVE
-earlier: the SB field names nothing, MMU bypass is excluded, the ldad-site diff
-finds no mixed-up field.
+WORK NEXT (HANDOFF section 0b).  "Task admission" is DISSOLVED: no ukernel
+dispatches the state-copy task, so the session-85 prescription had NO SITE --
+do NOT build it.  The hardware's own register answered instead:
+VDM_WAIT_FOR_KICK (0x0348) b0 = "the VDM finished the control stream and idled"
+reads 1 at idle, 0 through the whole stalling frame (twice), 1 under NO_STATE,
+and goes 1 -> 0 -> 1 in NO_MTEEMIT.  So the VDM NEVER LEAVES THE STREAM and
+MTE_EMIT b17 is what holds it there -- a register fact, not an inference.
 
-SO THE NEXT STEP IS: does the VDM's state record ever get its USE (vertex-pipe)
-task ADMITTED?  Build a ukernel instrument that records task ADMISSION (a store
-where the ukernel issues the state-record task start, or the PDS->USE dispatch),
-read it MID-HANG with the fault cleared, fresh boot, gen 0 with a live TAFLIGHT.
-Counter increments + TE sleeps -> a USE-pipe execution problem; counter 0 with
-do_ta count 1 -> the ukernel never starts the task (trace that dispatch);
-nothing moves -> the instrument is suspect (fix the read phase).  Then
-`FIX_HW_BRN_33181` (`IDLETA`/`RESUME_TA`).
+SO THE NEXT STEP IS NOT another register probe.  The first-follow-up reads were
+both taken this session: VDM_WAIT_FOR_KICK answered the admission question
+(above), and VDM_CONTEXT_STORE_STATE0/1 (0x340/0x344) are EXCLUDED -- zero in
+idle, baseline and NO_STATE, so inert on this core (trap 448).  The two-kick A/B
+also ran: -k 1 puts the MTE clock ASLEEP (CLKGATESTATUS 0x001800e0, bit 4 clear)
+against the baseline's 0x001800f0, reproducible, same timeout either way.  That
+is a QUESTION, not a mechanism -- the MTE-awake baseline still stalls, so the
+correlation runs against the causal direction.  Do not build on it.
+
+TWO WAYS FORWARD, operator's choice:
+ (a) ONE focused session to EXPLAIN the MTE-clock dependency: with -k 1 the MTE
+     is unclocked and the VDM still waits, which is not what the emit-ack story
+     predicts.  Cheap probes: read MTE_CTRL 0x23c across both arms, and check
+     whether the MTE gates off because nothing requested it (i.e. the VDM never
+     issued the emit boundary in the -k 1 stream, which carries scene+terminate
+     in ONE stream).
+ (b) STOP probing registers and PRICE THE LAUNCH-STUB REWRITE.  DECISIONS 118
+     names it as the largest remaining structural difference: the vendor launches
+     with three PDS programs ending in `emitpds.tasks.taske`
+     (sgx_init.use.asm.preproc:4622,4643); ours is a driver-side init plus one
+     `kick`.  Now that the PDS hardware is proven to be the dispatcher (447),
+     this is the most plausible mechanism left -- and it is a µkernel rewrite,
+     not a one-boot test.  Scope it before committing a session.
+
+SETTLED BY MEASUREMENT THIS SESSION, do not re-run: the ukernel admission
+instrument (no site, 447); PDS_PC_BASE/USE2/USE3 (inert/EMPTY, 447);
+VDM_CONTEXT_STORE_STATE0/1 (inert, 448); reading -k 1 as "the VDM finishes"
+(two sampling flaws, 448 -- the VDM stays in the stream in both arms).
 
 CARRIED FORWARD from the earlier sessions, they change how to measure: the page
 fault ENDS the job in ~0.07 s and MASKS the 2 s wall (clear it before any
@@ -656,8 +866,9 @@ mid-hang sample); with the fault cleared the writer deposits NO data -- 16384
 dwords all untouched -- directional (a page-table walk) but NOT evidence (trap
 430).  Do NOT re-run the size sweep, the invariance tests, the VDM-ring doubt,
 the SB build, covering 0x1000 alone, the offset experiment (settled, trap 443),
-the VEND540 program (excluded, trap 446), or reading a ctlblk instrument after a
-render (the reset wipes it).
+the VEND540 program (excluded, trap 446), the ukernel admission instrument
+(no site, trap 447), or reading a ctlblk instrument after a render (the reset
+wipes it).
 Every measurement set starts from a FRESH boot (resets 0): a swept GPU returns
 empty messages.  Time every failure with /proc/uptime -- BusyBox date has no %N,
 and "0 ms" for everything is the tell.
@@ -665,7 +876,9 @@ and "0 ms" for everything is the tell.
 SETTLED EARLIER -- do not re-open: TA_CTL's provenance (trap 431), TE_STATE=0,
 TE_PSG b24, the 0x618 page-table base, the 0x234 OTPM base.  Do NOT read a marker
 zero as evidence (trap 430): the client-side marker is still unvalidated.  But a
-CTLBLK instrument IS validated now (trap 443) -- read it mid-hang.
+CTLBLK instrument IS validated now (trap 443) -- read it mid-hang -- and so is
+the VDM_WAIT_FOR_KICK read (trap 447, with its 1 -> 0 -> 1 control on this
+silicon).
 
 READ THE DDK DROP, IT IS ALL EVIDENCE (DECISIONS 118).  DECISIONS 115 stands: the
 microkernel we RUN is ours; the vendor binary is evidence, never a deployment
@@ -693,16 +906,26 @@ wlan0 down; parse every ctlblk dump BY WORD INDEX; one word, one instrument
 147 and wedge the DMM/TILER, INTERMITTENTLY (423/424); the SGX545 init offsets
 are NOT the 540's (428); a GPU marker's zero needs a same-pipe control (430); a
 knob that relocates is not a knob that covers (433); a GPU reset MEMSETS the
-control block, so read a ctlblk instrument MID-HANG (443).
+control block, so read a ctlblk instrument MID-HANG (443); a dispatch the
+architecture attributes to HARDWARE has no ukernel site to instrument -- find the
+hardware's own status register (447, DECISIONS 132); a status register is a trace
+only if it CHANGES between two arms whose behaviour differs (448) -- and sample
+only once the job is provably in flight, stamped against dmesg, or you read the
+pre-submit idle window (448).
 
 BENCH: region 0 0x02C1DDC2; region 1 20a5edd3...; hd3 live /dev/loop0 ext4 rw;
-BOOTCTR 0x21; nproc 2, PID 1 affinity 0,1; battery Full; panel
+BOOTCTR 0x25; nproc 2, PID 1 affinity 0,1; battery Full; panel
 bl_power 0, dpms On; usb0 169.254.0.1/16 (PB_LINK=usb tools/pbssh.sh works; if
 it times out check the cable, the host VPN (trap 341) and ufw (trap 342) first).
+wlan0 is DOWN at the session-86 close (the GPU resets took it down).
 iw is NOT installed.  Firmware kick18ccb (d4087521), .working = kick10
 (3fbbd11b); module 96368b07 (per-core DMS_CTRL + fault diagnostics), reverts
 .pre-dms540 (92e14ad4), .pre-reqlog (91729a08), .pre-pdlog (21833840),
-.pre-reqbase (2c191e1a).  Also on the unit: instrument firmware
+.pre-reqbase (2c191e1a).  Also on the unit: TWO session-86 INSTRUMENT modules --
+powervr_sgx.ko.s86vdmwait (27d6fedf: VDM_WAIT_FOR_KICK 0x0348, PDS_PC_BASE,
+USE2/USE3) and powervr_sgx.ko.s86ctx (604b1c5b: adds VDM_CTX_STORE_STATUS/
+STATE0/STATE1); pre-session copies .pre-s86/.pre-s86b = 96368b07 -- and
+instrument firmware
 sgx540_ukernel.bin.{storeprobe,storeprobe3,storeprobe4,a21,stage85,ccb85}
 (session 85: the store-offset probe, the recovered ADDRLOG trace, the stage and
 CCBTRACE builds).  Client tool /tmp/frame-vend540 (eed54ce1, SGXGEN_STATE_VEND540

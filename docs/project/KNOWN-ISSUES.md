@@ -5562,6 +5562,142 @@ report 121 §3/§11/§12.
         hardware infers the secondary exec from the USE kick, so 0 is correct, not
         a missing bit.  So the record encoding is not the problem either.
 
+447. **A dispatch the architecture attributes to HARDWARE cannot be instrumented in
+        the µkernel — look for the hardware's own status register instead.**  Trap
+        446 and DECISIONS §131 handed over "does the VDM's state record ever get
+        its USE (vertex-pipe) task ADMITTED?" as a µkernel-instrument question, and
+        HANDOFF-86 §0b said to build "a store where the µkernel issues the
+        state-record task start".  **There is no such site, in our µkernel or the
+        vendor's**, and that was settled statically before any boot:
+
+        * **Our image kicks and returns.**  `/tmp/k18k.bin` (the `kick18ccb` recipe,
+          reproduced byte-identically as `d4087521…`) writes
+          `EUR_CR_VDM_CTRL_STREAM_BASE` (0x238) from `TA_TE`'s `cmd+0x250` and then
+          pulses `EUR_CR_VDM_START` (0x200); the next instruction is `lapc`.  The
+          image never *reads* 0x238 (`grep 'ldr #142'` = 0 hits), so it cannot walk
+          the stream.
+        * **The vendor ukernel does the same.**  `ta.asm`'s `KickTA` writes the
+          stream base at `:3450` and pulses `VDM_START` at `:4630`, both
+          **unconditional** (the guarded copies at `:939`/`:3129` are inside
+          `SGX_FEATURE_VDM_CONTEXT_SWITCH`, which this core does not define).  No
+          file under `services4/srvinit/devices/sgx/` decodes a `TAPDSSTATE_*`
+          field.
+        * **The spec says so outright.**  `SGX Services Microkernel.Overview.1.1.5`
+          §5: "Execution of the USSE micro-code is *triggered by the SGX PDS
+          hardware component* that schedules tasks on the USSE in response to
+          incoming software and hardware events."
+        * The clone's own `docs/PDS.md` and `docs/STATE.md` agree: the state-emit
+          programs are USSE `emit` programs the PDS runs, and the VDM decodes each
+          control-stream record itself.
+
+        So an "admission counter" would be a store at a site that does not exist —
+        the trap-430 cost with none of the upside.  **The generalizable rule:** when
+        the hardware owns a dispatch, the µkernel has nothing to observe; find the
+        register by which the *hardware* reports the same state.  Here that register
+        is `EUR_CR_VDM_WAIT_FOR_KICK` (0x0348) STATUS b0, named in
+        `sgx540defs.h:1150` and read by the vendor's own per-core debug dump
+        (`sgxinit.c:1073`); the vendor polls it as "wait for VDM to go idle"
+        (`ta.asm:3134-3148`, exit on 1).  Reading it cost one module build + four
+        boots and answered the question the µkernel instrument could not.
+
+        **MEASURED (session 86, module `27d6fedf…`, `kick18ccb`, every measurement
+        from `resets 0`), b0 = "the VDM has finished the control stream and idled":**
+
+        | configuration | b0 | CLKGATESTATUS |
+        |---|---|---|
+        | idle, fresh boot | **1** | `0x001000a0` |
+        | baseline render, t = 0.4/0.8/1.2/1.6 s, two clean boots | **0** | `0x001800f0` |
+        | baseline, after the reset | 1 | `0x001000a0` |
+        | `SGXGEN_NO_STATE` (stream completes, TE wakes) | **1** throughout | `0x001000a0` |
+        | `SGXGEN_STATE_NO_MTEEMIT`, tight 0.15 s sampling | 1 → **0** (TE wakes) → **1** by sample 14 | `0x001000a0` → `0x001800f8` → `0x001000a0` |
+
+        The last row is the instrument's own positive control **on this silicon**:
+        the bit goes 1 → 0 → 1 in real time while the stream starts and finishes.
+        So the semantics are measured here, not inferred from the vendor's MP-only
+        poll.  The stalling frame **never leaves the control stream** — b0 = 0 at
+        every sample through the full 2 s — and clearing `MTE_EMIT` b17 is what
+        lets it leave.  That converts session 82's inference ("the VDM waits for
+        the MTE state emit") into a register fact: **`MTE_EMIT` is what holds the
+        VDM inside the stream.**
+
+        **What it does NOT say.**  b0 = 1 is not "the render works": the
+        `NO_MTEEMIT` run idles the VDM and still ends `job timed out (… events
+        0x20000000/0x00000010)`, `0/1 frames right`.  And b0 = 0 does not separate
+        "still decoding the record" from "blocked on the task that record
+        dispatched" — it says only that the stall is on the **VDM's side of the
+        stream**, not downstream of it.
+
+        **Two negatives taken in the same build, both worth having.**  (a)
+        `PDS_PC_BASE` (0x0b2c) is **not a live program counter on this core**: 8
+        tight idle samples read a constant `0x00200e50` while `USE0_SERV_EVENT`
+        climbed `0x0001040f → 0x0001043a`, i.e. the PDS is provably running
+        tasks; mid-hang it is a constant `0x00a0048c`.  It is a configured value,
+        not a PC — do not read it as progress.  (b) **USE2/USE3 service counters
+        (0x0b88..0x0b9c) are EMPTY (`0x00010000`) at idle and through the hang on
+        all six**, so "the state task ran on a pipe the dump never watched" is
+        excluded — no vertex-pipe task is serviced on any of the four pipes.
+        (Note `PDS_PC_BASE` is 0x0b2c on the 540 but `EUR_CR_USE_FILTER2_EXTRA` on
+        the SGX545, so the dump reads it through a per-core field that is 0 on the
+        545 — trap 369's rule applied to a shared dump.)  (Session 86; module
+        `27d6fedf…` kept on the unit as `powervr_sgx.ko.s86vdmwait`, reverted to
+         `96368b07…` and proven; DECISIONS §132.)
+
+448. **`VDM_CONTEXT_STORE_STATE0/1` (0x340/0x344) are INERT on this core; and
+        `-k 1` puts the MTE clock ASLEEP — a state no earlier session recorded.**
+        Two results from the session-86 continuation (module `604b1c5b…`).
+
+        **(a) The context-store registers are excluded, and the A/B is what
+        excludes them.**  They carry a state record's own
+        `BASEADDR`/`SD`/`USEPIPE`/`MTE_EMIT`/`DATASIZE`, so they were the natural
+        next read for "which record is the VDM parked in".  Measured with the
+        fault cleared (full 2 s window), mid-hang:
+
+        | configuration | `STATUS` 0x33c | `STATE0` 0x340 | `STATE1` 0x344 |
+        |---|---|---|---|
+        | idle, fresh boot | 0 | 0 | 0 |
+        | baseline, 0.5 s and 1.2 s | 0 | 0 | 0 |
+        | **`NO_STATE`** (stream completes, VDM idles, TE wakes) | 0 | 0 | 0 |
+
+        **Zero in every configuration including the one where the stream
+        completes** — so these are static/inert here, not a per-record trace.  The
+        A/B was the point of the exercise (trap 447's `PDS_PC_BASE` lesson): an
+        identical baseline and `NO_STATE` reading means no per-record write.  The
+        vendor only writes them inside `SGX_FEATURE_VDM_CONTEXT_SWITCH`
+        (`ta.asm:3064-3116`, `sgx_utils.asm:3786-3802`), which this core does not
+        define.  **Read-path negative control passed in the same dump**:
+        `TE_SCREEN 0x0000f007` and `MTE_CTRL 0x000000a2` read correctly beside the
+        three zeros, so the zeros are real rather than a failed read.
+        **Do not re-read 0x340/0x344 expecting a per-record trace on this core.**
+
+        **(b) `-k 1` STARVES THE MTE CLOCK — reproducible, and new.**  Every
+        session since 79 recorded `CLKGATESTATUS 0x001800f0` as *the* mid-hang
+        signature.  Timestamped on-device series (0.1 s, `/proc/uptime`), two
+        independent clean boots per arm:
+
+        | arm | in-flight `CLKGATESTATUS` | units awake |
+        |---|---|---|
+        | `-k 2` (baseline) | `0x001800f0` | MTE, DPM, VDM, PDS0, IDXFIFO, b20 |
+        | `-k 1` | **`0x001800e0`** | DPM, VDM, PDS0, IDXFIFO, b20 — **no MTE** |
+
+        `0xf0 ^ 0xe0 = 0x10` = **bit 4, the MTE clock**.  TE (b3) is asleep in
+        both, and the VDM is still parked in the stream (b0 = 0 throughout) in
+        both, with the same `job timed out (… events 0x20000000/0x00000010)` and
+        `0/1 frames right`.  So it is a difference in **which units are clocked**,
+        not in the outcome, and it does not move the wall.
+
+        **What it does not say.**  Whether b4 asleep is the *cause* (the VDM waits
+        on an MTE-side acknowledge that an unclocked MTE cannot give) or a
+        *consequence* (nothing left to do, so the clock gated off) is **not
+        established** — and the correlation runs the other way from what a causal
+        reading needs: the baseline has the MTE awake and still stalls.  Record it
+        as a new, unexplained state on the same wall, worth one focused session.
+        **Instrument note that cost two bad readings:** the reset also gates MTE,
+        so a late sample reads `0x001000a0` and looks like "the VDM finished" —
+        every sample here is timestamped and compared against the dmesg timeout
+        for that run.  (Session 86 continuation; module `604b1c5b…` kept on the
+        unit as `powervr_sgx.ko.s86ctx`, live reverted to `96368b07…` and proven;
+        DECISIONS §133.)
+
 ## 3. Corrections to older reports
 
 These corrections are preserved deliberately. Each is newer than the text it

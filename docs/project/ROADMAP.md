@@ -65,6 +65,33 @@ steps.
 
 ## 7a. A real root on hd3, then SGX540 — **active (operator, session 53)**
 
+**THE ACTIVE ITEM FOR SESSION 87 (operator direction): evaluate two upstream
+stacks, off the bench — report 284.**  Both were surveyed at the session-86 close;
+nothing built or booted.
+
+* **(7a-stack-a) `maemo-leste/sgx-ddk-um` is NOT a different stack.**  It pins
+  `ddk_version 1.17.4948957` (ours) and builds only `dbm`/`pvrsrvinit` from source,
+  so `ti443x/usr/lib` is still blobs.  **Deliverable:** build `dbm/` against our
+  libdrm/GBM, patch the `width=1`/`bpp=8` creation at source (the 8× pitch waste,
+  report 271) and **retire `dbmfix.so` + its exec wrapper + the repointed
+  `.desktop`**.  Closes when the desktop runs with no `LD_PRELOAD`.  Boot-free
+  until the deploy.
+* **(7a-stack-b) `openpvrsgx` `letux/pvrsrvkm-1.8.869593` — decide whether it is a
+  better foundation than what we run.**  It is a full kernel tree carrying **DDK
+  1.8.869593 KM as GPL-2 source** plus the OMAP4 glue
+  (`services4/system/omap4/sysconfig.c`), independently confirming our session-76
+  OCP interrupt gate and carrying `SYS_SGX_PDS_TIMER_FREQ` (trap 395).  **The one
+  question that decides it: does that tree build the MICROKERNEL?**  If the µkernel
+  is built as part of the driver, this is a source-buildable *pair* and a serious
+  alternative to our hand-written µkernel; if not, it is a better-documented closed
+  KM and nothing more.  **Closes when** (a) the µkernel question is answered, (b)
+  its SGX540/OMAP4430 Kconfig + DT binding are compared against
+  `kernel/source/omap4-winchester.dts`, and (c) the operator has a
+  read-vs-replace recommendation with the cost of each.  **All boot-free.**
+  **Inference to check, not assume:** it is a closed-microkernel design needing the
+  matching 1.8 UM — a candidate to replace our closed *pair* with a source-buildable
+  pair, **not** a route to the open stack chosen in session 85.
+
 **Goal, in the operator's order:** move off the 64 MiB BusyBox root in region 1
 onto **hd3 (62.86 GiB)**, then get **SGX540 / OpenGL ES 2.0** hardware
 acceleration working so a real DE (Catacomb or Sxmo-dwm) can run.  This is item
@@ -900,6 +927,52 @@ flasher can replace at every point:
     (vertex-pipe) task ADMITTED?** — a µkernel instrument of task admission, read
     mid-hang.  Traps 443/444/445/446; DECISIONS §129/§130/§131.  **Do not vary
     the state-copy program again.**
+    (a4k) **"TASK ADMISSION" IS DISSOLVED: no µkernel dispatches the state-copy
+    task, and the wall is now a REGISTER FACT — the VDM never leaves the control
+    stream, and `MTE_EMIT` b17 is what holds it there (session 86).**  (a4j)
+    asked for a µkernel instrument of task admission; **there is no such site**,
+    settled statically with four sources before any boot: our image writes
+    `VDM_CTRL_STREAM_BASE` and pulses `VDM_START` then `lapc`, and never reads
+    the stream base back; the vendor's `KickTA` writes the same two registers
+    unconditionally (`ta.asm:3450`, `:4630` — the guarded copies sit inside
+    `SGX_FEATURE_VDM_CONTEXT_SWITCH`, which this core does not define); the DDK
+    spec says USSE execution "is triggered by the **SGX PDS hardware component**"
+    (`Microkernel.Overview.1.1.5` §5); and the clone's own `docs/PDS.md` says the
+    same.  **The instrument that does exist** is
+    `EUR_CR_VDM_WAIT_FOR_KICK` (0x0348) STATUS b0 — "the VDM has finished the
+    control stream and idled" — named in `sgx540defs.h:1150`, read by the
+    vendor's own per-core dump (`sgxinit.c:1073`), and polled by the vendor as
+    "wait for VDM to go idle" (`ta.asm:3134-3148`).  **Measured** (module
+    `27d6fedf…`, `kick18ccb`, four clean boots): idle **1**; the stalling frame
+    **0** at every sample through the full 2 s in two clean boots;
+    `SGXGEN_NO_STATE` **1** throughout; and `SGXGEN_STATE_NO_MTEEMIT` **1 → 0**
+    (TE awake, `0x001800f8`) **→ 1** in one tight 0.15 s sampling run — the
+    instrument's own positive control on this silicon.  So session 82's
+    inference is now a register fact.  **Two negatives excluded in the same
+    build:** `PDS_PC_BASE` (0x0b2c) is **not** a live PC (constant across 8 tight
+    idle samples while `USE0_SERV_EVENT` climbed), and USE2/USE3 service counters
+    are EMPTY, so "the task ran on an unwatched pipe" is out.  **What this does
+    not say:** b0 = 1 is not "the render works" (the `NO_MTEEMIT` run idles and
+    still times out), and b0 = 0 does not separate "still decoding the record"
+    from "blocked on the dispatched task".  **Next:** with the VDM provably
+    parked inside the stream, the question becomes *which* record it is parked
+    in — `VDM_CONTEXT_STORE_STATE0/1` (0x340/0x344) carry a state record's own
+    `MTE_EMIT`/`SD`/`USEPIPE`/`BASEADDR` fields and are the natural next read.
+    Trap 447; DECISIONS §132.  **Do not build the µkernel admission instrument.**
+    **Continuation (trap 448, DECISIONS §133):** that next read was done and
+    `VDM_CONTEXT_STORE_STATE0/1` are **INERT on this core** — zero in idle, in
+    the stalling baseline, and under `NO_STATE` (the arm where the stream
+    completes), with the read path controlled in the same dump.  **Line closed.**
+    The two-kick A/B also ran and produced something new: **`-k 1` starves the
+    MTE clock** (`CLKGATESTATUS 0x001800e0`, bit 4 clear) where the baseline has
+    it awake (`0x001800f0`), reproducible on two clean boots per arm, with the
+    VDM still in the stream and the same timeout in both.  It is a **question,
+    not a mechanism** — the correlation runs against the causal direction (the
+    MTE-awake baseline still stalls), so do not build on it.  **Next:** either
+    explain the MTE-clock dependency (one focused session), or stop probing
+    registers and price the launch-stub rewrite (three PDS programs ending in
+    `emitpds.tasks.taske` vs our single `kick`), which is now the largest
+    structural difference left.
     (a2) a
     heavy-redraw/frame-latency measurement (now meaningful — the TILER pressure
     is gone) and trap 350; (b) attach the CPU supply or confirm 1.35 V for all OPPs and settle the

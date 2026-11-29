@@ -5176,3 +5176,171 @@ no RPMB write.  Nothing goes upstream (§110).
 `drm/powervr_sgx/pvrsgx_fw.c:766` (the restart memset);
 `tools/ukernel/emu.py` (`addrs`, the `[moe]` model); `docs/ISA.md:1484-1486`;
 `ukernel/ukernel.py` (`UK_STORE_PROBE`, the event-entry and `do_ta` stamps).
+
+## 132. When the hardware owns a dispatch, the µkernel has nothing to instrument — read the hardware's own status register (session 86)
+
+**Decision.**  Before building a GPU-side instrument for "did X get dispatched",
+settle *who dispatches X*.  If the architecture attributes it to hardware (the
+PDS/VDM in this port), there is no µkernel store to place, and the instrument is
+a hardware status register read through the driver.  The concrete case: the
+render stall's remaining question was `MTE_EMIT`'s state-copy USE task, and the
+register that answers it is `EUR_CR_VDM_WAIT_FOR_KICK` (0x0348) STATUS b0.
+
+**Why.**  §131 and trap 446 handed over "does the VDM's state record ever get its
+USE (vertex-pipe) task **admitted**?" as a µkernel-instrument question, and
+HANDOFF-86 §0b prescribed "a store where the µkernel issues the state-record task
+start".  There is no such site, and four independent sources said so before a
+boot was spent:
+
+1. **Our image**: `str #142` (VDM_CTRL_STREAM_BASE) from `cmd+0x250`, then
+   `str #128` (VDM_START), then `lapc`.  It never reads the stream base back.
+2. **The vendor ukernel**: `KickTA` writes the same two registers
+   unconditionally (`ta.asm:3450`, `:4630`); the guarded copies are inside
+   `SGX_FEATURE_VDM_CONTEXT_SWITCH`, which the SGX540 does not define.
+3. **The spec**: `SGX Services Microkernel.Overview.1.1.5` §5 — USSE micro-code
+   execution "is triggered by the SGX PDS hardware component".
+4. **The project's own docs**: `docs/PDS.md`/`docs/STATE.md` describe the
+   state-emit programs as USSE `emit` programs the PDS runs.
+
+So an admission counter would have been a store at a nonexistent site: trap 430's
+cost with no possibility of a nonzero reading.  The register read cost one module
+build and four boots.
+
+**What it measured.**  b0 = "the VDM has finished the control stream and idled".
+Validated on this silicon as an instrument, with the transition observed in real
+time: idle **1**; the stalling frame **0** at every sample through the full 2 s,
+in two clean boots; `SGXGEN_NO_STATE` (stream completes) **1** throughout; and
+`SGXGEN_STATE_NO_MTEEMIT` going **1 → 0** as the stream starts, TE awake
+(`0x001800f8`), then **→ 1** as it finishes.  So session 82's inference is now a
+register fact: **`MTE_EMIT` b17 is what holds the VDM inside the control
+stream.**  The concept "task admission" dissolves: there is no separate admission
+step to observe, only whether the VDM returns from the stream.
+
+**Constraint — what it does not say.**  b0 = 1 is not "the render works": the
+`NO_MTEEMIT` run idles the VDM and still times out, `0/1 frames right`.  And
+b0 = 0 does not separate "still decoding the record" from "blocked on the task
+that record dispatched"; it says the stall is on the VDM's side of the stream,
+not downstream of it.  Two negatives came out of the same build and are worth
+keeping: `PDS_PC_BASE` (0x0b2c) is **not** a live program counter on this core
+(constant while `USE0_SERV_EVENT` climbed), and USE2/USE3 service counters are
+EMPTY, excluding "the task ran on an unwatched pipe".  Because 0x0b2c is
+`USE_FILTER2_EXTRA` on the SGX545, the dump reads it through a per-core field
+that is 0 on the 545 (trap 369).  Driver-side only; firmware unchanged.
+
+**Evidence.**  Trap 447; `docs/sessions/session-86.md`; module `27d6fedf…` (kept
+on the unit as `powervr_sgx.ko.s86vdmwait`, reverted to `96368b07…` and proven);
+`drm/powervr_sgx/pvrsgx_{dump,core}.c` and `pvrsgx_core.h` (the new per-core
+fields); `sgx540defs.h:1150,2600`; `ta.asm:3134-3148,3450,4630`;
+`eurasia_km/services4/srvkm/devices/sgx/sgxinit.c:1073`.
+
+## 133. Validate a status register with an A/B before reading it as a trace — and a clock bit that goes the wrong way is a question, not a cause (session 86 continuation)
+
+**Decision.**  Two rules, each bought with a bad reading in the same session.
+
+1. **A status register is a trace only if it changes between two configurations
+   whose behaviour differs.**  `VDM_CONTEXT_STORE_STATE0/1` (0x340/0x344) carry
+   a state record's own fields, which made them look like the right read for
+   "which record is the VDM parked in".  They read **zero in idle, in the
+   stalling baseline, and under `NO_STATE`** — the last being the configuration
+   where the stream completes, the VDM idles and the TE wakes.  An identical
+   reading across that A/B means no per-record write, so the line is closed.  The
+   read path was controlled in the same dump (`TE_SCREEN 0xf007`,
+   `MTE_CTRL 0xa2` read correctly beside the zeros).  This is trap 447's
+   `PDS_PC_BASE` lesson generalised: **the A/B is not optional**, and it is far
+   cheaper than the mistake it prevents.
+
+2. **A difference that runs against the causal direction is a question, not a
+   mechanism.**  `-k 1` puts the **MTE clock asleep** (`CLKGATESTATUS
+   0x001800e0`) where the baseline has it awake (`0x001800f0`) — bit 4, nothing
+   else different — while both stall identically and the VDM stays in the stream.
+   The tempting story ("the VDM waits on an MTE acknowledge and an unclocked MTE
+   cannot give one") predicts the *opposite* arm should be fine: the baseline has
+   the MTE awake and still stalls.  So the correlation cannot be the cause as
+   stated.  Record it as a new, unexplained state — worth a focused session —
+   and do not build on it.
+
+**Why.**  Both readings were one sample away from being reported as results, and
+both were caught by a check rather than by luck: the A/B in (1), and the
+direction test in (2).  The project's own history is full of the other case — the
+DMS_CTRL field, the PDS address, `CACHE_CTRL` — where a plausible-looking value
+in the right neighbourhood was read as the answer and cost sessions.
+
+**What was measured, for the record.**  `-k 1` vs `-k 2`, timestamped on-device
+series at 0.1 s with `/proc/uptime`, two independent clean boots per arm:
+baseline `0x001800f0` (MTE, DPM, VDM, PDS0, IDXFIFO, b20) against `-k 1`
+`0x001800e0` (the same set without MTE), both for the full ~1.9 s window, both
+ending `job timed out (… events 0x20000000/0x00000010)`, `0/1 frames right`.
+`0xf0 ^ 0xe0 = 0x10` = `EUR_CR_CLKGATESTATUS` bit 4.
+
+**Two method flaws recorded so they are not repeated.**  (a) Fixed-interval
+sampling that starts before the frame tool has submitted (it needs ~2 s of setup)
+misses the job window entirely; a run sampled at t≈2.0-4.0 s read all-idle and
+very nearly produced "the VDM finishes under `-k 1`".  Sample only once the VDM
+is provably not idle, and stamp each sample against the dmesg timeout.  (b) One
+`-k 1` run was taken **without** `SGXGEN_MAP_AT`/`MAP_SIZE`, so it page-faulted
+and ended in 0.07 s (trap 434); every sample then read post-reset values.  The
+fault must be cleared for any mid-hang sample.
+
+**Constraint.**  Driver-side only; firmware unchanged (`kick18ccb`
+`d4087521…`).  Module `604b1c5b…` adds the three registers, is kept on the unit
+as `powervr_sgx.ko.s86ctx`, and the live module is reverted to `96368b07…` and
+proven (`pre-session copy .pre-s86b`).  No flash, no media write, no RPMB write.
+Nothing goes upstream (§110).
+
+**Evidence.**  Trap 448; `docs/sessions/session-86.md` (the continuation);
+`drm/powervr_sgx/pvrsgx_dump.c`; `sgx540defs.h:1097-1147`;
+`ta.asm:3064-3116`; `sgx_utils.asm:3786-3802`.
+
+## 134. Two upstream stacks evaluated on their artefacts, not their reputation — and "the same DDK version" is a decisive check (session 86, operator direction)
+
+**Decision.**  Before treating an upstream project as "a better stack", pin its
+**DDK version** and **what it actually builds from source**.  Both checks are
+minutes' work and both changed the answer here.
+
+**Why (the maemo-leste case).**  `maemo-leste/sgx-ddk-um` reads like an alternative
+userspace, and the operator asked whether it beats the closed stack we run.
+`configure.ac` settles it: `ddk_version 1.17.4948957` — the *same* version we
+vendor and the same one the closed `pvrsrvkm_omap4_sgx540_120` userspace is built
+from — and `AC_OUTPUT([Makefile pvrsrvinit/Makefile dbm/Makefile])` means only
+`dbm` and `pvrsrvinit` come from source; `ti443x/usr/lib` is **still prebuilt
+blobs**.  So it is not a different stack, it is our stack with two components
+opened.  The real prize is narrow and concrete: **`dbm/dbm.c` is the source of the
+`libdbm` we could only patch through an `LD_PRELOAD`** (`tools/bench/gpu/dbmfix.c`,
+report 271), and it still carries the defect verbatim —
+`create_dumb_req.height = size; width = 1; bpp = 8`.  That lets us retire the shim
+at source.  It does not change what the desktop renders on.
+
+**Why (the letux case, and the check that matters more).**  `letux/pvrsrvkm-1.8.869593`
+sounds like a driver branch; it is a **full Linux kernel tree** (1.5 M commits)
+carrying the **DDK 1.8.869593 kernel module as GPL-2 source** under
+`drivers/gpu/drm/pvrsgx/1.8.869593/eurasia_km/`.  `869593` is `PVRVERSION_BUILD
+869593` — *the same build as the evidence drop we have read since session 74*
+(`docs/reference/sgx540-ddk18-facts.md`).  That reframes it: the source we have
+been reading as a pile of files outside the repo is **assembled into a buildable
+driver inside a mainline-shaped tree**, including `services4/system/omap4/
+sysconfig.c` — the OMAP4 glue (clocks, device map, SOC timer, DVFS, power states)
+that our port hand-rolled.  Two facts in that file are already useful: it
+independently confirms the OCP interrupt wrapper gate we measured in session 76
+(`IRQSTATUS_2` then `IRQENABLE_SET_2` bit 0, under `SGX_OCP_NO_INT_BYPASS`), and it
+carries `SYS_SGX_PDS_TIMER_FREQ` → `ui32uKernelFreq`, which is exactly trap 395's
+open "period vs count" question.
+
+**The line that must not be crossed (recorded as inference, not measurement).**
+It is still a **closed-microkernel** design and needs the matching 1.8 UM.  So it
+is a candidate to replace our closed *pair* with a **source-buildable pair** — it
+is **not** a route to the open stack the operator chose in session 85 (§107/§108,
+confirmed again in §130).  Whether it finds or draws a frame on our 540 is unknown
+and is the whole question.  **The single check that decides its value: does that
+tree build the microkernel?**  If the µkernel is a build artefact of that driver,
+it is a serious alternative to our hand-written one; if not, it is a
+better-documented closed KM and nothing more.
+
+**Constraint.**  Host-side reading only this session: nothing built, nothing
+deployed, nothing booted, no bench time.  Neither repository is copied into the
+tree — cite by path and line, as with the QNX material and the local DDK drop
+(§112/§118).  Public GPL-2 / LGPL sources, so no provenance problem.
+
+**Evidence.**  Report 284 (the survey, with the `V`/`U` tagging and the five
+boot-free next steps); `maemo-leste/sgx-ddk-um` `configure.ac` and `dbm/dbm.c`;
+`openpvrsgx` `letux/pvrsrvkm-1.8.869593` `drivers/gpu/drm/pvrsgx/1.8.869593/
+eurasia_km/` (README, tree) and `services4/system/omap4/sysconfig.c`.

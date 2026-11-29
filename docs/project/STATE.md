@@ -1,6 +1,116 @@
 # Current state
 
-## Current state — 2026-11-28 (session 85)
+## Current state — 2026-11-28 (session 86)
+
+**THE µKERNEL-INSTRUMENT QUESTION IS DISSOLVED AND THE WALL IS NOW A REGISTER
+FACT: THE VDM NEVER LEAVES THE CONTROL STREAM, AND `MTE_EMIT` b17 IS WHAT HOLDS
+IT THERE.**  HANDOFF-86 §0b asked whether the VDM's state record ever gets its
+USE task *admitted*, as a µkernel instrument.  **No µkernel — ours or the
+vendor's — dispatches that task**, so there was no site to instrument; that was
+settled statically, then the hardware's own status register answered the
+question in four boots.  Trap 447; DECISIONS §132.
+
+* **The premise was wrong, and four sources said so before a boot.**  Our image
+  writes `VDM_CTRL_STREAM_BASE` (0x238) from `cmd+0x250`, pulses `VDM_START`
+  (0x200), then `lapc` — and **never reads 0x238 back**
+  (`grep 'ldr #142'` = 0 hits), so it cannot walk the stream.  The vendor's
+  `KickTA` writes the same two registers **unconditionally**
+  (`ta.asm:3450`, `:4630`; the guarded copies are inside
+  `SGX_FEATURE_VDM_CONTEXT_SWITCH`, which this core does not define).  The DDK
+  spec says USSE execution "is triggered by the **SGX PDS hardware component**"
+  (`Microkernel.Overview.1.1.5` §5), and the clone's own `docs/PDS.md` agrees.
+  So an "admission counter" would have been a store at a site that does not
+  exist — trap 430's cost with no possible upside.
+* **The instrument that does exist: `EUR_CR_VDM_WAIT_FOR_KICK` (0x0348) STATUS
+  b0**, named in `sgx540defs.h:1150` and read by the vendor's own per-core debug
+  dump (`sgxinit.c:1073`); the vendor polls it as "wait for VDM to go idle"
+  (`ta.asm:3134-3148`, exit on 1).  Read through the driver's `status` node via
+  two new per-core fields (module `27d6fedf…`).
+* **Validated on this silicon, with the transition seen in real time.**
+  Idle **1**; the stalling frame **0** at every sample through the full 2 s in
+  **two clean boots**; `SGXGEN_NO_STATE` (stream completes) **1** throughout;
+  and `SGXGEN_STATE_NO_MTEEMIT` going **1 → 0** as the stream starts (TE awake,
+  `0x001800f8`), then **→ 1** as it finishes.  So session 82's inference is now a
+  measured register fact: **the VDM never leaves the control stream in a
+  stalling frame, and clearing `MTE_EMIT` b17 is what lets it leave.**
+* **What it does not say.**  b0 = 1 is not "the render works": the `NO_MTEEMIT`
+  run idles the VDM and still times out, `0/1 frames right`.  And b0 = 0 does
+  not separate "still decoding the record" from "blocked on the task that record
+  dispatched" — only that the stall is on the **VDM's side of the stream**.
+* **Two negatives in the same build.**  `PDS_PC_BASE` (0x0b2c) is **not** a live
+  program counter: constant `0x00200e50` across 8 tight idle samples while
+  `USE0_SERV_EVENT` climbed `0x1040f → 0x1043a`.  And **USE2/USE3 service
+  counters are EMPTY** on all six at idle and through the hang, so "the task ran
+  on a pipe the dump never watched" is excluded — no vertex-pipe task is
+  serviced on any of the four pipes.
+* **The render wall is otherwise unchanged** and the page fault still sits on top
+  of it; the client is still proven (session 82), and the excluded set stands.
+
+**Continuation in the same session — the context-store registers are INERT, and
+`-k 1` STARVES THE MTE CLOCK (traps 447/448, DECISIONS §133).**
+
+* **`VDM_CONTEXT_STORE_STATE0/1` (0x340/0x344) are excluded, and the A/B is what
+  excludes them.**  They carry a state record's own
+  `BASEADDR`/`SD`/`USEPIPE`/`MTE_EMIT`/`DATASIZE`, so they were the natural read
+  for "which record is the VDM parked in".  Read mid-hang with the fault
+  cleared: **zero in idle, in the stalling baseline, and under `NO_STATE`** —
+  the last being the arm where the stream completes and the VDM idles.  An
+  identical reading across that A/B means no per-record write (trap 447's
+  `PDS_PC_BASE` lesson), and the vendor only writes them inside
+  `SGX_FEATURE_VDM_CONTEXT_SWITCH`, which this core does not define.  The read
+  path was controlled in the same dump (`TE_SCREEN 0xf007`, `MTE_CTRL 0xa2`).
+* **`-k 1` puts the MTE clock ASLEEP — a state no earlier session recorded.**
+  Every session since 79 treated `CLKGATESTATUS 0x001800f0` as *the* mid-hang
+  signature.  Timestamped on-device series, two clean boots per arm: `-k 2` gives
+  `0x001800f0` (MTE awake) and `-k 1` gives **`0x001800e0`** — `0xf0 ^ 0xe0 =
+  0x10`, bit 4, the MTE clock.  TE asleep and the VDM still in the stream in
+  both, same timeout, same `0/1 frames right`.
+* **It is a question, not a mechanism.**  "The VDM waits on an MTE acknowledge"
+  predicts the baseline arm should work; the baseline has the MTE awake and still
+  stalls.  The correlation runs against the causal direction, so it is recorded
+  as a new unexplained state, not a lead to build on.
+* **Two method flaws found and fixed:** sampling that starts before the tool has
+  submitted misses the job window (it needs ~2 s) and nearly produced a false
+  "the VDM finishes under `-k 1`"; and one `-k 1` run was taken without the
+  fault-clearing knobs, so it ended in 0.07 s and every sample read post-reset.
+
+**Session 87 starts OFF THE BENCH: two upstream stacks to evaluate (report 284,
+surveyed at the session-86 close at the operator's direction).**  Nothing built or
+booted yet; the short answers:
+
+* **`maemo-leste/sgx-ddk-um` is NOT a better stack — it is the same one.**
+  `configure.ac` pins `ddk_version 1.17.4948957` (the version we vendor and the one
+  the closed UM uses) and `AC_OUTPUT` builds only `Makefile`,
+  `pvrsrvinit/Makefile`, `dbm/Makefile` — so `ti443x/usr/lib` is still prebuilt
+  blobs.  **The real find is `dbm/dbm.c`, the source of the `libdbm` we shimmed**:
+  still `width=1; height=size; bpp=8` (report 271's 8× pitch waste verbatim), so
+  the `dbmfix.so` `LD_PRELOAD` can be retired by patching at source.
+* **`openpvrsgx` `letux/pvrsrvkm-1.8.869593` is far more than a driver branch.**
+  It is a **full Linux kernel tree** carrying the **DDK 1.8.869593 kernel module
+  as GPL-2 source** (`drivers/gpu/drm/pvrsgx/1.8.869593/eurasia_km/`) — the same
+  build as our long-read evidence drop, now buildable, **including the OMAP4 glue
+  (`services4/system/omap4/sysconfig.c`)** our port hand-rolled.  It independently
+  confirms the OCP interrupt gate measured in session 76 and carries
+  `SYS_SGX_PDS_TIMER_FREQ` (trap 395's question).  **Inference, not measured:** it
+  is a closed-microkernel design needing the matching 1.8 UM, so it is a candidate
+  to replace our closed *pair* with a source-buildable pair, **not** a route to
+  the open stack chosen in session 85.
+
+**Bench at the session-86 close.**  Region 0 `0x02C1DDC2` (no flash), region 1
+`20a5edd3…`; hd3 the session-71 rebake, `/dev/loop0` ext4 rw (989.9 M used,
+53.2 G free).  **`BOOTCTR_FCTRY 0x25`** at the last boot (`0x25 >= threshold
+0x1e, no write`).  Firmware **`kick18ccb`** (`d4087521…`, never changed);
+module reverted to **`96368b07…`** and proven.  Two instrument builds are kept
+on the unit: `powervr_sgx.ko.s86vdmwait` (`27d6fedf…`, the VDM idle bit +
+`PDS_PC_BASE` + USE2/USE3) and `powervr_sgx.ko.s86ctx` (`604b1c5b…`, adds
+`VDM_CTX_STORE_STATUS/STATE0/STATE1`); pre-session copies `.pre-s86`/`.pre-s86b`
+= `96368b07…`.  `resets` climbs one per render, so every measurement set started
+from a fresh boot (`resets 0`).  `BIF_FAULT 0` at idle; `usb0`
+`169.254.0.1/16` up; **`wlan0` down** (the GPU resets take it down); battery
+`Full` 100 %, 4.150 V; panel `bl_power` 0; desktop llvmpipe.  Twelve boots
+spent, all clean.
+
+## Previous state — 2026-11-28 (session 85)
 
 **THE ctlblk STORE OFFSET IS SETTLED (`st.a.d r17, #N` is word N, 0-based), the
 reason session 84's trace read zero is found (a GPU reset MEMSETS the control
