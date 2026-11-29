@@ -5291,6 +5291,51 @@ Nothing goes upstream (§110).
 `drm/powervr_sgx/pvrsgx_dump.c`; `sgx540defs.h:1097-1147`;
 `ta.asm:3064-3116`; `sgx_utils.asm:3786-3802`.
 
+## 137. §115's "never a deployment target" was about the BLOB — the vendor µkernel builds from source (session 87, operator)
+
+**Decision.**  Retire the reasoning of §115.  The vendor's SGX540 microkernel is
+**buildable from the DDK's own source**, and this session built it: the result is
+**byte-for-byte identical** to the shipped `ukernel.bin`
+(`ff69e400d5fd57c1e8afb3a58d1b8c5d`, 19 984 B).  Deploying a µkernel we compiled
+from readable source is a different proposition from deploying a 2014 blob, and
+the earlier rule cannot be cited to forbid it.
+
+**Why §115's reason does not survive.**  It rested on a format mismatch: our loader
+needs a `mkukfw` manifest (`struct ukfw_header`, magic + entry-program list) and
+the blob has none.  But the DDK ships the *assembler* — `eurasia/tools/intern/
+useasm`, ~60 000 lines including the flex and bison grammars — plus the µkernel's
+USE assembly (`eventhandler.use.asm`, `sgx_init.use.asm`, `sgx_timer.use.asm`,
+`sgx_utils.asm`) and the documented link order
+(`services4/srvinit/env/linux/Linux.mk:74-79`).  So the blob is not the only
+artefact: we can produce the same code in any format we like, and modify it.
+
+**What it took** (all captured in `tools/bench/gpu/build-vendor-ukernel.sh`,
+which reproduces the image from a clean directory and self-checks against the
+shipped hash): an `<io.h>` shim (the one Windows call is already `#if !defined
+(LINUX)`); two gawk-generated headers; `-DSGX540 -DSGX_CORE_REV=120`; and
+**`-DSUPPORT_SGX540`**, without which the tool builds cleanly and then fails *at
+the end of the run* with "No default target for this build of useasm".  Also a
+bison-3.x replacement for `cparser.y`'s `YYLLOC_DEFAULT` (the 2010 grammar assumed
+bison 2.x's array; 3.x passes a pointer), and the **`-O0`** build, because `-O2`
+segfaults in the post-assembly listing path — an upstream bug, not ours.
+
+**Two traps worth keeping.**  (a) **A size match is not a content match:** linking
+the modules in the wrong order gives the same 19 984 bytes with 374 different
+words — the branch displacements move with the module base.  (b) The same
+"plausible value without a check" class as traps 452-454: I first concluded the
+link output "differed" from the shipped image by comparing hashes without noticing
+the module order was mine, not the DDK's.
+
+**What this does NOT establish.**  The vendor µkernel is DDK **1.8** and the driver
+we run is **1.17**, so their interfaces differ; a 1.8 µkernel would need a 1.8
+`libsrv_um` (the drop has `services4/srvclient` source — unverified).  And it says
+nothing about the render wall: our own µkernel's state-emit stall is untouched by
+the vendor's being buildable.  What changes is the *available option space*, and
+that choice is the operator's.
+
+**Evidence.**  Report 292; `tools/bench/gpu/build-vendor-ukernel.sh` (reproduces
+`ff69e400…` with `--check`); §115 (premise retired).
+
 ## 136. A "policy" that rests on an instrument artefact is not a policy — re-check agent-written decisions against the vendor source (session 87, operator)
 
 **Decision.**  When a recorded decision explains itself with a *measurement*, and

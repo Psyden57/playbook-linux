@@ -51,6 +51,36 @@ contributed the pointer, not new material.
   and the launch-stub rewrite (§118) is the only remaining option — the operator's
   call, not a boot.**  Trap 452: never read a bit out of a hex constant by eye.
 
+**THE VENDOR µKERNEL NOW BUILDS FROM SOURCE AND REPRODUCES THE SHIPPED IMAGE
+BYTE-FOR-BYTE (report 292).**  DECISIONS §115 said "the vendor binary is evidence,
+never a deployment target"; that reasoning rested on our loader needing a `mkukfw`
+manifest the blob lacks, which only applies to **the blob**.  The DDK ships the
+complete assembler (`eurasia/tools/intern/useasm`, ~60k lines) and the µkernel's
+USE assembly, so it can be **built**.
+
+* **Verified:** assembling `eventhandler.use` + `sgx_init.use` + `sgx_timer.use` +
+  `sgx_utils` and linking in the DDK's documented order (`Linux.mk:74-79`,
+  `sgx_utils` **last**) gives **`ff69e400d5fd57c1e8afb3a58d1b8c5d`, 19 984 B,
+  2498 instructions — zero bytes different** from the shipped `ukernel.bin`.
+  Each module's object body is byte-identical too (only the `USEOBJ` timestamp
+  differs).
+* **Reproducible:** `tools/bench/gpu/build-vendor-ukernel.sh --check` does the
+  whole thing from a clean directory.  It carries the five workarounds an "<io.h>"
+  shim, the gawk headers, `-DSGX540 -DSGX_CORE_REV=120`, **`-DSUPPORT_SGX540`**
+  (without it the tool builds then fails *at the end of a run* with "No default
+  target"), and a bison-3.x `YYLLOC_DEFAULT` replacement — plus the `-O0` build,
+  because `-O2` segfaults in the post-assembly listing path (upstream bug).
+* **What it changes:** the µkernel is now a source artefact we can rebuild, diff,
+  patch and emit in our own format.  Questions this project treated as
+  unanswerable — "what does the vendor's µkernel do here", "is our image
+  behaviourally different because of the µkernel" — become `grep` and a build.
+* **What it does not change:** the vendor µkernel is DDK **1.8** and our driver is
+  **1.17**, so their interfaces differ and a 1.8 µkernel needs a 1.8 `libsrv_um`
+  (source in the drop, unverified).  **The render wall is untouched.**
+* **Open decision for the operator:** whether "build the vendor's 1.8 µkernel +
+  its 1.8 UM" is a better route to a first frame than the open stack.  That is a
+  real fork and should be taken deliberately.
+
 **THE LAUNCH-STUB REWRITE IS SCOPED AND ITS CHEAPEST STAGE IS MEASURED AND CLOSED
 (reports 288/289).**  Operator decision: rewrite rather than fall back to the
 parked vendor stack.

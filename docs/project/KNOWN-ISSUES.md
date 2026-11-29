@@ -5915,6 +5915,20 @@ report 121 §3/§11/§12.
          end regression, the launch-stub/dispatcher axis is closed.  (Session 87;
          report 291; firmwares kept as `.e_ctl` / `.e_every`.)
 
+456. **A size match is not a content match, and a hash mismatch may be YOUR ordering,
+         not their code.**  Building the vendor µkernel from source (report 292), the
+         linked image was the same 19 984 bytes as the shipped `ukernel.bin` but
+         differed in 15 169 bytes.  I first read that as "the linked output differs".
+         **It did not** — I had linked the four modules in my own order.  The DDK's
+         `services4/srvinit/env/linux/Linux.mk:74-79` gives the order for a
+         non-monolithic core, with **`sgx_utils` LAST**; linking that way gives
+         `ff69e400…` — byte-identical, zero different.  The wrong order moves every
+         module base, which changes only **branch displacements** (374 words), so the
+         size is identical and 85 % of the instructions still match by value.  **Rule:
+         when a build "differs", check the build ORDER and flags against the
+         upstream makefile before concluding the code differs.**  (Session 87;
+         report 292.)
+
 ## 3. Corrections to older reports
 
 These corrections are preserved deliberately. Each is newer than the text it
