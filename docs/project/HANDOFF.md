@@ -127,8 +127,11 @@ anything here.  What follows is only what a next session needs.
 
 ### Instrument rules that cost a defect each
 
-* `st.a.d base,#0` writes `base+4` (`ISA.md:1485`); parse ctlblk dumps **by word
-  index**; one word, one instrument (trap 422); a word is free only if no store
+**Clone = `local/work/powervr_sgx/`** (gitignored); `docs/ISA.md` and
+`docs/PDS.md` below are paths inside it, not in this repo.
+
+* `st.a.d base,#0` writes `base+4` (clone `docs/ISA.md:1485`); parse ctlblk
+  dumps **by word index**; one word, one instrument (trap 422); a word is free only if no store
   anywhere touches it (trap 403).
 * A `limm` carries its immediate **inside one instruction word**
   (`local/work/powervr_sgx/docs/ISA.md:1604`) — a bare `0x00400000` word is data,
@@ -136,11 +139,12 @@ anything here.  What follows is only what a next session needs.
 * Patch a `limm` with read-modify-write or you drop `skipinv`; a shmem BO is
   **cacheable** (`map_wc` unset) so clean+invalidate before reading; put the
   marker **after** the `phas`; a program that uses `r` needs a nonzero DOUTU temp
-  count (`PDS.md:301-305`).
+  count (clone `docs/PDS.md:301-305`).
 * **A GPU reset MEMSETS the control block** (`fw_start(first=false)`,
   `pvrsgx_fw.c:766`), so read a ctlblk instrument **MID-HANG**, before the reset
-  — trap 443.  `st.a.d r17, #N` is **word N, 0-based**; `ISA.md:1484`'s 1-based
-  rule is the non-`moe` form — **do not write `#(W−1)`**.
+  — trap 443.  `st.a.d r17, #N` is **word N, 0-based**; clone
+  `docs/ISA.md:1484`'s 1-based rule is the non-`moe` form — **do not write
+  `#(W−1)`**.
 * **A knob that RELOCATES is not a knob that COVERS** (trap 433) — prove a layout
   knob with `-n 0` before spending a boot.
 * **A footprint that does not respond to the client is not a client field**: try
@@ -269,7 +273,7 @@ there: **do not build a µkernel "admission" instrument** (there is no site — 
 | desktop | **llvmpipe** (DECISIONS §119).  Do **not** conclude "on the SGX" from `map_files` |
 | panel | LVDS `card0-LVDS-1`, `bl_power` 0, dpms On; gesture handle 0 height (temporary, DECISIONS §114) |
 | WLAN | **`wlan0` UP at the session-87 close on `192.168.0.232/24`** (re-measured; an earlier reading of `10.194.186.131/13` is stale).  `usb0` `169.254.0.1/16` UP, dropbear running.  **`iw` is not installed.**  GPU resets take `wlan0` down — expect it to need a re-read after a render sweep |
-| device-side tools | **`/tmp/frame-mapto2` `f6b5c81a…`** (session 84: `SGXGEN_MAP_AT`/`SGXGEN_MAP_SIZE` as a **coverage** map — layout unchanged, announces `sgxgen: cover …`; **this is the one to use**), `/tmp/frame-vdm8k` `56a55161…` (the VDM-ring negative), `/tmp/powervr_sgx_frame` `1177fafd…` (baseline), **`.loc` `68bc15af…`** (production default + the `SGXGEN_*` knobs), **`.s83` `3da50fab…`** (the marker build), `.relpds` `ebf463f3…`, `.vend` `a0d48593…` (**wrong form — do not cite**), `.doutd` `d285cd17…`, `.pipe` `c7ef9997…`, `.v540` `ef49eb03…`; `/tmp/powervr_sgx_test` `16545fd5…`.  **`/tmp/frame-mapto` `775889e7…` (session 83) RELOCATES the tool's own rings — its layouts must not be cited**; `/tmp` is on the ext4 (trap 354) |
+| device-side tools | **`/tmp/frame-cover` `756ffd30…`** — coverage + READBACK + pre-fill flush; **the kickoff prompt calls this the one to use** (re-verified on the unit at the session-87 close).  **`/tmp/frame-mapto2` `f6b5c81a…`** (session 84: `SGXGEN_MAP_AT`/`SGXGEN_MAP_SIZE` as a **coverage** map — layout unchanged, announces `sgxgen: cover …`; **this is the one to use**), `/tmp/frame-vdm8k` `56a55161…` (the VDM-ring negative), `/tmp/powervr_sgx_frame` `1177fafd…` (baseline), **`.loc` `68bc15af…`** (production default + the `SGXGEN_*` knobs), **`.s83` `3da50fab…`** (the marker build), `.relpds` `ebf463f3…`, `.vend` `a0d48593…` (**wrong form — do not cite**), `.doutd` `d285cd17…`, `.pipe` `c7ef9997…`, `.v540` `ef49eb03…`; `/tmp/powervr_sgx_test` `16545fd5…`.  **`/tmp/frame-mapto` `775889e7…` (session 83) RELOCATES the tool's own rings — its layouts must not be cited**; `/tmp` is on the ext4 (trap 354) |
 | host | clone `local/work/powervr_sgx` (upstream `95f78ca` + uncommitted patches; DECISIONS §110).  Session 84 touched `tools/gen/{sgxgen.c,sgxgen.h}` (`map_extra_range`) — **not in a patch**.  Session 83 touched `tools/gen/mkusse.py`, `drm/tests/powervr_sgx_frame.c`, and `tools/gen/usse_progs.h` carries the four added marker programs (production programs byte-identical).  Trees `local/kernel-tree-sgx` (compiles) and `local/kernel-tree`; DDK 1.8 at `/home/psyden/Pdrive/GFX_Linux_DDK-master` |
 
 ## 2. Working rules
@@ -287,34 +291,28 @@ there: **do not build a µkernel "admission" instrument** (there is no site — 
 * **A uAPI "pass" is only evidence once the fence is understood** (trap 388).
 * **Parse every ctlblk dump BY WORD INDEX**; **one word, one instrument** (trap
   422); **a word is free only if no store anywhere touches it** (trap 403).
-* **New this session (trap 430):** a GPU-side marker's zero is not evidence
-  until a task of the **same class and pipe** has been seen to write.  On this
+* **A GPU-side marker's zero is not evidence** (trap 430, session 83) until a
+  task of the **same class and pipe** has been seen to write.  On this
   stack **no client task class can be that control in a stalling frame** — the
   vertex pipe services nothing, and the event pipe that runs is the µkernel's.
-  Instrument rules that cost a defect each: `st.a.d base,#0` writes `base+4`
-  (ISA.md:1485); patch a `limm` with read-modify-write or you drop `skipinv`;
-  a shmem BO is **cacheable** (`map_wc` unset) so clean+invalidate before
-  reading; put the marker **after** the `phas`; a program that uses `r` needs a
-  nonzero DOUTU temp count (PDS.md:301-305).
-* **New this session (trap 433, DECISIONS §125): a knob that RELOCATES is not a
-  knob that COVERS.**  Check what an instrument does to the *layout* it is meant
+  (The per-instruction pitfalls are itemised once, in §0b's instrument rules.)
+* **A knob that RELOCATES is not a knob that COVERS** (trap 433, DECISIONS §125,
+  session 84).  Check what an instrument does to the *layout* it is meant
   to probe, before trusting a sweep built on it — and prove it with `-n 0`
   (setup only, no render, so no GPU reset).  Session 83's
   `SGXGEN_MAP_AT`/`SGXGEN_MAP_SIZE` moved the tool's own general allocations
   instead of adding a range, so its size sweep was three duplicate points and its
-  readings also unmapped the baseline.  **Also: an instruction's encoding is part
-  of reading a binary** — a `limm` carries its immediate *inside one instruction
-  word* (`ISA.md:1604`), so a bare `0x00400000` word is data, not an immediate.
-* **New this session (trap 433): a footprint that does not respond to the client
-  is not a client field.**  Before matching a measured size against a field, try
+  readings also unmapped the baseline.
+* **A footprint that does not respond to the client is not a client field**
+  (trap 433, session 84).  Before matching a measured size against a field, try
   to move it with that field's inputs; the writer here was invariant to surface
   size, kick count and the draw, which ruled out every candidate in one pass.
-* **New this session (trap 434, DECISIONS §126): time every failure mode, with a
-  real clock.**  The page fault ends the job in ~0.07 s while the timeout takes
+* **Time every failure mode, with a real clock** (trap 434, DECISIONS §126,
+  session 84).  The page fault ends the job in ~0.07 s while the timeout takes
   2.05 s — the fault has been *masking* the wall, so **clear it before any
   mid-hang sample**.  Use `/proc/uptime`: the device's BusyBox `date` has no `%N`,
   and "0 ms" for every run is the tell that the clock is not working.
-* **New this session (trap 434): a readback must be shown able to see the write.**
+* **A readback must be shown able to see the write** (trap 434, session 84).
   `__clear_cache` on ARM *cleans*, so a read-time clean of a dirty pre-fill writes
   the pattern back over the GPU's data; flush the fill to DRAM once, before the
   render, and pre-fill with a pattern (not zeros) so "wrote zeros" and "never
@@ -386,9 +384,10 @@ arm-buildroot-linux-gnueabihf-gcc -static -O2 -Wall -DSGXGEN_DRM \
 older handoffs cited its files as if they were at the repo root (`tools/gen/...`,
 `docs/PDS.md`, `docs/STATE.md`) — they are not.
 
-* **This session's results:** reports 285–295, in that order
-  (`docs/reports/`).  295 (patch points) and 294 (round-trip) are the two that
-  matter for editing a vendor µkernel.
+* **This session's results:** reports 285–295 in `docs/reports/`.  For the
+  session-88 experiment read **295** (patch points) then **294** (round-trip) then
+  **293** (extraction) then **292** (the 1.8 build); 289/290/291 are the three
+  closed stages; 285 is the `libdbm` work.
 * `docs/captures/sgx540-first-render-2026-11-27.txt` — **the whole campaign,
   sessions 79–86**; read SESSION 86 and SESSION 85 first, then 83 (the marker
   result), 82 and "SESSION 82 CONTINUATION", before quoting anything.
@@ -466,7 +465,7 @@ Workspace: this repository — a git checkout.  Map: docs/README.md.
 
 READ FIRST, in this order: docs/project/SAFETY.md, STATE.md, HANDOFF.md (this
 file, especially **section 0d**: session 88 is ONE experiment on the vendor's 1.17
-ukernel), ROADMAP.md item 7a, KNOWN-ISSUES.md §2 (traps 416-457) and §3 (3.36),
+ukernel), ROADMAP.md item 7a, KNOWN-ISSUES.md §2 (traps 416-458) and §3 (3.36),
 DEVELOPMENT.md §2/3/3a/4/5/7a, DECISIONS.md 112-137, docs/reports/INDEX.md, then
 **reports 291, 292, 293, 294, 295** (this session's results, in that order),
 report 290, then 289, 288, 287, 286, 285, and report 283 AND 282,
@@ -557,7 +556,7 @@ Kernel printk goes to the panel; use reboot -f; ask the operator for visual
 checks; do not screenshot; do not restart tinydm (353) or kill Kumo (367).  An
 agent never writes RPMB; NVRAM read-only.  Revert experiments and prove the
 revert; look up every external fact; do not call sync (300); /tmp is on the ext4
-(354).  There is NO RAM-boot path.  Do not call sync.
+(354).  There is NO RAM-boot path.
 
 SAFETY: read SAFETY.md first.  One variable per boot.  Flash region 0 only when
 only it changed; both regions in one bootrom session only when both changed.

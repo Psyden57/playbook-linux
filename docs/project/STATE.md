@@ -12,7 +12,7 @@ Firmware **`kick18ccb`** (`d4087521…`), module **`a0a2ad3f…`** (production s
 the session-87 rebuild with no experiment gates).  GPU bound to `56000000.gpu`,
 `resets 0`, `BIF_FAULT 0`.  `usb0` `169.254.0.1/16` UP; `wlan0` `192.168.0.232/24`
 UP; dropbear running; catacomb running; panel `dpms On`, `bl_power` 0; omapdrm GEM
-7 700 480 B in 3 objects.  **No restore required** — the unit is on Linux and
+**7 700 480 B in 3 objects** (`Total 3 objects, 7700480 bytes`).  **No restore required** — the unit is on Linux and
 bootable.  Device-side files deployed this session: the patched `libdbm` (see
 below), `catacomb.desktop` `Exec=catacomb`, and the module; all with the prior
 copies preserved under `.stock` / `.s87clean` / `.s87attr` / `.prod87` / `.e_ctl` /
