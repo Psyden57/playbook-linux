@@ -65,9 +65,14 @@ source the way the 1.8 one now can — but it **is** shipped, embedded in the us
   µkernel substantially between 1.8 and 1.17.  **This is the opposite of what I
   suggested before measuring**, and it partly deflates report 292's new option.
 * **The fork is therefore three-way, not two:** (a) 1.8 µkernel + 1.8 `libsrv_um` —
-  a coherent pair we can build but do not run; (b) the 1.17 µkernel — now extracted,
-  but only patchable as a binary; (c) the open µkernel — still stalled at the state
-  emit.
+  a coherent pair we can build but do not run; (b) the 1.17 µkernel — extracted **and
+  fully editable**: it round-trips exactly through `sgx-disasm` → `sgx-asm -c sgx540
+  -b` (all 4996 words identical, report 294), and a one-line edit round-trips to one
+  changed word; (c) the open µkernel — still stalled at the state emit.
+* **Caveat for (b):** the 1.17 image ships with its **loader patch sites already
+  FILLED** (zero `0xDEADBEEF`, unlike the 1.8 build), so editing an immediate the
+  loader overwrites measures nothing — identify the patch points first, by
+  disassembling `libsrv_init`'s `SetupuKernel`/`LoaduKernelProgram`.
 * **By-product worth having:** neither µkernel contains an `emitpds` (0 sites in
   both), so the PDS dispatcher is a separate PDS program in both — consistent with
   reports 290 and trap 455.

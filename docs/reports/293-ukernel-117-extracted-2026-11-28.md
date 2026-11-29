@@ -63,8 +63,10 @@ the remaining fork is sharper than "1.8 vs open": it is
 
 1. **1.8 µkernel + 1.8 `libsrv_um`** — a coherent pair we can build from source, but
    we do not run it today and would be moving the whole userspace back a version; or
-2. **the 1.17 µkernel** — which we now have (extracted), cannot rebuild from source,
-   and would have to patch as a binary; or
+2. **the 1.17 µkernel** — which we now have (extracted) and which, **contrary to
+   this report's first version, is fully editable**: it round-trips exactly to
+   assembly and back (report 294), so it can be modified at instruction level,
+   though not hand-edited at the 1.8 `.asm` level (no labels/macros/comments); or
 3. **the open µkernel**, still stalled at the state emit.
 
 ## Useful by-products

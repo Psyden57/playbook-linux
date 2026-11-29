@@ -5929,6 +5929,33 @@ report 121 §3/§11/§12.
          upstream makefile before concluding the code differs.**  (Session 87;
          report 292.)
 
+457. **A vendor µkernel IMAGE is editable source, not a binary to patch — but its
+         LOADER PATCH SITES are already filled, so an edit there measures nothing.**
+         Two facts, both measured (session 87), that together decide how vendor
+         µkernel work should be done:
+
+         * **The round-trip is exact.** `sgx-disasm <image>` produces readable USE
+           assembly and `sgx-asm -c sgx540 -b` reassembles it **byte-identically** —
+           verified on both the extracted 1.17 image (`fb27ce82…`) and the 1.8
+           vendor build (`ff69e400…`), 4996/4996 words.  A one-line `nop`→`idf` edit
+           round-trips to exactly one changed word at the same size.  So these
+           images are editable at instruction level, and "patchable only as a
+           binary" is wrong.
+         * **But the 1.17 image ships with zero `0xDEADBEEF` words.** The 1.8 build
+           carries `mov rN, #0xDEADBEEF` sentinels at the points the loader
+           overwrites (`IUKP1_PDSDevAddrSec`, `IUKP2_PDSExec`, …); the 1.17 image's
+           `limm` operands already hold real values.  **An edit to a loader-patched
+           immediate is silently overwritten at load time and the experiment
+           measures nothing** — the trap-452 class.  The 1.8 patch points are
+           documented (`.export IUKP1_*` in `sgx_init.use.asm`); the 1.17 ones are
+           not and must be found by disassembling `libsrv_init`'s
+           `SetupuKernel`/`LoaduKernelProgram`.
+
+         **Also: `sgx-asm`'s default output is TEXT HEX, not binary.** Without `-b`
+         the result is ~2.25× larger and reads as a mismatch — that cost a wrong
+         first conclusion this session.  (Session 87; reports 293/294;
+         `tools/bench/gpu/ukernel-roundtrip.sh`.)
+
 ## 3. Corrections to older reports
 
 These corrections are preserved deliberately. Each is newer than the text it
