@@ -51,6 +51,38 @@ contributed the pointer, not new material.
   and the launch-stub rewrite (§118) is the only remaining option — the operator's
   call, not a boot.**  Trap 452: never read a bit out of a hex constant by eye.
 
+**THE LAUNCH-STUB REWRITE IS SCOPED AND ITS CHEAPEST STAGE IS MEASURED AND CLOSED
+(reports 288/289).**  Operator decision: rewrite rather than fall back to the
+parked vendor stack.
+
+* **The vendor starts the microkernel in three chained PDS→USE tasks** (report 288):
+  host starts the init PDS task (`EVENT_OTHER_PDS_*`), `InituKernelPrimary1`
+  emits **two** more (Secondary and Primary2, both with `PDSSEQDEPENDENCY`) and
+  ends `phas`/`nop.end`, and **`InituKernelPrimary2` re-points `0x0a68`/`0x0a6c`
+  from the GPU side** at the event program (`sgx_init.use.asm:207-230`, patched by
+  `sgxinit.c:2813-2821`).  We emit none of that: our whole image has **one**
+  `emitpds` (the loopback) and **no store to 0x0a68/0x0a6c** — the three
+  substantive differences are no Primary2 emit, no GPU-side re-point, and no
+  `PDSSEQDEPENDENCY` chaining.
+* **Stage 0 answered:** we write `0x0a6c = 1` and `0x0a70 = 0x00013c01`
+  ourselves and deliberately; the values describe **our** 4-word stub.
+* **Stage 2 (re-point the parameters from the host) is CLOSED by measurement.**
+  Report 288 read the `ATTRIBUTE_SIZE` 9 (144 B) against our 1-unit (16 B) segment
+  as incoherent and set it to 1.  **The driver then does not come up at all:**
+  `microkernel did not start (EDM launch faulted: BIF int 0xc002 fault 0x7ac0000)`,
+  `probe ... failed with error -5`.  So `ATTR = 9` is **required** and `DATA` and
+  `ATTRIBUTE_SIZE` are **different quantities** that are not expected to agree
+  (trap 453).  Reverted: `a0a2ad3f…` restored, driver bound, zero "did not start",
+  `0x0a70` back to `0x00013c01`.
+* **Next: stage 1** — emit `InituKernelPrimary2` from our µkernel so it re-points
+  `0x0a68`/`0x0a6c` at the event program.  Firmware-only (no module rebuild), one
+  `emitpds` with `PDSSEQDEPENDENCY` plus two `str`s; it needs the event program's
+  device address and the task control word as constants, which our image does not
+  yet have.  **Stage 3** (`InituKernelPrimary1` proper, replacing our `init`) is
+  the large one.  **Abort condition, agreed in advance:** if stages 1 and 3 leave
+  `VDM_WAIT_FOR_KICK` b0 at 0 through the full window, the launch-stub axis is
+  excluded like the eight before it and the parked vendor stack becomes the answer.
+
 **THE LIBDBM 8× PITCH BUG IS FIXED AT SOURCE, A/B-VALIDATED AND DEPLOYED — the
 `LD_PRELOAD` shim is RETIRED.**  `libdbm` asked for `width=1, height=<bytes>,
 bpp=8`; omapdrm aligns the scanline pitch to 8, so every buffer was allocated 8×

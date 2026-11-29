@@ -5854,6 +5854,24 @@ report 121 §3/§11/§12.
          OR, the XOR, and decode each field with its MASK/SHIFT.  Do not compare two
          hex constants by inspection.  (Session 87; report 287.)
 
+453. **`DATA` and `INFO.ATTRIBUTE_SIZE` are DIFFERENT quantities — a mismatch between
+         them is NOT an anomaly.**  `EUR_CR_EVENT_OTHER_PDS_DATA` is the data-segment
+         size (what the PDS DMAs into the segment); `INFO`'s `ATTRIBUTE_SIZE` field
+         (bits 13..18) is what the task's `DOUTU` **consumes**.  They are not expected
+         to agree, and on our port they do not: `DATA = 1` (16 B) against
+         `ATTRIBUTE_SIZE = 9` (144 B).  Session 87 treated that mismatch as an
+         anomaly **twice** — report 287 called the value "impossible" and concluded
+         the two header sets used different encodings, and report 288 called the pair
+         "incoherent" and proposed setting `INFO` to `0x00003c01` (ATTR = 1).
+         **Measured:** built and booted, and the driver **does not come up** —
+         `microkernel did not start (EDM launch faulted: BIF int 0xc002 fault
+         0x7ac0000)`, `probe ... failed with error -5`, no `/dev/dri/card1`.  So
+         `ATTR = 9` is **required** and the mismatch is by design.  **Rule: before
+         using a cross-field inequality as an anomaly test, confirm the two fields
+         measure the same kind of quantity.**  (Session 87; reports 288/289;
+         experiment module `e68307ec…` kept as `.s87attr`, working `a0a2ad3f…`
+         restored and proven.)
+
 ## 3. Corrections to older reports
 
 These corrections are preserved deliberately. Each is newer than the text it
