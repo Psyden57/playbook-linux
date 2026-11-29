@@ -264,46 +264,46 @@ new, unexplained state on the same wall.
 (`.pre-s86b` = `96368b07…`).  Trap 448; DECISIONS §133.  `BOOTCTR_FCTRY 0x25` at
 the close.  No flash, no media write, no firmware change.
 
-## Second continuation — two upstream stacks surveyed at the operator's direction (report 284)
+## Second continuation — two upstream artefacts checked (report 284, REVISED after the operator challenged it)
 
 At the close the operator asked two questions about public repositories, and
-directed session 87 to start on them.  **Host-side only: nothing built, deployed
-or booted.**
+directed session 87 to start on them.  **Host-side only: nothing built, deployed or
+booted.**  **The first version of this report was wrong on both findings and the
+operator caught both; this section records the corrected, byte-verified position.**
 
-**1. `github.com/maemo-leste/sgx-ddk-um` — better than the closed stack?  No: it
-is the same stack.**  `configure.ac` pins `ddk_version 1.17.4948957` (the version
-we vendor and the one the closed UM uses) and its `AC_OUTPUT` builds only
-`Makefile`, `pvrsrvinit/Makefile` and `dbm/Makefile`, so `ti443x/usr/lib` is still
-prebuilt blobs.  **The real find is `dbm/` — the source of the `libdbm` we
-shimmed.**  `dbm/dbm.c`'s `buffer_create()` still does
-`width = 1; height = size (total bytes); bpp = 8`, which `omap_gem_dumb_create()`
-rounds to an 8-byte pitch: report 271's 8× waste, verbatim.  `dbm_device_create()`
-also still hard-requires `strcmp("omapdrm", ver->name)` and opens the primary node
-separately from a render node (`fd_is_primary`), corroborating reports 269/270.
-**Consequence:** the 8× can be fixed at source and `dbmfix.so` plus its
-exec-wrapper and repointed `.desktop` retired.
+**1. `openpvrsgx` `letux/pvrsrvkm-1.8.869593` ships NOTHING we do not already
+have.**  The first version presented its `services4/system/omap4/sysconfig.c` as the
+OMAP4 glue "our port had to hand-roll".  Our own
+`/home/psyden/Pdrive/GFX_Linux_DDK-master` reads `PVRVERSION_BUILD 869593` /
+`"… sgxddk 18 1.8@869593"` — *the same build as the branch name* — and a git-blob
+SHA-1 comparison over all 201 blobs in its `eurasia_km` gives **199 identical, 0
+differing, 2 missing**.  The two missing are `Makefile` and `build_KM.sh`, and our
+`Makefile` (in the 1.17 tree) is the **newer superset** of theirs.  `sysconfig.c`
+hashes `25eb83a3cf8c3eabc8feaecaf4b8e05f` on both sides — so the "glue" and the
+claimed "independent corroboration" of our session-76 OCP gate were our own file
+quoted back.  `SYS_SGX_PDS_TIMER_FREQ (1000)` is local in `sysconfig.h`.  The branch
+has **no `eurasia/` tree**, so it builds no microkernel; its prebuilt `ukernel.bin`
+is the vendor one already excluded by trap 399.
 
-**2. `openpvrsgx` `letux/pvrsrvkm-1.8.869593` — anything we need?  Yes, and it
-matters more.**  It is **not** a driver branch: it is a **full Linux kernel tree**
-(1.5 M commits) carrying the **DDK 1.8.869593 kernel module as GPL-2 source** at
-`drivers/gpu/drm/pvrsgx/1.8.869593/eurasia_km/`.  `869593` is the
-`PVRVERSION_BUILD` of the evidence drop we have read since session 74 — so the
-source is now **assembled into a buildable driver**, including
-`services4/system/omap4/sysconfig.c`, the OMAP4 glue our port hand-rolled.  Two
-useful facts already, both read this session: it **independently confirms the OCP
-interrupt wrapper gate** we measured in session 76
-(`IRQSTATUS_2` then `IRQENABLE_SET_2` bit 0, under `SGX_OCP_NO_INT_BYPASS`), and it
-carries **`SYS_SGX_PDS_TIMER_FREQ`** → `ui32uKernelFreq`, which is trap 395's
-"period vs count" question.
+**2. pvrports' TODO "use latest pvr blobs" does not mean they run 1.8.**
+`non-free/sgx-ddk-um/APKBUILD` is `pkgver=1.17.4948957` on `master`
+(`_commit=94ea3944`) and `edge` (`_commit=c7dbb0a0`), and DECISIONS §77 records that
+we deploy **exactly the `edge` source** (`MightyM17/sgx-ddk-um c7dbb0a0…`,
+`ti443x`).  The TODO means **1.17 is the practical ceiling for the closed UM** and
+newer blobs need `gcompat`-class shims (the §78 problem) — **not** that pvrports run
+1.8.  **There is no newer-blob stack to adopt**, which is a stronger fact than the
+first version asserted.
 
-**Recorded as inference, not measurement:** it is still a **closed-microkernel**
-design needing the matching 1.8 UM, so it is a candidate to replace our closed
-*pair* with a **source-buildable pair**, **not** a route to the open stack chosen
-in session 85.  The single check that decides its value is **whether that tree
-builds the microkernel** — if the µkernel is a build artefact of that driver, it is
-a serious alternative to our hand-written one.
+**The one find that survives: `maemo-leste/sgx-ddk-um`'s `dbm/` is source we do
+not have** — the proprietary `libdbm` we could only fix through `LD_PRELOAD`
+(report 271), and it still carries `width = 1; height = size; bpp = 8`, i.e. the 8×
+pitch waste.  Patch at source, retire `dbmfix.so`.
 
-**Artefacts.**  Report `284-sgx540-upstream-stack-options-2026-11-28.md` (the full
-survey with `V`/`U` tags and five boot-free next steps); DECISIONS §134; ROADMAP
-7a's two new sub-items; STATE/HANDOFF §0d and the paste-ready prompt.  No bench,
-no build, no deploy.
+**Failure mode, recorded.**  Third instance in two sessions of the same error class
+— a plausible datum reported confidently without a control (report 283's
+`PDS_PC_BASE`, session 86's `VDM_CONTEXT_STORE_STATE` zeros, now an in-repo file
+reported as a remote discovery).  The control cost one `md5sum`.
+
+**Artefacts.**  Report 284 (revised); DECISIONS §134 (rewritten in place with the
+two rules); ROADMAP 7a's three sub-items; STATE/HANDOFF §0d and the paste-ready
+prompt.  No bench, no build, no deploy.

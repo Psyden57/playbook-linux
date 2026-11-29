@@ -74,27 +74,32 @@ question in four boots.  Trap 447; DECISIONS §132.
   "the VDM finishes under `-k 1`"; and one `-k 1` run was taken without the
   fault-clearing knobs, so it ended in 0.07 s and every sample read post-reset.
 
-**Session 87 starts OFF THE BENCH: two upstream stacks to evaluate (report 284,
-surveyed at the session-86 close at the operator's direction).**  Nothing built or
-booted yet; the short answers:
+**Session 87 starts OFF THE BENCH: two upstream artefacts checked (report 284,
+REVISED).**  The first version of that report was wrong on both counts and the
+operator caught it; corrected and verified:
 
-* **`maemo-leste/sgx-ddk-um` is NOT a better stack — it is the same one.**
-  `configure.ac` pins `ddk_version 1.17.4948957` (the version we vendor and the one
-  the closed UM uses) and `AC_OUTPUT` builds only `Makefile`,
-  `pvrsrvinit/Makefile`, `dbm/Makefile` — so `ti443x/usr/lib` is still prebuilt
-  blobs.  **The real find is `dbm/dbm.c`, the source of the `libdbm` we shimmed**:
-  still `width=1; height=size; bpp=8` (report 271's 8× pitch waste verbatim), so
-  the `dbmfix.so` `LD_PRELOAD` can be retired by patching at source.
-* **`openpvrsgx` `letux/pvrsrvkm-1.8.869593` is far more than a driver branch.**
-  It is a **full Linux kernel tree** carrying the **DDK 1.8.869593 kernel module
-  as GPL-2 source** (`drivers/gpu/drm/pvrsgx/1.8.869593/eurasia_km/`) — the same
-  build as our long-read evidence drop, now buildable, **including the OMAP4 glue
-  (`services4/system/omap4/sysconfig.c`)** our port hand-rolled.  It independently
-  confirms the OCP interrupt gate measured in session 76 and carries
-  `SYS_SGX_PDS_TIMER_FREQ` (trap 395's question).  **Inference, not measured:** it
-  is a closed-microkernel design needing the matching 1.8 UM, so it is a candidate
-  to replace our closed *pair* with a source-buildable pair, **not** a route to
-  the open stack chosen in session 85.
+* **`openpvrsgx` `letux/pvrsrvkm-1.8.869593` ships NOTHING we do not already
+  have.**  Our `Pdrive/GFX_Linux_DDK-master` is `PVRVERSION_BUILD 869593`
+  (`sgxddk 18 1.8@869593`) — *the same build as the branch name* — and a
+  blob-by-blob SHA comparison of its `eurasia_km` against ours is **199 identical,
+  0 differing, 2 missing** (`Makefile`, `build_KM.sh`, and our `Makefile` is the
+  newer superset of theirs).  The OMAP4 `sysconfig.c` I called a discovery hashes
+  `25eb83a3…` on both sides.  **No OMAP4 glue to import; no `SYS_SGX_PDS_TIMER_FREQ`
+  to fetch — `sysconfig.h` has it locally as `(1000)`.**  Trap 399 already covers
+  its prebuilt `ukernel.bin`.
+* **pvrports' TODO "use latest pvr blobs" does not mean they run 1.8.**  Their
+  `sgx-ddk-um` APKBUILD is `pkgver=1.17.4948957` on both `master` (`94ea3944`) and
+  `edge` (`c7dbb0a0`), and `DECISIONS 77` records that **we deploy exactly the
+  `edge` source, `MightyM17/sgx-ddk-um c7dbb0a0… ti443x`**.  The TODO means 1.17 is
+  the practical ceiling for the closed UM and newer blobs need shims — the same
+  `gcompat`-class problem §78 hit.  **There is no newer-blob stack to adopt.**
+* **The one real find survives: `maemo-leste/sgx-ddk-um`'s `dbm/` is source we do
+  not have** — the proprietary `libdbm` we shimmed with `LD_PRELOAD` (report 271),
+  still carrying the `width=1; height=size; bpp=8` defect.  Patch at source and
+  retire `dbmfix.so`.
+
+**Process lesson recorded in the report:** a claim that an upstream "has X" must be
+preceded by a check that we do not already have X — the cost was one `md5sum`.
 
 **Bench at the session-86 close.**  Region 0 `0x02C1DDC2` (no flash), region 1
 `20a5edd3…`; hd3 the session-71 rebake, `/dev/loop0` ext4 rw (989.9 M used,

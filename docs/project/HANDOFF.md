@@ -433,70 +433,53 @@ work, **and do not add more marker variants without a positive control** (trap
 
 **SETTLED (trap 417): do not build an argument on `EVENT_STATUS2`.**
 
-## 0d. WHERE SESSION 87 STARTS — two upstream stacks to evaluate (operator's direction, report 284)
+## 0d. WHERE SESSION 87 STARTS — two upstream artefact checks (report 284, REVISED)
 
-The operator has directed the next session to start **off the bench**, reading two
-public repositories.  Report 284 is the survey done at the end of session 86;
-read it first.  The two questions and their short answers:
+**Read report 284 again if you read the first version — both of its findings were
+wrong and the operator caught them.**  The corrected, byte-verified position:
 
-**1. `github.com/maemo-leste/sgx-ddk-um` — is it a better stack than the closed
-one?  No: it is the SAME stack.**  `configure.ac` pins
-`ddk_version 1.17.4948957` — the exact version we vendor and the one the closed
-`pvrsrvkm_omap4_sgx540_120` UM is built from — and its `AC_OUTPUT` builds only
-`Makefile`, `pvrsrvinit/Makefile` and `dbm/Makefile`, so `ti443x/usr/lib` is
-**still prebuilt blobs**.  **But it carries `dbm/` as source, and `dbm/dbm.c` is
-the library we shimmed**: `buffer_create()` still does
-`width=1; height=size; bpp=8` (report 271's 8× pitch waste, verbatim), and
-`dbm_device_create()` still hard-requires `strcmp("omapdrm", ver->name)` and opens
-the primary node separately from a render node.  **The win is small and real:**
-patch the 8× at source and retire `dbmfix.so` + its exec wrapper + the repointed
-`.desktop`.  Then check whether maemo's `ti443x` blobs differ from our pvrports
-`v23.12/armv7` set (glibc vs musl matters — our root is musl and leans on
-`gcompat`).
+**1. `github.com/openpvrsgx-devgroup/linux_openpvrsgx` branch
+`letux/pvrsrvkm-1.8.869593` — it ships NOTHING we do not already have.  Do not
+re-open this.**  Our `/home/psyden/Pdrive/GFX_Linux_DDK-master` reads
+`PVRVERSION_BUILD 869593` / `"… sgxddk 18 1.8@869593"` — *the same build as the
+branch name*.  A git-blob SHA-1 comparison of letux's `eurasia_km` (201 blobs)
+against our local copy gives **199 identical, 0 differing, 2 missing**, and the two
+missing are `Makefile` and `build_KM.sh` — where our `Makefile` (in
+`local/kernel-tree/drivers/gpu/drm/pvrsgx/1.17.4948957/eurasia_km/`) is the **newer
+superset**, with the ABI selectors, fence object, PB modes and the perf/pdump
+switches theirs lacks.  `services4/system/omap4/sysconfig.c` hashes
+`25eb83a3cf8c3eabc8feaecaf4b8e05f` on **both** sides.  So there is no OMAP4 glue to
+import and no timing constant to fetch: `sysconfig.h` already defines
+`SYS_SGX_PDS_TIMER_FREQ (1000)` locally.  Its prebuilt `ukernel.bin` is already
+covered by **trap 399** (reference evidence, not a deployment target — operator
+direction, session 76).  **The branch has no `eurasia/` tree at all**, so it does
+not build a microkernel either.
 
-**2. `github.com/openpvrsgx-devgroup/linux_openpvrsgx` branch
-`letux/pvrsrvkm-1.8.869593` — anything we need?  Yes, and it is the more
-interesting of the two.**  It is **not** a driver branch: it is a **full Linux
-kernel tree** (1.5 M commits) carrying the **DDK 1.8.869593 kernel module as
-GPL-2 source** at `drivers/gpu/drm/pvrsgx/1.8.869593/eurasia_km/`.  That is the
-*same build* (`PVRVERSION_BUILD 869593`) as the evidence drop we have read since
-session 74 — now **buildable**, and it **includes the OMAP4 system glue** our port
-hand-rolled (`services4/system/omap4/sysconfig.c`).  Two things in that file are
-already useful, verified this session:
+**2. `github.com/maemo-leste/sgx-ddk-um` — the one surviving find is `dbm/`.**
+pvrports' `sgx-ddk-um` APKBUILD is `pkgver=1.17.4948957` on both `master`
+(`94ea3944`) and `edge` (`c7dbb0a0`), and `DECISIONS 77` records that we deploy
+**exactly the `edge` source** (`MightyM17/sgx-ddk-um c7dbb0a0… ti443x`).  The
+pvrports TODO "use latest pvr blobs, need to create shims for" means **1.17 is the
+practical ceiling for the closed UM** and moving past it needs the same
+`gcompat`-class shims §78 hit — *not* that they run 1.8.  **There is no
+newer-blob stack to adopt.**  What maemo-leste uniquely has is **`dbm/` as source**
+— the proprietary `libdbm` we could only fix through `LD_PRELOAD`
+(`tools/bench/gpu/dbmfix.c`, report 271) — and it still carries the defect
+verbatim: `create_dumb_req.height = size; width = 1; bpp = 8`.
 
-* It confirms the **OCP interrupt wrapper gate** we found independently in session
-  76: `EUR_CR_OCP_IRQSTATUS_2 <- 1` then `EUR_CR_OCP_IRQENABLE_SET_2 <- 1`
-  (`SGX_OCP_NO_INT_BYPASS`).  Independent corroboration from a second copy of the
-  vendor source.
-* It carries the timing constants we have been guessing at —
-  `SYS_SGX_CLOCK_SPEED`, `SYS_SGX_HWRECOVERY_TIMEOUT_FREQ`,
-  `SYS_SGX_ACTIVE_POWER_LATENCY_MS`, and **`SYS_SGX_PDS_TIMER_FREQ` →
-  `ui32uKernelFreq`**, which is exactly trap 395's "period vs count" question.
-  The values are in the OMAP4 `syslocal.h`/`sysconfig.h` in that tree.
+**What session 87 should actually do:**
+1. **Build `dbm/` against our libdrm/GBM; patch the `width=1`/`bpp=8` creation at
+   source; retire `dbmfix.so` + its exec wrapper + the repointed `.desktop`.**
+   Closes when the desktop runs with no `LD_PRELOAD`.  Boot-free until deploy.
+2. **Decide the microkernel question on its merits, not on a repo survey.**  No
+   surveyed upstream builds an open µkernel; ours is hand-written
+   (`12f12abb…`, 16 640 B) and the only alternative in hand is the 2014 vendor
+   blob already ruled out by trap 399.  State the options and their costs and take
+   it to the operator.
 
-**Do not over-read it (inference, flagged in the report):** it is still a
-**closed-microkernel** design needing the matching 1.8 UM.  It is a candidate to
-replace our closed *pair* with a **source-buildable pair**, NOT a route to the
-open stack the operator chose in session 85.  Whether it finds or draws a frame
-on our 540 is unknown and is the whole question.
-
-**Five host-side tasks, cheapest first — all boot-free (`report 284 §3`):**
-1. Fetch `dbm/`, build it against our libdrm/GBM, decide whether it replaces
-   `dbmfix.so`; patch the `width=1`/`bpp=8` creation at source if upstream has not
-   (it has not, on `master`).
-2. Read `SYS_SGX_PDS_TIMER_FREQ` and `SYS_SGX_CLOCK_SPEED`; settle trap 395 from
-   primary source.
-3. Check whether `drivers/gpu/drm/pvrsgx/1.8.869593/` **carries the microkernel
-   build**.  If the µkernel builds as part of that driver, that is a materially
-   different proposition from "our own µkernel, hand-written" and changes the
-   whole plan.
-4. Compare its SGX540/OMAP4430 Kconfig and DT binding against
-   `kernel/source/omap4-winchester.dts` and `pvrsgx_of.c`.
-5. Only if we intend to keep the closed UM: diff maemo's `ti443x/usr/lib` against
-   our pvrports set.
-
-**Do not conclude either repo is "better" before (1)–(4).**  What is verified is
-what each repo *is*, the `dbm` source, and the two corroborations above.
+**Do not** spend bench or host time re-deriving OMAP4 glue, timer constants or the
+OCP gate from upstream — all three are in `Pdrive/GFX_Linux_DDK-master` and already
+in these docs.
 
 ## 0c. The media, and the way back
 
@@ -711,49 +694,46 @@ docs/contradictions/sgx540-cache-ctrl-breaks-dispatch.md,
 docs/sessions/session-86.md, session-85.md, session-84.md, session-83.md,
 session-82.md, session-81.md and session-80.md.
 
-SESSION 87'S DIRECTION (operator, at the session-86 close): start by evaluating
-two upstream stacks OFF THE BENCH, and report 284 is the survey done on them.
+SESSION 87'S DIRECTION: report 284 was surveyed at the session-86 close and the
+operator CORRECTED BOTH of its findings; the revised version is byte-verified.  Read
+the revised report, not the first version's conclusions.
 
-  (1) github.com/maemo-leste/sgx-ddk-um -- IS IT A BETTER STACK THAN THE CLOSED
-      ONE?  NO: it is the same 1.17.4948957 UM we already run.  configure.ac pins
-      that version and its AC_OUTPUT builds only Makefile, pvrsrvinit/Makefile and
-      dbm/Makefile, so ti443x/usr/lib is still prebuilt blobs.  THE REAL FIND is
-      dbm/dbm.c -- the source of the libdbm we shimmed with LD_PRELOAD.  It still
-      does width=1; height=size; bpp=8 (report 271's 8x pitch waste, verbatim) and
-      still hard-requires strcmp("omapdrm", ver->name).  So: patch the 8x at
-      SOURCE and retire dbmfix.so + its exec wrapper + the repointed .desktop.
+  (1) github.com/openpvrsgx-devgroup/linux_openpvrsgx branch
+      letux/pvrsrvkm-1.8.869593 -- SHIPS NOTHING WE DO NOT ALREADY HAVE.  DO NOT
+      RE-OPEN.  Our Pdrive/GFX_Linux_DDK-master reads PVRVERSION_BUILD 869593
+      ("sgxddk 18 1.8@869593") -- the same build as the branch name.  A git-blob
+      SHA-1 comparison over all 201 blobs in its eurasia_km gives 199 IDENTICAL, 0
+      differing, 2 missing (Makefile, build_KM.sh), and our Makefile in the 1.17
+      tree is the NEWER SUPERSET of theirs.  services4/system/omap4/sysconfig.c
+      hashes 25eb83a3... on both sides, so the "OMAP4 glue" I first reported as a
+      find was our own file quoted back.  SYS_SGX_PDS_TIMER_FREQ (1000) is local in
+      sysconfig.h.  The branch has NO eurasia/ tree, so it builds no microkernel,
+      and its prebuilt ukernel.bin is the vendor one already excluded by trap 399.
 
-  (2) github.com/openpvrsgx-devgroup/linux_openpvrsgx branch
-      letux/pvrsrvkm-1.8.869593 -- ANYTHING WE NEED?  YES, and it matters more.
-      It is NOT a driver branch: it is a FULL LINUX KERNEL TREE carrying the DDK
-      1.8.869593 kernel module as GPL-2 source at
-      drivers/gpu/drm/pvrsgx/1.8.869593/eurasia_km/ -- the SAME build
-      (PVRVERSION_BUILD 869593) as the evidence drop we have read since session 74,
-      now buildable, INCLUDING services4/system/omap4/sysconfig.c, the OMAP4 glue
-      our port hand-rolled.  It independently confirms the OCP interrupt gate we
-      measured in session 76 (IRQSTATUS_2 then IRQENABLE_SET_2 bit 0) and carries
-      SYS_SGX_PDS_TIMER_FREQ / SYS_SGX_CLOCK_SPEED, which is trap 395's question.
-      DO NOT OVER-READ IT (inference): it is still a CLOSED-MICROKERNEL design
-      needing the matching 1.8 UM -- a candidate to replace our closed PAIR with a
-      source-buildable pair, NOT a route to the open stack chosen in session 85.
+  (2) github.com/maemo-leste/sgx-ddk-um -- ONE SURVIVING DELIVERABLE: dbm/.
+      pvrports' sgx-ddk-um APKBUILD is pkgver=1.17.4948957 on master (94ea3944) and
+      edge (c7dbb0a0), and DECISIONS 77 records we deploy EXACTLY the edge source
+      (MightyM17/sgx-ddk-um c7dbb0a0..., ti443x).  The pvrports TODO "use latest
+      pvr blobs, need to create shims for" means 1.17 is the practical CEILING for
+      the closed UM -- NOT that they run 1.8.  There is no newer-blob stack to
+      adopt.  What maemo-leste uniquely has is dbm/ as SOURCE -- the proprietary
+      libdbm we could only fix through LD_PRELOAD (report 271) -- still carrying
+      create_dumb_req.height = size; width = 1; bpp = 8.
 
-  FIVE HOST-SIDE TASKS, CHEAPEST FIRST, ALL BOOT-FREE (report 284 section 3):
-   (a) fetch dbm/, build against our libdrm/GBM, decide whether it replaces
-       dbmfix.so; patch the width=1/bpp=8 creation at source if upstream has not
-       (it has not, on master);
-   (b) read SYS_SGX_PDS_TIMER_FREQ and SYS_SGX_CLOCK_SPEED, settle trap 395 from
-       primary source;
-   (c) CHECK WHETHER drivers/gpu/drm/pvrsgx/1.8.869593/ CARRIES THE MICROKERNEL
-       BUILD -- if the ukernel builds as part of that driver, that is a materially
-       different proposition from "our own ukernel, hand-written" and changes the
-       whole plan.  This is the highest-information item of the five;
-   (d) compare its SGX540/OMAP4430 Kconfig and DT binding against
-       kernel/source/omap4-winchester.dts and pvrsgx_of.c;
-   (e) only if we keep the closed UM: diff maemo's ti443x/usr/lib against our
-       pvrports set (glibc vs musl matters -- our root is musl and leans on
-       gcompat).
+  WHAT TO DO:
+   (a) build dbm/ against our libdrm/GBM, patch the width=1/bpp=8 creation at
+       SOURCE, and retire dbmfix.so + its exec wrapper + the repointed .desktop.
+       Closes when the desktop runs with no LD_PRELOAD.  Boot-free until deploy.
+   (b) put the MICROKERNEL question honestly to the operator: no surveyed upstream
+       builds an open ukernel; ours is hand-written (12f12abb..., 16 640 B); the
+       only alternative in hand is the 2014 vendor ukernel.bin (ff69e400...),
+       already ruled out by trap 399.  State the options and their costs.
 
-  Do NOT conclude either repo is "better" before (a)-(d).
+  DO NOT spend bench or host time re-deriving OMAP4 glue, timer constants or the
+  OCP gate from upstream -- all three are in Pdrive/GFX_Linux_DDK-master and
+  already in these docs.  RULE (DECISIONS 134): check that we do not already have X
+  before reporting that upstream has X; and read packaging (APKBUILD), not README
+  prose.
 
 WHERE IT STANDS: Linux 7.3.3 on hd3 (Nura).  region 0 0x02C1DDC2 (no flash),
 region 1 20a5edd3..., hd3 5d3eac8f grown to 62.5 G, BOOTCTR_FCTRY 0x31.

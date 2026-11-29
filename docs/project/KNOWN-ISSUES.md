@@ -5695,8 +5695,45 @@ report 121 §3/§11/§12.
         so a late sample reads `0x001000a0` and looks like "the VDM finished" —
         every sample here is timestamped and compared against the dmesg timeout
         for that run.  (Session 86 continuation; module `604b1c5b…` kept on the
-        unit as `powervr_sgx.ko.s86ctx`, live reverted to `96368b07…` and proven;
-        DECISIONS §133.)
+         unit as `powervr_sgx.ko.s86ctx`, live reverted to `96368b07…` and proven;
+         DECISIONS §133.)
+
+449. **"Upstream has X" must be preceded by a check that WE DO NOT ALREADY HAVE X —
+         the cost is one `md5sum`, and omitting it produced a whole wrong report.**
+         Session 86 made a survey of two public repositories (report 284) and
+         reported that `openpvrsgx`'s
+         `letux/pvrsrvkm-1.8.869593` contributed "the OMAP4 system glue our port had
+         to hand-roll", its `SYS_SGX_PDS_TIMER_FREQ` timing constant, and an
+         *independent* corroboration of our session-76 OCP interrupt gate.  **All
+         three were already on this disk.**  `/home/psyden/Pdrive/
+         GFX_Linux_DDK-master` reads `PVRVERSION_BUILD 869593` /
+         `"… sgxddk 18 1.8@869593"` — the same build as the letux branch name — and
+         a git-blob SHA-1 comparison of all 201 blobs in its `eurasia_km` against
+         ours gives **199 identical, 0 differing, 2 missing** (`Makefile`,
+         `build_KM.sh`); `services4/system/omap4/sysconfig.c` hashes
+         `25eb83a3cf8c3eabc8feaecaf4b8e05f` **on both sides**, so the
+         "independent corroboration" was our own file quoted back to us, and
+         `omap4/sysconfig.h` has defined `SYS_SGX_PDS_TIMER_FREQ (1000)` locally
+         since session 74.  The two "missing" files are not additions either: our
+         `Makefile` in `local/kernel-tree/drivers/gpu/drm/pvrsgx/1.17.4948957/
+         eurasia_km/` is the **newer superset** of theirs (ABI selectors,
+         `pvr_linux_fence.o`, `CONFIG_SGX_PB_*` modes,
+         perf/recovery/profiling/pdump switches).  **The branch also has no
+         `eurasia/` tree**, so it does not build a microkernel; its prebuilt
+         `ukernel.bin` is the vendor blob already excluded by trap 399.
+
+         A companion error in the same report: pvrports' TODO "use latest pvr
+         blobs, need to create shims for" was read by both the operator and me as
+         "they run old 1.8 blobs".  **The packaging says otherwise** —
+         `non-free/sgx-ddk-um/APKBUILD` is `pkgver=1.17.4948957` on `master`
+         (`94ea3944`) and `edge` (`c7dbb0a0`), and §77 records we deploy **exactly
+         the `edge` source**.  The TODO means 1.17 is the practical **ceiling** for
+         the closed UM.  **Lesson: read packaging (APKBUILD/`configure.ac`), not
+         README prose, and check the local disk before crediting an upstream.**
+         This is the third instance of the same class in two sessions — report
+         283's `PDS_PC_BASE` constant and trap 448's `VDM_CONTEXT_STORE_STATE`
+         zeros were the others — and the control is cheap every time.  (Session 86;
+         report 284 revised; DECISIONS §134.)
 
 ## 3. Corrections to older reports
 

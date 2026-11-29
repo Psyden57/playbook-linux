@@ -5291,56 +5291,75 @@ Nothing goes upstream (§110).
 `drm/powervr_sgx/pvrsgx_dump.c`; `sgx540defs.h:1097-1147`;
 `ta.asm:3064-3116`; `sgx_utils.asm:3786-3802`.
 
-## 134. Two upstream stacks evaluated on their artefacts, not their reputation — and "the same DDK version" is a decisive check (session 86, operator direction)
+## 134. Check whether we ALREADY HAVE a thing before reporting that upstream has it — and pin packaging, not prose (session 86; §134's first version was wrong and is corrected here in place)
 
-**Decision.**  Before treating an upstream project as "a better stack", pin its
-**DDK version** and **what it actually builds from source**.  Both checks are
-minutes' work and both changed the answer here.
+**Decision.**  Two rules, both learned by getting them wrong in the first version of
+report 284 the same evening.
 
-**Why (the maemo-leste case).**  `maemo-leste/sgx-ddk-um` reads like an alternative
-userspace, and the operator asked whether it beats the closed stack we run.
-`configure.ac` settles it: `ddk_version 1.17.4948957` — the *same* version we
-vendor and the same one the closed `pvrsrvkm_omap4_sgx540_120` userspace is built
-from — and `AC_OUTPUT([Makefile pvrsrvinit/Makefile dbm/Makefile])` means only
-`dbm` and `pvrsrvinit` come from source; `ti443x/usr/lib` is **still prebuilt
-blobs**.  So it is not a different stack, it is our stack with two components
-opened.  The real prize is narrow and concrete: **`dbm/dbm.c` is the source of the
-`libdbm` we could only patch through an `LD_PRELOAD`** (`tools/bench/gpu/dbmfix.c`,
-report 271), and it still carries the defect verbatim —
-`create_dumb_req.height = size; width = 1; bpp = 8`.  That lets us retire the shim
-at source.  It does not change what the desktop renders on.
+**(a) A claim that an upstream "has X" must be preceded by a check that we do not
+already have X.**  The cost of that check is one `md5sum`.
 
-**Why (the letux case, and the check that matters more).**  `letux/pvrsrvkm-1.8.869593`
-sounds like a driver branch; it is a **full Linux kernel tree** (1.5 M commits)
-carrying the **DDK 1.8.869593 kernel module as GPL-2 source** under
-`drivers/gpu/drm/pvrsgx/1.8.869593/eurasia_km/`.  `869593` is `PVRVERSION_BUILD
-869593` — *the same build as the evidence drop we have read since session 74*
-(`docs/reference/sgx540-ddk18-facts.md`).  That reframes it: the source we have
-been reading as a pile of files outside the repo is **assembled into a buildable
-driver inside a mainline-shaped tree**, including `services4/system/omap4/
-sysconfig.c` — the OMAP4 glue (clocks, device map, SOC timer, DVFS, power states)
-that our port hand-rolled.  Two facts in that file are already useful: it
-independently confirms the OCP interrupt wrapper gate we measured in session 76
-(`IRQSTATUS_2` then `IRQENABLE_SET_2` bit 0, under `SGX_OCP_NO_INT_BYPASS`), and it
-carries `SYS_SGX_PDS_TIMER_FREQ` → `ui32uKernelFreq`, which is exactly trap 395's
-open "period vs count" question.
+**(b) Read the packaging (APKBUILD / `configure.ac`), not the prose (README
+TODO lists).**  Packaging records what is actually built and from which commit;
+prose records intentions and is easy to over-read.
 
-**The line that must not be crossed (recorded as inference, not measurement).**
-It is still a **closed-microkernel** design and needs the matching 1.8 UM.  So it
-is a candidate to replace our closed *pair* with a **source-buildable pair** — it
-is **not** a route to the open stack the operator chose in session 85 (§107/§108,
-confirmed again in §130).  Whether it finds or draws a frame on our 540 is unknown
-and is the whole question.  **The single check that decides its value: does that
-tree build the microkernel?**  If the µkernel is a build artefact of that driver,
-it is a serious alternative to our hand-written one; if not, it is a
-better-documented closed KM and nothing more.
+**What the first version claimed, and why both were wrong.**
 
-**Constraint.**  Host-side reading only this session: nothing built, nothing
-deployed, nothing booted, no bench time.  Neither repository is copied into the
-tree — cite by path and line, as with the QNX material and the local DDK drop
-(§112/§118).  Public GPL-2 / LGPL sources, so no provenance problem.
+*It claimed letux `letux/pvrsrvkm-1.8.869593` "contains the OMAP4 glue our port had
+to hand-roll" and offered it as a find.*  It does contain it — and **so does our own
+drop, byte for byte.**  Our `/home/psyden/Pdrive/GFX_Linux_DDK-master` reads
+`PVRVERSION_BUILD 869593` / `"… sgxddk 18 1.8@869593"`, i.e. *the same build as the
+letux branch name*.  Measured by git-blob SHA-1 over all 201 blobs in
+`drivers/gpu/drm/pvrsgx/1.8.869593/eurasia_km`: **199 identical, 0 differing, 2
+missing**, the two being `Makefile` and `build_KM.sh`.  `services4/system/omap4/
+sysconfig.c` hashes `25eb83a3cf8c3eabc8feaecaf4b8e05f` on both sides.  And
+`Makefile` is not an addition: it is an *older* variant of the one our 1.17 tree
+already carries (`local/kernel-tree/drivers/gpu/drm/pvrsgx/1.17.4948957/eurasia_km/
+Makefile`), which is the superset — it adds the `CONFIG_PVRSGX_*_ABI` selectors,
+`pvr_linux_fence.o`, the `CONFIG_SGX_PB_*` modes and the
+perf/recovery/profiling/pdump switches.  The branch also has **no `eurasia/` tree**,
+so it does not build a microkernel; and its prebuilt `ukernel.bin` is the vendor
+one already ruled out by trap 399 (operator direction, session 76).  I had also
+written that `sysconfig.c` "independently confirms" our session-76 OCP gate — it is
+the *same file*, so it confirms nothing independently.  **Net: nothing to import,
+and `SYS_SGX_PDS_TIMER_FREQ` is local too — `omap4/sysconfig.h` defines it as
+`(1000)`.**
 
-**Evidence.**  Report 284 (the survey, with the `V`/`U` tagging and the five
-boot-free next steps); `maemo-leste/sgx-ddk-um` `configure.ac` and `dbm/dbm.c`;
-`openpvrsgx` `letux/pvrsrvkm-1.8.869593` `drivers/gpu/drm/pvrsgx/1.8.869593/
-eurasia_km/` (README, tree) and `services4/system/omap4/sysconfig.c`.
+*It claimed `maemo-leste/sgx-ddk-um` was "the same stack" on the strength of
+`configure.ac`.*  Right conclusion, wrong evidence and wrong framing.  The operator
+pointed at pvrports' TODO — "use latest pvr blobs, need to create shims for" — and
+read it as "we are on old 1.8 blobs".  **Both readings were wrong, and the packaging
+settles it:** pvrports' `sgx-ddk-um` APKBUILD is `pkgver=1.17.4948957` on `master`
+(`_commit=94ea3944`) and on `edge` (`_commit=c7dbb0a0`), and §77 records that we
+deploy **exactly the `edge` source** (`MightyM17/sgx-ddk-um c7dbb0a0…`, `ti443x`).
+We are not "the same as maemo-leste" — we are the same as **pvrports edge**, because
+that is the tarball we vendor.  **And the TODO means 1.17 is the practical ceiling
+for the closed UM**, with newer blobs blocked on shims of the same class as the
+`gcompat` shims §78 needed on our musl root.  So there is **no newer-blob stack to
+adopt** — which is a stronger and more useful fact than the one the first version
+asserted.
+
+**The one find that survives, and it is worth having.**  `maemo-leste/sgx-ddk-um`
+carries **`dbm/` as source** — the proprietary ~15 KB `libdbm` we could only fix
+through `LD_PRELOAD` (`tools/bench/gpu/dbmfix.c`, report 271).  It still carries the
+defect verbatim: `create_dumb_req.height = size; create_dumb_req.width = 1;
+create_dumb_req.bpp = 8`, which `omap_gem_dumb_create()` rounds to an 8-byte pitch —
+the 8× waste.  Patch it at source and **retire `dbmfix.so`, its exec wrapper and the
+repointed `.desktop`.**
+
+**Constraint.**  Host-side reading only: nothing built, deployed or booted; no bench
+time.  Neither repository is copied into the tree — cite by path and line, as with
+the QNX material and the local DDK drop (§112/§118).  Both are GPL-2/LGPL or
+otherwise public, so no provenance problem.
+
+**Why this is a DECISION and not just a report.**  It is the third instance in two
+sessions of the same failure mode — a plausible-looking datum reported confidently
+without a control: report 283's `PDS_PC_BASE` constant, session 86's
+`VDM_CONTEXT_STORE_STATE` zeros, and now an in-repo file reported as a remote
+discovery.  The control is cheap in every case (a read-back, an A/B arm, an
+`md5sum`) and its absence is the error.
+
+**Evidence.**  Report 284, revised; the SHA-1 blob comparison (199/0/2) and the
+`Makefile` diff; `pvrports` `master` and `edge` `non-free/sgx-ddk-um/APKBUILD`;
+`maemo-leste/sgx-ddk-um` @ `94ea3944` `dbm/dbm.c` and `ti443x/usr/lib` listing;
+`local/kernel-tree/drivers/gpu/drm/pvrsgx/1.17.4948957/eurasia_km/Makefile`.

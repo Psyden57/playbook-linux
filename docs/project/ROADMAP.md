@@ -65,32 +65,34 @@ steps.
 
 ## 7a. A real root on hd3, then SGX540 — **active (operator, session 53)**
 
-**THE ACTIVE ITEM FOR SESSION 87 (operator direction): evaluate two upstream
-stacks, off the bench — report 284.**  Both were surveyed at the session-86 close;
-nothing built or booted.
+**THE ACTIVE ITEM FOR SESSION 87 (operator direction): report 284, REVISED.**  The
+first version of that survey was wrong on both of its findings and the operator
+caught it; the corrected position is byte-verified.
 
-* **(7a-stack-a) `maemo-leste/sgx-ddk-um` is NOT a different stack.**  It pins
-  `ddk_version 1.17.4948957` (ours) and builds only `dbm`/`pvrsrvinit` from source,
-  so `ti443x/usr/lib` is still blobs.  **Deliverable:** build `dbm/` against our
-  libdrm/GBM, patch the `width=1`/`bpp=8` creation at source (the 8× pitch waste,
-  report 271) and **retire `dbmfix.so` + its exec wrapper + the repointed
-  `.desktop`**.  Closes when the desktop runs with no `LD_PRELOAD`.  Boot-free
-  until the deploy.
-* **(7a-stack-b) `openpvrsgx` `letux/pvrsrvkm-1.8.869593` — decide whether it is a
-  better foundation than what we run.**  It is a full kernel tree carrying **DDK
-  1.8.869593 KM as GPL-2 source** plus the OMAP4 glue
-  (`services4/system/omap4/sysconfig.c`), independently confirming our session-76
-  OCP interrupt gate and carrying `SYS_SGX_PDS_TIMER_FREQ` (trap 395).  **The one
-  question that decides it: does that tree build the MICROKERNEL?**  If the µkernel
-  is built as part of the driver, this is a source-buildable *pair* and a serious
-  alternative to our hand-written µkernel; if not, it is a better-documented closed
-  KM and nothing more.  **Closes when** (a) the µkernel question is answered, (b)
-  its SGX540/OMAP4430 Kconfig + DT binding are compared against
-  `kernel/source/omap4-winchester.dts`, and (c) the operator has a
-  read-vs-replace recommendation with the cost of each.  **All boot-free.**
-  **Inference to check, not assume:** it is a closed-microkernel design needing the
-  matching 1.8 UM — a candidate to replace our closed *pair* with a source-buildable
-  pair, **not** a route to the open stack chosen in session 85.
+* **(7a-stack-b) CLOSED — `openpvrsgx` `letux/pvrsrvkm-1.8.869593` ships nothing we
+  do not already have.**  Our `Pdrive/GFX_Linux_DDK-master` *is*
+  `PVRVERSION_BUILD 869593` (`sgxddk 18 1.8@869593`), and a git-blob SHA-1
+  comparison of letux's `eurasia_km` against ours is **199 identical, 0 differing,
+  2 missing** (`Makefile`, `build_KM.sh` — and our `Makefile` in the 1.17 tree is
+  the newer superset of theirs).  `omap4/sysconfig.c` is
+  `25eb83a3cf8c3eabc8feaecaf4b8e05f` on both sides.  No glue to import, no
+  `SYS_SGX_PDS_TIMER_FREQ` to fetch (local `sysconfig.h` has `(1000)`), no µkernel
+  build (the branch has no `eurasia/` tree), and its prebuilt `ukernel.bin` is
+  already ruled out by trap 399.  **Do not re-open.**
+* **(7a-stack-a) `maemo-leste/sgx-ddk-um` — one surviving deliverable: `dbm/`.**
+  pvrports' `sgx-ddk-um` is `pkgver=1.17.4948957` on `master` (`94ea3944`) and
+  `edge` (`c7dbb0a0`), and DECISIONS §77 records we deploy **exactly the `edge`
+  source**; the TODO "use latest pvr blobs, need to create shims for" means 1.17 is
+  the ceiling for the closed UM, not that they run 1.8.  **No newer-blob stack
+  exists to adopt.**  What maemo-leste uniquely has is **`dbm/` as source** — the
+  proprietary `libdbm` we fixed with `LD_PRELOAD` (report 271).  **Deliverable:**
+  build `dbm/` against our libdrm/GBM, patch the `width=1`/`bpp=8` creation at
+  source, retire `dbmfix.so` + its exec wrapper + the repointed `.desktop`.  Closes
+  when the desktop runs with no `LD_PRELOAD`.  Boot-free until the deploy.
+* **(7a-stack-c) the microkernel question, put honestly to the operator.**  No
+  surveyed upstream builds an open µkernel.  Ours is hand-written (`12f12abb…`,
+  16 640 B); the only alternative in hand is the 2014 vendor `ukernel.bin`
+  (`ff69e400…`), already ruled out.  State the options and their costs.
 
 **Goal, in the operator's order:** move off the 64 MiB BusyBox root in region 1
 onto **hd3 (62.86 GiB)**, then get **SGX540 / OpenGL ES 2.0** hardware
