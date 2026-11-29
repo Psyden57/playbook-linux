@@ -5941,15 +5941,19 @@ report 121 §3/§11/§12.
            round-trips to exactly one changed word at the same size.  So these
            images are editable at instruction level, and "patchable only as a
            binary" is wrong.
-         * **But the 1.17 image ships with zero `0xDEADBEEF` words.** The 1.8 build
-           carries `mov rN, #0xDEADBEEF` sentinels at the points the loader
-           overwrites (`IUKP1_PDSDevAddrSec`, `IUKP2_PDSExec`, …); the 1.17 image's
-           `limm` operands already hold real values.  **An edit to a loader-patched
-           immediate is silently overwritten at load time and the experiment
-           measures nothing** — the trap-452 class.  The 1.8 patch points are
-           documented (`.export IUKP1_*` in `sgx_init.use.asm`); the 1.17 ones are
-           not and must be found by disassembling `libsrv_init`'s
-           `SetupuKernel`/`LoaduKernelProgram`.
+         * **The patch sites ARE present in both — but the sentinel is `0x000DBEEF`,
+           not `0xDEADBEEF`.**  The `.asm` source writes `#0xDEADBEEF`; `uselink`
+           resolves the relocation to `0x000DBEEF`, `0x004DBEEF`, `0x008DBEEF`,
+           `0x024DBEEF`, `0x028DBEEF` as the immediate of a `limm` (`fc237150`).
+           **Searching for the source constant in either byte order finds NOTHING —
+           even in the image we build ourselves, which is the control that should
+           have caught it.**  Nine sites exist in each image; report 295 maps them
+           (1.17: `+0x1ab0, +0x1ac0, +0x1ac8, +0x1b00, +0x1b10, +0x1bb0, +0x1bc0,
+           +0x4608, +0x4620`).  The 1.8→1.17 delta is **not** constant, so they
+           cannot be found by offset — find them by sentinel
+           (`tools/bench/gpu/uk117-patchpoints.py`).  **An edit at one of those
+           words is silently overwritten at load time and measures nothing** — the
+           trap-452 class.
 
          **Also: `sgx-asm`'s default output is TEXT HEX, not binary.** Without `-b`
          the result is ~2.25× larger and reads as a mismatch — that cost a wrong

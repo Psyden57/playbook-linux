@@ -69,10 +69,17 @@ source the way the 1.8 one now can — but it **is** shipped, embedded in the us
   fully editable**: it round-trips exactly through `sgx-disasm` → `sgx-asm -c sgx540
   -b` (all 4996 words identical, report 294), and a one-line edit round-trips to one
   changed word; (c) the open µkernel — still stalled at the state emit.
-* **Caveat for (b):** the 1.17 image ships with its **loader patch sites already
-  FILLED** (zero `0xDEADBEEF`, unlike the 1.8 build), so editing an immediate the
-  loader overwrites measures nothing — identify the patch points first, by
-  disassembling `libsrv_init`'s `SetupuKernel`/`LoaduKernelProgram`.
+* **The 1.17 patch points are now MAPPED (report 295) — nine of them.**  Report 294
+  said the image had "zero `0xDEADBEEF`"; **that was a search error.**  The sentinel
+  is the **`BEEF` family** (`0x000DBEEF`, `0x004DBEEF`, `0x008DBEEF`, `0x024DBEEF`,
+  `0x028DBEEF`), stored as the immediate of a `limm` (`fc237150`) — searching the
+  source constant finds nothing even in the 1.8 image we build.  Sites in 1.17:
+  `+0x1ab0, +0x1ac0, +0x1ac8, +0x1b00, +0x1b10, +0x1bb0, +0x1bc0, +0x4608, +0x4620`
+  (`IUKP1_PDSConstSizeSec`…`ELB_PDSDevAddr`).  The 1.8→1.17 delta is **not**
+  constant, so they are found by sentinel, not offset.
+  `tools/bench/gpu/uk117-patchpoints.py` prints them, 9/9 with matching names on
+  both images.  **An edit at one of those words is overwritten at load time and
+  measures nothing** (trap 457).
 * **By-product worth having:** neither µkernel contains an `emitpds` (0 sites in
   both), so the PDS dispatcher is a separate PDS program in both — consistent with
   reports 290 and trap 455.

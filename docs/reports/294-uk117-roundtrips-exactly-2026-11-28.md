@@ -57,11 +57,17 @@ it is *instruction-level* editable, which is what we actually need.
 
 ## The caveat that matters most, found while checking
 
-**The 1.17 image ships with its patch sites already FILLED.**  The 1.8 build has
-`mov rN, #0xDEADBEEF` sentinels at the points the loader overwrites
-(`IUKP1_PDSDevAddrSec`, `IUKP2_PDSExec`, …); the 1.17 extracted image has **zero**
-`deadbeef` words.  Its `limm` operands carry real values instead — e.g. word 0 is
-`limm r16, #0xAD002600`, which is the first header word, not a placeholder.
+**CORRECTED by report 295 — the 1.17 image DOES carry the same patch sentinels.**
+This section originally said it had "zero `0xDEADBEEF` words" and was therefore
+pre-configured.  **That was a search error:** the sentinel is **`0x000DBEEF`**, not
+`0xDEADBEEF` (and `0x004DBEEF`/`0x008DBEEF`/`0x024DBEEF`/`0x028DBEEF` at the other
+sites), stored as the immediate of a `limm`.  Searching for the source constant in
+either byte order finds nothing in *either* image — including the 1.8 one we build
+ourselves, which should have been the control that caught it.  Report 295 has all
+nine mapped offsets.
+
+The consequence below still stands and is the reason report 295 exists: an edit at
+a patch site is overwritten at load time, so those words must be avoided.
 
 Two consequences:
 
