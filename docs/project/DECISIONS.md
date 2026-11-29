@@ -5291,50 +5291,134 @@ Nothing goes upstream (§110).
 `drm/powervr_sgx/pvrsgx_dump.c`; `sgx540defs.h:1097-1147`;
 `ta.asm:3064-3116`; `sgx_utils.asm:3786-3802`.
 
-## 137. §115's "never a deployment target" was about the BLOB — the vendor µkernel builds from source (session 87, operator)
+## 134. Check whether we ALREADY HAVE a thing before reporting that upstream has it — and pin packaging, not prose (session 86; §134's first version was wrong and is corrected here in place)
 
-**Decision.**  Retire the reasoning of §115.  The vendor's SGX540 microkernel is
-**buildable from the DDK's own source**, and this session built it: the result is
-**byte-for-byte identical** to the shipped `ukernel.bin`
-(`ff69e400d5fd57c1e8afb3a58d1b8c5d`, 19 984 B).  Deploying a µkernel we compiled
-from readable source is a different proposition from deploying a 2014 blob, and
-the earlier rule cannot be cited to forbid it.
+**Decision.**  Two rules, both learned by getting them wrong in the first version of
+report 284 the same evening.
 
-**Why §115's reason does not survive.**  It rested on a format mismatch: our loader
-needs a `mkukfw` manifest (`struct ukfw_header`, magic + entry-program list) and
-the blob has none.  But the DDK ships the *assembler* — `eurasia/tools/intern/
-useasm`, ~60 000 lines including the flex and bison grammars — plus the µkernel's
-USE assembly (`eventhandler.use.asm`, `sgx_init.use.asm`, `sgx_timer.use.asm`,
-`sgx_utils.asm`) and the documented link order
-(`services4/srvinit/env/linux/Linux.mk:74-79`).  So the blob is not the only
-artefact: we can produce the same code in any format we like, and modify it.
+**(a) A claim that an upstream "has X" must be preceded by a check that we do not
+already have X.**  The cost of that check is one `md5sum`.
 
-**What it took** (all captured in `tools/bench/gpu/build-vendor-ukernel.sh`,
-which reproduces the image from a clean directory and self-checks against the
-shipped hash): an `<io.h>` shim (the one Windows call is already `#if !defined
-(LINUX)`); two gawk-generated headers; `-DSGX540 -DSGX_CORE_REV=120`; and
-**`-DSUPPORT_SGX540`**, without which the tool builds cleanly and then fails *at
-the end of the run* with "No default target for this build of useasm".  Also a
-bison-3.x replacement for `cparser.y`'s `YYLLOC_DEFAULT` (the 2010 grammar assumed
-bison 2.x's array; 3.x passes a pointer), and the **`-O0`** build, because `-O2`
-segfaults in the post-assembly listing path — an upstream bug, not ours.
+**(b) Read the packaging (APKBUILD / `configure.ac`), not the prose (README
+TODO lists).**  Packaging records what is actually built and from which commit;
+prose records intentions and is easy to over-read.
 
-**Two traps worth keeping.**  (a) **A size match is not a content match:** linking
-the modules in the wrong order gives the same 19 984 bytes with 374 different
-words — the branch displacements move with the module base.  (b) The same
-"plausible value without a check" class as traps 452-454: I first concluded the
-link output "differed" from the shipped image by comparing hashes without noticing
-the module order was mine, not the DDK's.
+**What the first version claimed, and why both were wrong.**
 
-**What this does NOT establish.**  The vendor µkernel is DDK **1.8** and the driver
-we run is **1.17**, so their interfaces differ; a 1.8 µkernel would need a 1.8
-`libsrv_um` (the drop has `services4/srvclient` source — unverified).  And it says
-nothing about the render wall: our own µkernel's state-emit stall is untouched by
-the vendor's being buildable.  What changes is the *available option space*, and
-that choice is the operator's.
+*It claimed letux `letux/pvrsrvkm-1.8.869593` "contains the OMAP4 glue our port had
+to hand-roll" and offered it as a find.*  It does contain it — and **so does our own
+drop, byte for byte.**  Our `/home/psyden/Pdrive/GFX_Linux_DDK-master` reads
+`PVRVERSION_BUILD 869593` / `"… sgxddk 18 1.8@869593"`, i.e. *the same build as the
+letux branch name*.  Measured by git-blob SHA-1 over all 201 blobs in
+`drivers/gpu/drm/pvrsgx/1.8.869593/eurasia_km`: **199 identical, 0 differing, 2
+missing**, the two being `Makefile` and `build_KM.sh`.  `services4/system/omap4/
+sysconfig.c` hashes `25eb83a3cf8c3eabc8feaecaf4b8e05f` on both sides.  And
+`Makefile` is not an addition: it is an *older* variant of the one our 1.17 tree
+already carries (`local/kernel-tree/drivers/gpu/drm/pvrsgx/1.17.4948957/eurasia_km/
+Makefile`), which is the superset — it adds the `CONFIG_PVRSGX_*_ABI` selectors,
+`pvr_linux_fence.o`, the `CONFIG_SGX_PB_*` modes and the
+perf/recovery/profiling/pdump switches.  The branch also has **no `eurasia/` tree**,
+so it does not build a microkernel; and its prebuilt `ukernel.bin` is the vendor
+one already ruled out by trap 399 (operator direction, session 76).  I had also
+written that `sysconfig.c` "independently confirms" our session-76 OCP gate — it is
+the *same file*, so it confirms nothing independently.  **Net: nothing to import,
+and `SYS_SGX_PDS_TIMER_FREQ` is local too — `omap4/sysconfig.h` defines it as
+`(1000)`.**
 
-**Evidence.**  Report 292; `tools/bench/gpu/build-vendor-ukernel.sh` (reproduces
-`ff69e400…` with `--check`); §115 (premise retired).
+*It claimed `maemo-leste/sgx-ddk-um` was "the same stack" on the strength of
+`configure.ac`.*  Right conclusion, wrong evidence and wrong framing.  The operator
+pointed at pvrports' TODO — "use latest pvr blobs, need to create shims for" — and
+read it as "we are on old 1.8 blobs".  **Both readings were wrong, and the packaging
+settles it:** pvrports' `sgx-ddk-um` APKBUILD is `pkgver=1.17.4948957` on `master`
+(`_commit=94ea3944`) and on `edge` (`_commit=c7dbb0a0`), and §77 records that we
+deploy **exactly the `edge` source** (`MightyM17/sgx-ddk-um c7dbb0a0…`, `ti443x`).
+We are not "the same as maemo-leste" — we are the same as **pvrports edge**, because
+that is the tarball we vendor.  **And the TODO means 1.17 is the practical ceiling
+for the closed UM**, with newer blobs blocked on shims of the same class as the
+`gcompat` shims §78 needed on our musl root.  So there is **no newer-blob stack to
+adopt** — which is a stronger and more useful fact than the one the first version
+asserted.
+
+**The one find that survives, and it is worth having.**  `maemo-leste/sgx-ddk-um`
+carries **`dbm/` as source** — the proprietary ~15 KB `libdbm` we could only fix
+through `LD_PRELOAD` (`tools/bench/gpu/dbmfix.c`, report 271).  It still carries the
+defect verbatim: `create_dumb_req.height = size; create_dumb_req.width = 1;
+create_dumb_req.bpp = 8`, which `omap_gem_dumb_create()` rounds to an 8-byte pitch —
+the 8× waste.  Patch it at source and **retire `dbmfix.so`, its exec wrapper and the
+repointed `.desktop`.**
+
+**Constraint.**  Host-side reading only: nothing built, deployed or booted; no bench
+time.  Neither repository is copied into the tree — cite by path and line, as with
+the QNX material and the local DDK drop (§112/§118).  Both are GPL-2/LGPL or
+otherwise public, so no provenance problem.
+
+**Why this is a DECISION and not just a report.**  It is the third instance in two
+sessions of the same failure mode — a plausible-looking datum reported confidently
+without a control: report 283's `PDS_PC_BASE` constant, session 86's
+`VDM_CONTEXT_STORE_STATE` zeros, and now an in-repo file reported as a remote
+discovery.  The control is cheap in every case (a read-back, an A/B arm, an
+`md5sum`) and its absence is the error.
+
+**Evidence.**  Report 284, revised; the SHA-1 blob comparison (199/0/2) and the
+`Makefile` diff; `pvrports` `master` and `edge` `non-free/sgx-ddk-um/APKBUILD`;
+`maemo-leste/sgx-ddk-um` @ `94ea3944` `dbm/dbm.c` and `ti443x/usr/lib` listing;
+`local/kernel-tree/drivers/gpu/drm/pvrsgx/1.17.4948957/eurasia_km/Makefile`.
+
+## 135. Fix a defect where it lives when the source is obtainable — an `LD_PRELOAD` around a library is a holding pattern, and the A/B is what retires it (session 87)
+
+**Decision.**  When a defect is inside a third-party library whose source is
+available under a usable licence, patch the library.  Keep the `LD_PRELOAD`/shim
+only as the revert and the control arm, and validate the source patch as an
+**A/B against the unpatched build**, not against the shim.
+
+**Why.**  The 8x dumb-buffer waste (`libdbm` asks for `width=1, height=<bytes>,
+bpp=8`; omapdrm aligns the scanline pitch to 8, so a 1-pixel pitch becomes 8 and
+every buffer is 8x too large) was worked around from session 70 with
+`tools/bench/gpu/dbmfix.c`, an `LD_PRELOAD` on `ioctl`.  That was the right call
+*then* — report 271 had the diagnosis and no source.  Report 284 found the source
+(maemo-leste publishes `dbm/` under LGPL-2.1), and this session confirmed it **is
+the library we ship**: the unit's `libdbm.so.1.17.4948957` exports exactly its 17
+`dbm_*` symbols, carries its `dbm_helpers.c` string, and `configure.ac` pins the
+same `ddk_version 1.17.4948957`.  So the defect is fixed where it is, and the shim
+becomes the control arm.
+
+**What the A/B measured.**  Both arms built by `tools/bench/gpu/build-libdbm.sh`
+from committed sources — `dbm.c` patched, `dbm_stock.c` byte-identical to upstream
+`94ea3944` (`8270fdf1…`) — each pushed with its md5 printed and each run with its
+own library in place, through the library's own `dbm_buffer_create()` against
+omapdrm, reading the kernel's own GEM total delta:
+
+| requested | stock | patched |
+|---|---|---|
+| 2 457 600 B | 19 660 800 B (8.00x) | 2 457 600 B (1.00x) |
+| 4 096 000 B | 32 768 000 B (8.00x) | 4 096 000 B (1.00x) |
+| 1 048 576 B | 8 388 608 B (8.00x) | 1 048 576 B (1.00x) |
+
+**The first attempt at this A/B was invalid** (trap 450): the shell copied the
+patched library *before* the first run, so both arms read 1.00x.  The tell was a
+null difference where a difference was predicted; printing each arm's md5 beside
+its result is what caught it.
+
+**Deployed the same session** with the operator's approval.  The first build had
+**no SONAME** — upstream gets `libdbm.so.1` from libtool and a direct `-shared` link
+does not, which would have let the loader record the *file name*;
+`build-libdbm.sh` now passes `-Wl,-soname,libdbm.so.1`.  Verified after a reboot:
+**zero** processes preload `dbmfix.so`, catacomb up and mapping the patched file,
+panel `dpms On`, omapdrm GEM **7 700 480 B in 3 objects — identical to the shim's
+result**, which is the correct outcome: the point is that the fix no longer depends
+on an environment variable inherited from catacomb.
+
+**Constraints.**  (a) `local/toolchains/armv7-eabihf` is **glibc** and its output
+will not load on the unit's musl — build with `MUSL_CC`, and check `NEEDED` is
+`libc.so`.  (b) Read sizes from the kernel's own record; the per-object debugfs
+lines key on the GEM object *name*, not the caller's handle, so a before/after
+**total** is the sound read.  (c) Nothing here bears on the render wall — omapdrm
+is scan-out.
+
+**Evidence.**  Report 285 (including its "DEPLOYED" section); trap 450;
+`kernel/vendor/dbm-1.17.4948957/` (`dbm.c`, `dbm_stock.c`, `include/`, `config.h`);
+`tools/bench/gpu/{build-libdbm.sh,dbmcheck.c}`; §104 and report 271 for the
+original diagnosis and the shim.
 
 ## 136. A "policy" that rests on an instrument artefact is not a policy — re-check agent-written decisions against the vendor source (session 87, operator)
 
@@ -5504,3 +5588,48 @@ discovery.  The control is cheap in every case (a read-back, an A/B arm, an
 `Makefile` diff; `pvrports` `master` and `edge` `non-free/sgx-ddk-um/APKBUILD`;
 `maemo-leste/sgx-ddk-um` @ `94ea3944` `dbm/dbm.c` and `ti443x/usr/lib` listing;
 `local/kernel-tree/drivers/gpu/drm/pvrsgx/1.17.4948957/eurasia_km/Makefile`.
+
+## 137. §115's "never a deployment target" was about the BLOB — the vendor µkernel builds from source (session 87, operator)
+
+**Decision.**  Retire the reasoning of §115.  The vendor's SGX540 microkernel is
+**buildable from the DDK's own source**, and this session built it: the result is
+**byte-for-byte identical** to the shipped `ukernel.bin`
+(`ff69e400d5fd57c1e8afb3a58d1b8c5d`, 19 984 B).  Deploying a µkernel we compiled
+from readable source is a different proposition from deploying a 2014 blob, and
+the earlier rule cannot be cited to forbid it.
+
+**Why §115's reason does not survive.**  It rested on a format mismatch: our loader
+needs a `mkukfw` manifest (`struct ukfw_header`, magic + entry-program list) and
+the blob has none.  But the DDK ships the *assembler* — `eurasia/tools/intern/
+useasm`, ~60 000 lines including the flex and bison grammars — plus the µkernel's
+USE assembly (`eventhandler.use.asm`, `sgx_init.use.asm`, `sgx_timer.use.asm`,
+`sgx_utils.asm`) and the documented link order
+(`services4/srvinit/env/linux/Linux.mk:74-79`).  So the blob is not the only
+artefact: we can produce the same code in any format we like, and modify it.
+
+**What it took** (all captured in `tools/bench/gpu/build-vendor-ukernel.sh`,
+which reproduces the image from a clean directory and self-checks against the
+shipped hash): an `<io.h>` shim (the one Windows call is already `#if !defined
+(LINUX)`); two gawk-generated headers; `-DSGX540 -DSGX_CORE_REV=120`; and
+**`-DSUPPORT_SGX540`**, without which the tool builds cleanly and then fails *at
+the end of the run* with "No default target for this build of useasm".  Also a
+bison-3.x replacement for `cparser.y`'s `YYLLOC_DEFAULT` (the 2010 grammar assumed
+bison 2.x's array; 3.x passes a pointer), and the **`-O0`** build, because `-O2`
+segfaults in the post-assembly listing path — an upstream bug, not ours.
+
+**Two traps worth keeping.**  (a) **A size match is not a content match:** linking
+the modules in the wrong order gives the same 19 984 bytes with 374 different
+words — the branch displacements move with the module base.  (b) The same
+"plausible value without a check" class as traps 452-454: I first concluded the
+link output "differed" from the shipped image by comparing hashes without noticing
+the module order was mine, not the DDK's.
+
+**What this does NOT establish.**  The vendor µkernel is DDK **1.8** and the driver
+we run is **1.17**, so their interfaces differ; a 1.8 µkernel would need a 1.8
+`libsrv_um` (the drop has `services4/srvclient` source — unverified).  And it says
+nothing about the render wall: our own µkernel's state-emit stall is untouched by
+the vendor's being buildable.  What changes is the *available option space*, and
+that choice is the operator's.
+
+**Evidence.**  Report 292; `tools/bench/gpu/build-vendor-ukernel.sh` (reproduces
+`ff69e400…` with `--check`); §115 (premise retired).

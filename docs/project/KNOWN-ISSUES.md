@@ -5960,6 +5960,31 @@ report 121 §3/§11/§12.
          first conclusion this session.  (Session 87; reports 293/294;
          `tools/bench/gpu/ukernel-roundtrip.sh`.)
 
+458. **A scripted text edit can silently DELETE whole sections — verify section
+         COUNTS after any programmatic edit to a canonical doc.**  During the
+         session-87 wrap-up, a `python3` replace on `DECISIONS.md` used an anchor
+         that span-matches from one heading to the next; it swallowed **§134 and
+         §135** without error.  Both were gone from the working tree, and §134 had
+         *never been committed* either (it was lost the same way one commit
+         earlier), so `git` could only recover one of them; §135 had to be
+         rewritten from report 285.
+
+         The check that catches it costs one line: after any scripted edit, compare
+         the count of `## NN.` headings before and after, and after the commit
+         confirm the expected numbers are present:
+
+         ```sh
+         grep -c "^## [0-9]*\." docs/project/DECISIONS.md    # before and after
+         for n in 130 131 132 133 134 135 136 137; do
+           printf "%s " $n; git show HEAD:docs/project/DECISIONS.md | grep -c "^## $n\.$"
+         done
+         ```
+
+         **Prefer `edit_file` with a unique anchor over a `python` string replace on
+         a canonical doc.**  A replace whose anchor is a heading will happily take
+         everything up to the next occurrence with it.  (Session 87; REPORT 295's
+         correction edit.)
+
 ## 3. Corrections to older reports
 
 These corrections are preserved deliberately. Each is newer than the text it

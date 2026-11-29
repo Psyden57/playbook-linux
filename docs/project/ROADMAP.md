@@ -65,43 +65,34 @@ steps.
 
 ## 7a. A real root on hd3, then SGX540 — **active (operator, session 53)**
 
-**THE ACTIVE ITEM FOR SESSION 87 (operator direction): report 284, REVISED.**  The
-first version of that survey was wrong on both of its findings and the operator
-caught it; the corrected position is byte-verified.
+**THE ACTIVE ITEM FOR SESSION 88 — one experiment on the vendor's 1.17 µkernel
+(HANDOFF §0d).**  The session-87 work closed the launch-stub axis and made the
+vendor µkernel reachable; what remains unmeasured is whether the *vendor's own*
+µkernel stalls the same way ours does.
 
-* **(7a-stack-b) CLOSED — `openpvrsgx` `letux/pvrsrvkm-1.8.869593` ships nothing we
-  do not already have.**  Our `Pdrive/GFX_Linux_DDK-master` *is*
-  `PVRVERSION_BUILD 869593` (`sgxddk 18 1.8@869593`), and a git-blob SHA-1
-  comparison of letux's `eurasia_km` against ours is **199 identical, 0 differing,
-  2 missing** (`Makefile`, `build_KM.sh` — and our `Makefile` in the 1.17 tree is
-  the newer superset of theirs).  `omap4/sysconfig.c` is
-  `25eb83a3cf8c3eabc8feaecaf4b8e05f` on both sides.  No glue to import, no
-  `SYS_SGX_PDS_TIMER_FREQ` to fetch (local `sysconfig.h` has `(1000)`), no µkernel
-  build (the branch has no `eurasia/` tree), and its prebuilt `ukernel.bin` is
-  already ruled out by trap 399.  **Do not re-open.**
-* **(7a-stack-a) `maemo-leste/sgx-ddk-um` — the `dbm/` deliverable is DONE
-  (report 285), the deploy is OPEN.**  The source patch is written, built for the
-  unit's musl root, and A/B-validated through the library's own
-  `dbm_buffer_create()` against omapdrm: **stock 8.00× → patched 1.00×** at
-  2 457 600 / 4 096 000 / 1 048 576 B.  Upstream has not fixed it (last `dbm.c`
-  change 2025-01-08), so it is a carried patch, vendored at
-  `kernel/vendor/dbm-1.17.4948957/` with the unpatched file beside it as the
-  control.  **Still open — the deploy, and it is the operator's call because it
-  touches the live compositor:** ship the patched `libdbm` (keeping `.stock`),
-  repoint `catacomb.desktop` `Exec=` from `catacomb-dbmfix` to plain `catacomb`,
-  keep `dbmfix.so` on disk one boot as the revert, and confirm on the panel that
-  the desktop composites and pinned TILER is flat (session-70's 59.4 → 9.5 MiB).
-  Then edit `tools/rebake-hd3.sh`'s `DBMFIX_SO=` path.  **Closes when** the
-  desktop runs with no `LD_PRELOAD`, verified on the panel and by GEM.
-  pvrports' `sgx-ddk-um` is `pkgver=1.17.4948957` on `master` (`94ea3944`) and
-  `edge` (`c7dbb0a0`), and DECISIONS §77 records we deploy **exactly the `edge`
-  source**; the TODO "use latest pvr blobs, need to create shims for" means 1.17 is
-  the ceiling for the closed UM, not that they run 1.8.  **No newer-blob stack
-  exists to adopt.**
-* **(7a-stack-c) the microkernel question, put honestly to the operator.**  No
-  surveyed upstream builds an open µkernel.  Ours is hand-written (`12f12abb…`,
-  16 640 B); the only alternative in hand is the 2014 vendor `ukernel.bin`
-  (`ff69e400…`), already ruled out.  State the options and their costs.
+* **(7a-uk117) OPEN — deploy the extracted 1.17 µkernel unmodified and read the
+  wall.**  The vendor µkernel is now an artefact we can deploy: extracted from
+  `libsrv_init.so` at `0x121e0` (`fb27ce82…`), editable at instruction level
+  (exact round-trip), with its nine loader patch points mapped.  **Closes when** a
+  boot has shown either that it stalls identically (the wall is not
+  µkernel-version-specific), that it does not start (a loader/format problem), or
+  that it completes the stream (the µkernel is the difference).  **Any of the three
+  is a result**; the meaning of each is tabulated in HANDOFF §0d.
+* **(7a-uk18) OPEN, lower value — does the 1.17 *loader* accept a 1.8-built
+  µkernel?**  The ABIs match field for field but the code is 5.5 % similar.  One
+  boot.  Only worth spending if 7a-uk117 muddies the picture.
+* **(7a-stack-b) CLOSED — `letux/pvrsrvkm-1.8.869593` ships nothing we do not have**
+  (computed `199 identical / 0 differing / 2 missing`; report 284).  Do not re-open.
+* **(7a-stack-a) CLOSED — the `libdbm` deploy is DONE and verified** (report 285):
+  patched library in place (`fb3b3350…`), `.stock` preserved,
+  `catacomb.desktop` `Exec=catacomb`, **zero** processes preload `dbmfix.so`,
+  catacomb up, panel `dpms On`, GEM flat at **7 700 480 B in 3 objects**.  The
+  `LD_PRELOAD` shim is retired and `tools/rebake-hd3.sh` no longer takes
+  `DBMFIX_SO`.  **Do not reintroduce the shim.**
+* **(7a-wall) CLOSED as a launch-stub question** — reports 289/290/291.  The VDM
+  still waits for the MTE state emit and the state-copy USSE task still never
+  delivers it; the launch-stub explanation of that is exhausted.  The render wall
+  itself remains open and is not addressed by any of the above.
 
 **Goal, in the operator's order:** move off the 64 MiB BusyBox root in region 1
 onto **hd3 (62.86 GiB)**, then get **SGX540 / OpenGL ES 2.0** hardware

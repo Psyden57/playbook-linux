@@ -87,5 +87,5 @@ the remaining fork is sharper than "1.8 vs open": it is
 * Extracted from `/usr/lib/libsrv_init.so.1.17.4948957` at 0x121e0 (md5
   `fb27ce82…`, 19 984 B).
 * Compared against the 1.8 build `ff69e400…` (report 292).
-* Findings: `docs/reports/292` (the 1.8 build), `docs/reports/290` (the dispatcher),
-  trap 455 (no USSE-side re-fetch).
+* Findings: report 292 (the 1.8 build), report 290 (the dispatcher), trap 455 (no
+  USSE-side re-fetch).
