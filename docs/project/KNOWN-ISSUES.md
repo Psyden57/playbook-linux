@@ -5735,6 +5735,24 @@ report 121 §3/§11/§12.
          zeros were the others — and the control is cheap every time.  (Session 86;
          report 284 revised; DECISIONS §134.)
 
+450. **An A/B is two runs with the arms ACTUALLY IN PLACE — copy the artifact,
+         verify its hash, THEN run.  Copying it after the run reports the same arm
+         twice.**  Session 87 found the libdbm pitch bug fixed at source and built
+         both arms from committed sources (`kernel/vendor/dbm-1.17.4948957/dbm.c`
+         patched, `dbm_stock.c` byte-identical to upstream `8270fdf1…`), then ran
+         them to a shell that did `./dbmcheck; cp patched libdbm.so; ./dbmcheck`.
+         The second arm was patched; **the first had already been copied over by
+         an earlier command**, so both arms read 1.00× and the "fix" appeared to
+         change nothing.  Caught because the two libraries' md5s were printed next
+         to the two identical results — the tell is a **null difference where a
+         difference is predicted**.  Re-run as `cp ARM libdbm.so; md5sum; run` per
+         arm, it is clean and reproducible: **stock 8.00×, patched 1.00×** at
+         2 457 600 / 4 096 000 / 1 048 576 B.  This is the same class as trap 448's
+         "sample only once the job is provably in flight": an instrument state that
+         is not the state the label claims.  **Print the artifact's hash beside its
+         result, in the same output.**  (Session 87; report 285;
+         `tools/bench/gpu/{build-libdbm.sh,dbmcheck.c}`.)
+
 ## 3. Corrections to older reports
 
 These corrections are preserved deliberately. Each is newer than the text it

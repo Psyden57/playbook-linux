@@ -1,5 +1,41 @@
 # Vendored third-party sources
 
+## `dbm-1.17.4948957/` — the PowerVR dumb-buffer manager, LGPL-2.1
+
+`libdbm` is what the PowerVR DDK uses to allocate linear buffers.  It has an
+**8× allocation bug**: `buffer_create()` asks the dumb-buffer API for
+`width = 1, height = <total bytes>, bpp = 8`, and omapdrm aligns the *scanline
+pitch* to 8 bytes (`drm_mode_size_dumb(dev, args, SZ_8, 0)`), so a 1-pixel pitch
+becomes 8 and every buffer is allocated 8× too large.  Measured on the unit:
+2 457 600 B requested → 19 660 800 B allocated (report 271).
+
+We worked around it with an `LD_PRELOAD` on `ioctl` for many sessions
+(`tools/bench/gpu/dbmfix.c`, DECISIONS §104).  `maemo-leste/sgx-ddk-um` publishes
+the source, and **it is the library we ship** — the unit's
+`libdbm.so.1.17.4948957` exports exactly its 17 `dbm_*` symbols and carries its
+`dbm_helpers.c` string.  So the defect is now fixed where it lives.
+
+| file | what |
+|---|---|
+| `dbm.c` | **patched**: `width = size; height = 1` — one wide 8-bpp scanline, so the pitch is already 8-aligned and `size == pitch` |
+| `dbm_stock.c` | **unpatched upstream, byte-identical to the pinned commit (`8270fdf1…`)** — kept so the fix is validated as an A/B, never asserted |
+| `dbm.h`, `dbm_helpers.{c,h}` | the rest of the build |
+| `config.h` | stand-in for autotools' output; `dbm.c` uses nothing from it |
+| `include/` | `xf86drm.h`, `xf86drmMode.h`, `gbm.h` — the headers libdrm/gbm do not install for this vintage |
+
+| field | value |
+|---|---|
+| upstream | `https://github.com/maemo-leste/sgx-ddk-um` |
+| commit | `94ea394473ea72db5e77cdf49e4bb3a8491ced09` |
+| DDK | `1.17.4948957` (the soname is derived from it) |
+| licence | **LGPL-2.1** (`Copyright (C) 2022 Ivaylo Dimitrov`) |
+| upstream fix | **none** — the last `dbm/dbm.c` change is `17ba0239c0` (2025-01-08, a prime-fd flag fix); the `width = 1` creation is unchanged on `master` |
+
+Build either arm with `tools/bench/gpu/build-libdbm.sh` (`--stock` for the
+control) and validate with `tools/bench/gpu/dbmcheck.c`.  **Use `MUSL_CC`** —
+`local/toolchains/armv7-eabihf` is glibc and its output will not load on the musl
+unit.  Result: report 285, DECISIONS §135.
+
 ## `pvrsgx-1.17.4948957-101c687a.tar.xz` — the SGX540 kernel driver
 
 The PlayBook's GPU (PowerVR SGX 540, DDK **1.17.4948957**) has no mainline

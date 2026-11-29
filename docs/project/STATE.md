@@ -1,6 +1,58 @@
 # Current state
 
-## Current state — 2026-11-28 (session 86)
+## Current state — 2026-11-28 (session 87)
+
+**THE LIBDBM 8× PITCH BUG IS FIXED AT SOURCE AND A/B-VALIDATED — the one
+deliverable report 284 left standing is done, and not yet deployed.**  `libdbm`
+is the DDK's dumb-buffer manager and it asked for `width=1, height=<bytes>,
+bpp=8`; omapdrm aligns the scanline pitch to 8, so every buffer was allocated
+8× too large.  Report 271 diagnosed it and we worked around it with an
+`LD_PRELOAD` on `ioctl` (`tools/bench/gpu/dbmfix.c`).  maemo-leste publishes the
+source under LGPL-2.1, and it **is** the library we ship (the unit's
+`libdbm.so.1.17.4948957` exports exactly its 17 `dbm_*` symbols and carries its
+`dbm_helpers.c` string).  Report 285; DECISIONS §135; trap 450.
+
+* **The fix is `width = size; height = 1`** — one wide 8-bpp scanline, so the
+  pitch is already 8-aligned and `size == pitch`.  Upstream has not fixed it
+  (last `dbm.c` change `17ba0239c0`, 2025-01-08, a prime-fd flag fix), so this is
+  a carried patch.
+* **Measured through the library's own `dbm_buffer_create()` against omapdrm,
+  reading the kernel's GEM total delta:** 2 457 600 B → **19 660 800 B (8.00×)
+  stock** vs **2 457 600 B (1.00×) patched**; the same 8.00× → 1.00× at
+  4 096 000 and 1 048 576 B.  Both arms built by
+  `tools/bench/gpu/build-libdbm.sh` from committed sources (`dbm_stock.c` is
+  byte-identical to upstream, `8270fdf1…`), each pushed with its md5 printed and
+  each run with its own library in place.
+* **The first A/B attempt was invalid** — the shell had copied the patched
+  library before the first run, so both arms read 1.00×.  Caught by printing each
+  arm's md5 beside its result (trap 450: an A/B is two runs with the arms
+  actually in place).
+* **Not deployed, and deliberately.**  The desktop is **llvmpipe**
+  (`/usr/lib/dri/` does not exist, no closed `pvrsrvkm` loaded), so nothing renders
+  on the SGX — but `libdbm` *is* live: `catacomb`, `tabula` and `epitaph` all map
+  `/usr/lib/libdbm.so.1.17.4948957` via `DBMFIX=1
+  LD_PRELOAD=/usr/local/lib/dbmfix.so`, launched through
+  `/usr/share/wayland-sessions/catacomb.desktop`
+  (`Exec=/usr/local/bin/catacomb-dbmfix`).  Live omapdrm GEM is 7 700 480 B in 3
+  objects.  So the source patch **replaces a workaround that is currently
+  carrying the desktop**; retiring the shim touches the live compositor and is
+  the operator's call.
+* **Toolchain gotcha, recorded:** `local/toolchains/armv7-eabihf` is **glibc**
+  and its output will not load on the musl unit.  Use `MUSL_CC`.
+* **Nothing here bears on the render wall** (omapdrm is scan-out); the SGX540
+  stall is exactly where session 86 left it.
+
+**Bench at the session-87 open (measured, not assumed).**  `7.3.3`, up 55 min at
+the open.  Firmware **`kick18ccb`** (`d4087521…`) and module **`96368b07…`**, both
+matching §1.  **`BOOTCTR_FCTRY 0x25`** — `pbrpmb: topup: 0x25 >= threshold 0x1e,
+no write`, `record@196 = 25000000`; HANDOFF §1's `0x31` was stale and is
+corrected.  `resets 1` on this boot, so any *render* measurement would need a
+fresh boot — none was needed here (the harness allocates, it does not render).
+`usb0` up; `wlan0` down.  Desktop llvmpipe, measured.  DRM mapping:
+`card1`/`renderD129` = pvr, `card0`/`renderD128` = omapdrm, `dri/0/gem` =
+omapdrm's record.
+
+## Previous state — 2026-11-28 (session 86)
 
 **THE µKERNEL-INSTRUMENT QUESTION IS DISSOLVED AND THE WALL IS NOW A REGISTER
 FACT: THE VDM NEVER LEAVES THE CONTROL STREAM, AND `MTE_EMIT` b17 IS WHAT HOLDS

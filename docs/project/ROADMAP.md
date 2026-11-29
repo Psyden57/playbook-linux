@@ -79,16 +79,25 @@ caught it; the corrected position is byte-verified.
   `SYS_SGX_PDS_TIMER_FREQ` to fetch (local `sysconfig.h` has `(1000)`), no µkernel
   build (the branch has no `eurasia/` tree), and its prebuilt `ukernel.bin` is
   already ruled out by trap 399.  **Do not re-open.**
-* **(7a-stack-a) `maemo-leste/sgx-ddk-um` — one surviving deliverable: `dbm/`.**
+* **(7a-stack-a) `maemo-leste/sgx-ddk-um` — the `dbm/` deliverable is DONE
+  (report 285), the deploy is OPEN.**  The source patch is written, built for the
+  unit's musl root, and A/B-validated through the library's own
+  `dbm_buffer_create()` against omapdrm: **stock 8.00× → patched 1.00×** at
+  2 457 600 / 4 096 000 / 1 048 576 B.  Upstream has not fixed it (last `dbm.c`
+  change 2025-01-08), so it is a carried patch, vendored at
+  `kernel/vendor/dbm-1.17.4948957/` with the unpatched file beside it as the
+  control.  **Still open — the deploy, and it is the operator's call because it
+  touches the live compositor:** ship the patched `libdbm` (keeping `.stock`),
+  repoint `catacomb.desktop` `Exec=` from `catacomb-dbmfix` to plain `catacomb`,
+  keep `dbmfix.so` on disk one boot as the revert, and confirm on the panel that
+  the desktop composites and pinned TILER is flat (session-70's 59.4 → 9.5 MiB).
+  Then edit `tools/rebake-hd3.sh`'s `DBMFIX_SO=` path.  **Closes when** the
+  desktop runs with no `LD_PRELOAD`, verified on the panel and by GEM.
   pvrports' `sgx-ddk-um` is `pkgver=1.17.4948957` on `master` (`94ea3944`) and
   `edge` (`c7dbb0a0`), and DECISIONS §77 records we deploy **exactly the `edge`
   source**; the TODO "use latest pvr blobs, need to create shims for" means 1.17 is
   the ceiling for the closed UM, not that they run 1.8.  **No newer-blob stack
-  exists to adopt.**  What maemo-leste uniquely has is **`dbm/` as source** — the
-  proprietary `libdbm` we fixed with `LD_PRELOAD` (report 271).  **Deliverable:**
-  build `dbm/` against our libdrm/GBM, patch the `width=1`/`bpp=8` creation at
-  source, retire `dbmfix.so` + its exec wrapper + the repointed `.desktop`.  Closes
-  when the desktop runs with no `LD_PRELOAD`.  Boot-free until the deploy.
+  exists to adopt.**
 * **(7a-stack-c) the microkernel question, put honestly to the operator.**  No
   surveyed upstream builds an open µkernel.  Ours is hand-written (`12f12abb…`,
   16 640 B); the only alternative in hand is the 2014 vendor `ukernel.bin`

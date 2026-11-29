@@ -5291,7 +5291,60 @@ Nothing goes upstream (§110).
 `drm/powervr_sgx/pvrsgx_dump.c`; `sgx540defs.h:1097-1147`;
 `ta.asm:3064-3116`; `sgx_utils.asm:3786-3802`.
 
-## 134. Check whether we ALREADY HAVE a thing before reporting that upstream has it — and pin packaging, not prose (session 86; §134's first version was wrong and is corrected here in place)
+## 135. Fix a defect where it lives when the source is obtainable — an `LD_PRELOAD` around a library is a holding pattern, and the A/B is what retires it (session 87)
+
+**Decision.**  When a defect is inside a third-party library whose source is
+available under a usable licence, patch the library.  Keep the `LD_PRELOAD`/shim
+only as the revert and the control arm, and validate the source patch as an
+**A/B against the unpatched build**, not against the shim.
+
+**Why.**  The 8× dumb-buffer waste (`libdbm` asks for `width=1, height=<bytes>,
+bpp=8`; omapdrm aligns the scanline pitch to 8, so a 1-pixel pitch becomes 8 and
+every buffer is 8× too large) has been worked around since session 70 with
+`tools/bench/gpu/dbmfix.c`, an `LD_PRELOAD` on `ioctl`.  That was the right call
+*then* — report 271 had the diagnosis and no source, and the shim was validated
+at 8.00× → 1.00× on a live client.  Report 284 found the source (maemo-leste
+publishes `dbm/` under LGPL-2.1) **and this session confirmed it is the library
+we ship**: the unit's `libdbm.so.1.17.4948957` exports exactly its 17 `dbm_*`
+symbols, carries its `dbm_helpers.c` string, and `configure.ac` pins the same
+`ddk_version 1.17.4948957`.  So the defect can be fixed where it is, and the
+shim's job reduces to being the control arm.
+
+**What the A/B measured.**  Both arms built by
+`tools/bench/gpu/build-libdbm.sh` from committed sources — `dbm.c` patched,
+`dbm_stock.c` **byte-identical to upstream `94ea3944` (`8270fdf1…`)** — each
+pushed with its md5 printed and each run with its own library in place, through
+the library's own `dbm_buffer_create()` against omapdrm, reading the kernel's
+own GEM total delta:
+
+| requested | stock | patched |
+|---|---|---|
+| 2 457 600 B | 19 660 800 B (8.00×) | 2 457 600 B (1.00×) |
+| 4 096 000 B | 32 768 000 B (8.00×) | 4 096 000 B (1.00×) |
+| 1 048 576 B | 8 388 608 B (8.00×) | 1 048 576 B (1.00×) |
+
+**The first attempt at this A/B was invalid and is recorded as trap 450:** the
+shell copied the patched library *before* the first run, so both arms read
+1.00×.  The tell was a null difference where a difference was predicted, and
+printing each arm's md5 beside its result is what caught it.  **An A/B is two
+runs with the arms actually in place; copy, verify the hash, then run.**
+
+**Constraints.**  (a) **Toolchain:** `local/toolchains/armv7-eabihf` is glibc
+(`ld-linux-armhf.so.3`) and its output **will not load** on the unit's musl
+(`ld-musl-armhf.so.1`) — build with `MUSL_CC`, and check `NEEDED` is `libc.so`.
+(b) **Not deployed:** the desktop is llvmpipe, so this replaces a workaround that
+is currently carrying it rather than fixing a live regression; the deploy touches
+the live compositor and is the operator's call.  (c) **Read sizes from the
+kernel's own record**, and note the per-object debugfs lines key on the GEM
+object *name*, not the caller's handle — a before/after total is the sound read.
+(d) Nothing here bears on the render wall; omapdrm is scan-out.
+
+**Evidence.**  Report 285; trap 450; `kernel/vendor/dbm-1.17.4948957/`
+(`dbm.c`, `dbm_stock.c`, `include/`, `config.h`);
+`tools/bench/gpu/{build-libdbm.sh,dbmcheck.c}`; §104 and report 271 for the
+original diagnosis and the shim.
+
+
 
 **Decision.**  Two rules, both learned by getting them wrong in the first version of
 report 284 the same evening.

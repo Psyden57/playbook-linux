@@ -506,7 +506,7 @@ in these docs.
 | region 0 | **`0x02C1DDC2`** — no flash.  sha256 `70474c01…`, magic `0xD7C82D1F`, 10 450 520 B |
 | region 1 | sha256 **`20a5edd3a791a37ef5e6ab9a50d1c83f8967d8257ed76c9fe23a318d4b887422`** (live) |
 | hd3 | the session-71 rebake **`5d3eac8f…`** at `0x4915`, 62.5 G, `/dev/loop0` ext4 rw |
-| `BOOTCTR_FCTRY` | **`0x31`** at the session-86 close (`pbrpmb: topup: 0x31 >= threshold 0x1e, no write`) |
+| `BOOTCTR_FCTRY` | **`0x25`** — measured on the unit in session 87 (`pbrpmb: topup: 0x25 >= threshold 0x1e, no write`; `record@196 = 25000000`).  §1 previously said `0x31`, which was a stale reading |
 | CPU | `nproc` 2; PID 1 affinity `0,1` |
 | GPU | `card1`/`renderD129` = `powervr_sgx`; `card0`/`renderD128` = `omapdrm`.  `resets` climbs **one per render** in a sweep, so start every measurement set from a fresh boot (`resets 0`) — a swept GPU returns empty messages (traps 423/424).  `BIF_FAULT 0` at idle |
 | firmware | `/lib/firmware/powervr_sgx/sgx540_ukernel.bin` = **`kick18ccb`** (`d4087521…`, 14 760 B) — **unchanged in session 84**.  Preserved `.kick17ccbtrace` `79bffc34…` (invalid), `.kick16tail` `744b072d…`, …, `.working` = kick10 `3fbbd11b…` |
