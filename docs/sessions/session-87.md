@@ -105,15 +105,27 @@ omapdrm, `dri/0/gem` = omapdrm's record.
 
 ## Artefacts
 
-New: `docs/reports/285-libdbm-pitch-fix-at-source-2026-11-28.md`;
+New: `docs/reports/285-libdbm-pitch-fix-at-source-2026-11-28.md` and
+`docs/reports/286-launch-stub-other-pds-2026-11-28.md`;
 `kernel/vendor/dbm-1.17.4948957/{dbm.c,dbm_stock.c,dbm.h,dbm_helpers.c,dbm_helpers.h,config.h,include/}`;
-`tools/bench/gpu/{build-libdbm.sh,dbmcheck.c}`.  Updated: INDEX (285), STATE,
-DECISIONS §135, KNOWN-ISSUES trap 450, HANDOFF §1's BOOTCTR correction.
+`tools/bench/gpu/{build-libdbm.sh,dbmcheck.c}`.  Updated: INDEX (285, 286), STATE,
+DECISIONS §135 and §136, KNOWN-ISSUES traps 450/451 and trap 396 corrected,
+HANDOFF §1's BOOTCTR correction.
 
-## Still open, unchanged from session 86
+## Still open
 
-The render wall: the VDM never leaves the control stream and `MTE_EMIT` b17 holds
-it there (trap 447).  The two ways forward remain the operator's choice — one
-focused session on the MTE-clock dependency, or pricing the launch-stub rewrite
-(DECISIONS §118).  The full-open-microkernel question was put to the operator in
-report 284 §3 and is unanswered.
+**The render wall.**  The VDM never leaves the control stream and `MTE_EMIT` b17
+holds it there (trap 447).  Unchanged by anything this session.
+
+**The one concrete lead this session produced, and it is cheap:** the
+`OTHER_PDS_INFO` `DM_EVENT` bit.  Set it (`0x13c01 | 0x1800`), hold everything
+else, read `VDM_WAIT_FOR_KICK` b0 mid-hang with the fault cleared on a fresh boot.
+One module build, one boot.  If b0 goes 0 -> 1 the data-manager event was the
+missing handshake and the line is alive; if it stays 0 the triple is excluded like
+everything else and the launch-stub rewrite (§118) is the remaining option.
+
+**The wider question, still unanswered:** the open µkernel versus the parked
+vendor stack.  Session 87 established that the vendor stack is complete on the
+unit and parked by one `modprobe.d` line, and that its WebKit-specific defect is a
+single missing `BufferGetFd` export in the closed `libsrv_um` — not a broken stack.
+That is now a decision for the operator rather than a premise.

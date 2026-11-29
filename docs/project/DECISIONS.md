@@ -5291,7 +5291,50 @@ Nothing goes upstream (§110).
 `drm/powervr_sgx/pvrsgx_dump.c`; `sgx540defs.h:1097-1147`;
 `ta.asm:3064-3116`; `sgx_utils.asm:3786-3802`.
 
-## 135. Fix a defect where it lives when the source is obtainable — an `LD_PRELOAD` around a library is a holding pattern, and the A/B is what retires it (session 87)
+## 136. A "policy" that rests on an instrument artefact is not a policy — re-check agent-written decisions against the vendor source (session 87, operator)
+
+**Decision.**  When a recorded decision explains itself with a *measurement*, and
+that measurement came from our own instrument rather than from the vendor's code,
+treat the decision as unverified and re-check it before relying on it.  The
+operator's instruction that prompted this: agent-written decisions should be
+questioned with him, not inherited.
+
+**The two instances, both found in one session.**
+
+1. **§115's "the vendor binary is evidence, never a deployment target."**  The
+   *conclusion* may still be right, but the reason it gives is weaker than the
+   phrasing implies: our loader requires a `mkukfw` manifest header
+   (`struct ukfw_header`, magic + entry-program list) and the vendor's
+   `ukernel.bin` has no such header.  So deploying it is blocked by a **format**,
+   not by a decision — which is a fact to be fixed or accepted, not a policy to be
+   obeyed.  Recorded here so it is not cited as settled.
+
+2. **Trap 396's "`EVENT_HOST_ENABLE` b29 proves init ran."**  **This was simply
+   wrong, and it was wrong because the value it trusted was ours.**  The vendor
+   writes **`SW_EVENT` only** to `EUR_CR_EVENT_HOST_ENABLE`
+   (`sgxinit.c:3904,3917`; `SW_EVENT` = `0x4000`), so `0x0130 = 0x4000` is what a
+   healthy boot reads and **b29 must be clear**.  The `0x20004000` the trap called
+   "proof" came from an earlier revision of *our own* µkernel that ORed
+   `EVENT_TIMER` into that register — which was withdrawn precisely because it
+   stormed irq 147 to the kernel's 100 000 limit and disabled the line
+   (`ukernel.py:1070-1080`).  So the trap's evidence was an artefact of a change
+   we had already reverted, being read years later as a boot-health test.  A live
+   idle `status` settles it: `0x0130 = 0x00004000`, `hostctl init 0x1`.
+
+**Why this generalises.**  The project's instrument-heavy method means a
+temporary probe can leave a *value* in the record that later reads like a
+property of the hardware.  The test is: **did this number come from the vendor's
+source, or from our own code?**  If the latter, it is evidence about us.
+
+**Constraint.**  This does not license doubting measured bench results — those
+carry boot counts and md5s.  It targets precisely the class of claim that names a
+register value as ground truth without saying whose write produced it.
+
+**Evidence.**  Trap 396 (corrected in place); report 286; the live idle `status`
+(`EVENT_HOST_ENABLE 0x0130 0x00004000`, `hostctl init 0x1`);
+`sgxinit.c:3904,3917`; `sgx540defs.h:2043`; `ukernel.py:1070-1080`.
+
+
 
 **Decision.**  When a defect is inside a third-party library whose source is
 available under a usable licence, patch the library.  Keep the `LD_PRELOAD`/shim

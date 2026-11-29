@@ -2,15 +2,55 @@
 
 ## Current state — 2026-11-28 (session 87)
 
-**THE LIBDBM 8× PITCH BUG IS FIXED AT SOURCE AND A/B-VALIDATED — the one
-deliverable report 284 left standing is done, and not yet deployed.**  `libdbm`
-is the DDK's dumb-buffer manager and it asked for `width=1, height=<bytes>,
-bpp=8`; omapdrm aligns the scanline pitch to 8, so every buffer was allocated
-8× too large.  Report 271 diagnosed it and we worked around it with an
-`LD_PRELOAD` on `ioctl` (`tools/bench/gpu/dbmfix.c`).  maemo-leste publishes the
-source under LGPL-2.1, and it **is** the library we ship (the unit's
-`libdbm.so.1.17.4948957` exports exactly its 17 `dbm_*` symbols and carries its
-`dbm_helpers.c` string).  Report 285; DECISIONS §135; trap 450.
+**THE LAUNCH STUB IS NAMED — `EVENT_OTHER_PDS_{EXEC,DATA,INFO}`, a second PDS task
+that emits the microkernel's `INITUKERNELPRIMARY1` USE task — and we never write
+it.**  This is DECISIONS §118's "largest remaining structural difference" pinned
+to specific registers and a specific program.  Report 286.  It came from the
+operator's pointer to `codeberg.org/Garnet/sgx540-reversing` (the Galaxy Tab 2 —
+same OMAP4430 + SGX540), whose `pds_init` README correctly claims it is "patched
+with the address of the main microkernel binary"; its blob turns out to be
+**byte-identical to our DDK's `g_pui32PDSUKERNEL_INIT_PRIM1`**, so the repo
+contributed the pointer, not new material.
+
+* **The mechanism (`sgxinit.c:4199-4201`).**  The vendor's init script writes the
+  triple immediately after `EVENT_KICKER` and before `EVENT_PDS_ENABLE`.  It
+  starts the `sgxinit_primary1_pds` program, whose `DOUTU0` is patched with
+  `SetUSEExecutionAddress(… GetuKernelProgramINITUKERNELPRIMARY1Offset())` — the
+  USE entry address of the microkernel's bulk (`:1866-1899`) — and whose `DATA` is
+  that program's data-segment size in 16-byte units (`:3639`, `32>>4 = 2`).  **So
+  the event PDS program is not what starts the microkernel; a separate PDS task
+  emits the init USE task.**
+* **We never write it.**  A grep of `pvrsgx_fw.c`/`pvrsgx_core.c` finds one
+  comment and no write, `pvrsgx_core.c` defines no `other_pds_*` field, and the
+  live `status` carries no `OTHER_PDS_*` at all.  `EVENT_PIXEL_PDS_*`
+  (0x0a5c/0x0a60/0x0a64) also read **all-zero**, so the pixel/secondary PDS class
+  is unprogrammed too.
+* **The main confound is CLEAN but not decisive:** the idle `status` reads
+  `hostctl init 0x1`, so the init task **did** run — via the event path.  So
+  `OTHER_PDS` is a difference in *how* init is started, not *whether*, which makes
+  it **less** likely to be the wall (the stall is downstream of init) without
+  closing it.
+* **A real error in our own record was caught and corrected: trap 396 is
+  retracted in part.**  It said `EVENT_HOST_ENABLE` b29 (`0x0130 = 0x20004000`)
+  proves init ran.  **That is backwards.**  The vendor writes `SW_EVENT` only to
+  that register (`:3904,3917`; `SW_EVENT` = `0x4000`), so **`0x4000` is the
+  correct value and b29 must be CLEAR**; the `0x20004000` was an artefact of an
+  earlier revision of *our own* µkernel that ORed `TIMER` into `HOST_ENABLE` and
+  stormed irq 147 to the kernel's limit (`ukernel.py:1070-1080`).  **Use
+  `SC_VERSION` (ctlblk 0x18) or `hostctl init`, never b29 of 0x0130.**
+* **Next, cheapest first:** (1) compute the three `OTHER_PDS_*` values statically
+  for our core from `sgxinit.c`'s formulas — **no boot**; (2) only then one module
+  build + one boot, writing the triple and reading `VDM_WAIT_FOR_KICK` b0
+  mid-hang with the fault cleared, `gen 0`.  The fiddly part is
+  `EVENT_OTHER_PDS_EXEC`, which encodes the USE core/pipe selection, not just a
+  pointer.
+
+**THE LIBDBM 8× PITCH BUG IS FIXED AT SOURCE AND A/B-VALIDATED — not yet
+deployed.**  `libdbm` asked for `width=1, height=<bytes>, bpp=8`; omapdrm aligns
+the scanline pitch to 8, so every buffer was allocated 8× too large.  Report 271
+diagnosed it and we worked around it with an `LD_PRELOAD` on `ioctl`
+(`tools/bench/gpu/dbmfix.c`).  maemo-leste publishes the source under LGPL-2.1,
+and it **is** the library we ship.  Report 285; DECISIONS §135; trap 450.
 
 * **The fix is `width = size; height = 1`** — one wide 8-bpp scanline, so the
   pitch is already 8-aligned and `size == pitch`.  Upstream has not fixed it

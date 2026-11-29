@@ -3955,6 +3955,27 @@ report 121 §3/§11/§12.
          (`0x0130` = `0x20004000`, ORed in by `init_set` after the timer write)
          both prove the init task ran to its end.  (Session 75.)
 
+         **PARTLY RETRACTED (session 87): the `EVENT_HOST_ENABLE` b29 test is
+         INVALID — b29 must be CLEAR, so `0x4000` is the correct value and this
+         trap read it backwards.**  The vendor's `srvinit` writes **`SW_EVENT`
+         only** to `EUR_CR_EVENT_HOST_ENABLE`
+         (`sgxinit.c:3904,3917`: `ui32EventEnable |= EUR_CR_EVENT_HOST_ENABLE_SW_EVENT_MASK`,
+         nothing else), and `sgx540defs.h:2043` gives `SW_EVENT` = `0x4000`.  So
+         `0x0130 = 0x4000` is exactly what a healthy boot should read; the
+         `0x20004000` this trap called "proof" was an **instrument artefact** of
+         our own earlier µkernel revision, which ORed `EVENT_TIMER` (b29) into
+         `HOST_ENABLE` "to keep the EDM running".  That was withdrawn for a
+         measured reason: every 1 kHz tick then raised a host interrupt the driver
+         could not acknowledge, `irq 147` climbed to the kernel's 100 000 limit and
+         the line was disabled, losing the real `SW_EVENT` completions
+         (`ukernel.py:1070-1080`).  **Live confirmation, session 87:** the idle
+         `status` reads `EVENT_HOST_ENABLE 0x0130 0x00004000` with
+         `EVENT_PDS_ENABLE 0x0a58 0x2204b00f` (TIMER present there, where it
+         belongs) and `hostctl init 0x1`.  **So: never use b29 of 0x0130 as an
+         init-completion test.**  `SC_VERSION` (ctlblk 0x18) remains valid, and
+         `hostctl init 0x1` is a third independent one.  (Session 87; report 286;
+         the `0x4000`-is-expected reading is also what trap 423 already recorded.)
+
 397. **`EVENT_PDS_ENABLE` (0x0a58) bit 14 (`SW_EVENT`) is NOT IMPLEMENTED on
          this core — and session 74's `SGX540_CR_EVENT_PDS_ENABLE_ALL` is
          therefore a no-op.**  `sgx540defs.h:2043` names
@@ -5752,6 +5773,48 @@ report 121 §3/§11/§12.
          is not the state the label claims.  **Print the artifact's hash beside its
          result, in the same output.**  (Session 87; report 285;
          `tools/bench/gpu/{build-libdbm.sh,dbmcheck.c}`.)
+
+451. **`EVENT_PDS_*` and `OTHER_PDS_*` are the SAME three registers — and one of
+         them has a different ENCODING in each name, so "we already write it" and
+         "we never write it" are both half-true.**  Session 87 nearly reported that
+         we never program the vendor's `OTHER_PDS` launch-stub triple.  The offsets
+         resolve to what our driver already drives:
+
+         | offset | vendor name (`sgx540defs.h`) | our name (`pvrsgx_hw.h`) |
+         |---|---|---|
+         | `0x0a68` | `EUR_CR_EVENT_OTHER_PDS_EXEC` | `SGX545_CR_EVENT_PDS_BASE` |
+         | `0x0a6c` | `EUR_CR_EVENT_OTHER_PDS_DATA` | `SGX545_CR_EVENT_PDS_DATA0` |
+         | `0x0a70` | `EUR_CR_EVENT_OTHER_PDS_INFO` | `SGX545_CR_EVENT_PDS_DATA1` |
+
+         Our `status` dump labels them `EVENT_PDS_EXEC/DATA/INFO`, which is the
+         vendor's name for a *different* register pair (`0x0a5c/0x0a60/0x0a64` is
+         `EVENT_PIXEL_PDS_*`; the `EVENT_PDS_*`/`OTHER_PDS_*` split in the vendor
+         headers distinguishes the pixel path from the microkernel path, and both
+         spellings appear).  **The encoding is the real difference:**
+         `EUR_CR_EVENT_OTHER_PDS_EXEC_ADDR_MASK 0x03FFFFF0`, `ADDR_SHIFT 4` — the
+         address lives in bits 4..25 and is **PDSExecBase-relative**, so the
+         vendor's value for the init program, whose base *is* `PDSExecBase`, is
+         **`0`**.  We write `0x00803930`, a raw device address.  Both can "work" as
+         a base pointer and they are not interchangeable.  **Rule: before claiming
+         a register is unwritten, resolve its OFFSET against both header sets, and
+         check the field's MASK/SHIFT, not just the register name.**  Live values
+         and the vendor's computed values:
+
+         | reg | ours | vendor | note |
+         |---|---|---|---|
+         | `0x0a68` EXEC | `0x00803930` | `0` | raw devaddr vs `PDSExecBase`-relative |
+         | `0x0a6c` DATA | `1` | `2` | 16-byte units |
+         | `0x0a70` INFO | `0x00013c01` | `0x00003c01` | **ours lacks `DM_EVENT 0x1800`; ours sets b16 and `ATTRIBUTE_SIZE 9`** |
+
+         **Second half of the lesson: `DATA` and `INFO` are not constants to
+         match.**  They describe whichever PDS program is installed, so the
+         vendor's `2`/`0x3c01` would be *wrong* for our program (its
+         `ATTRIBUTE_SIZE` decodes to 36 words where the vendor's is 4).  A
+         difference in them is not evidence of a defect.  The only field that is an
+         unexplained difference is **`DM_EVENT` (0x1800)** — "raise a data-manager
+         event when this task completes" — and the MTE state emit *is* a
+         data-manager event, so that one bit is the experiment.  (Session 87;
+         report 286.)
 
 ## 3. Corrections to older reports
 
