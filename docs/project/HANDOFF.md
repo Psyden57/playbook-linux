@@ -51,10 +51,11 @@ session-89 close.  See `docs/sessions/NUMBERING.md`.
 (OMAP4430 ES2.2 "winchester", secure device), booting our chainloader image in
 media region 0 with an initramfs that hands PID 1 to a real root on **hd3**,
 with a GPU-accelerated desktop (compositor **and** clients), and a modern
-browser.  Linux, the root, the display, the peripherals, SSH, and now a
+browser.  Linux, the root, the display, the peripherals, SSH, and a
 GPU-composited desktop **on the closed stack** are **done**; the one open item is
-the **browser**, and it is a GBM capability gap **in the closed DDK**, not a
-render wall.
+the **browser**, and after session 89 it is no longer a driver gap — the pvr DRM
+driver gained GEM/dumb/PRIME — but a **buffer-sharing** gap between the DDK's
+userspace allocation and what WPE asks of the render node.
 
 ## 0a. Where the graphics work has got to — the closed stack is LIVE, patched, and renders
 
@@ -118,11 +119,12 @@ not drift into this; it is a decision.**
   magic `0xD7C82D1F`.  Keep the image FILE.
 * **region 1 = `20a5edd3…`** (64 MiB at raw `0x29000000`).
 * **hd3 = the session-71 rebake** `5d3eac8f…`, block `0x4915`, grown to 62.5 G.
-* **The closed-stack kernel** is `local/kernel-tree` (it produced `0x3547D613`);
-  the open-driver tree is `local/kernel-tree-sgx`.  **Unparking does NOT need a
-  flash** — the closed module already in `/lib/modules` is ABI-identical to the
-  running kernel; see §0d step 1.  Keep `local/kernel-tree` for the *next* image
-  (e.g. to drop the modprobe shim from a build), not to unpark today.
+* **The closed-stack kernel** is `local/kernel-tree` (it built the running
+  module after the session-89 GEM patch); the open-driver tree is
+  `local/kernel-tree-sgx`.  **Unparking and the module swap both need no flash**
+  — the closed module in `/lib/modules` is ABI-identical to the running kernel
+  (`module_layout` `0x4b198d2a`).  See §0a for both rollbacks; §0d is the
+  experiment, not the unpark.
 * **To boot the ORACLE:** flash `local/work/ifs-shim-sealed.ifs` at block
   `0x825`; qconn `169.254.0.1:9090`, `PB_LINK=door tools/pbssh.sh`.
 * **Flash loop:** `python3 tools/bbusb.py flash --component <img>
@@ -207,9 +209,9 @@ toward the 128 MiB TILER aperture.  A wedged compositor shows as `catacomb` in
 | firmware | the OPEN stack's files are all still on the unit and untouched: `sgx540_ukernel.bin` = `kick18ccb` (`d4087521…`), `.prod87`, `.e_ctl` `d25a6f50…`, `.e_every` `6ea3abef…`, plus the open module reverts.  **Inert while `powervr_sgx` cannot load** |
 | panel | LVDS `card0-LVDS-1` `connected`, dpms `On`, `bl_power` 0; **0 DSI errors** on the boot; gesture handle 0 height (temporary, DECISIONS §114) |
 | GEM | 15 objects / **31 498 240 B**, largest **2 457 600 B** (1.00× a frame — the libdbm pitch fix holds); `PVR_K:(Error)` count **0** |
-| WLAN | DHCP — **read it**.  At the open `192.168.0.232/24`; it drops and re-associates on its own (`wlcore` recovery WARNs are the known noise, `main.c:880`).  `usb0` `169.254.0.1/16` UP, dropbear running.  **`iw` is not installed** |
+| WLAN | DHCP — **read it every time**.  It was **DOWN** at the close (no association; the `wlcore` recovery WARNs at `main.c:880` are the known noise, and `iw` is not installed).  `usb0` `169.254.0.1/16` UP, dropbear running — **use usb0 for the bench** |
 | browser | `wpewebkit-2.54.3-r1000`, `kumo-1.10.0-r1000` installed on the **live root only** (not in the hd3 image).  **Not running** |
-| host | probes `local/work/gbmplane.py`, `tools/bench/gpu/gbmprime{,2}.c`; DDK 1.8 drop at `/home/psyden/Pdrive/GFX_Linux_DDK-master`; the open-stack archive at `local/open_powervr_sgx/`; trees `local/kernel-tree` (closed) and `local/kernel-tree-sgx` (open) |
+| host | probes in `tools/bench/gpu/` (**eleven** Python/`ctypes` scripts + `gbmprime{,2}.c`; the results table is in that directory's `README.md`), plus the pinned `sgx-ddk-um` source and the kernel patch under `kernel/vendor/`; Mesa pvr source `local/work/mesa-pvr-src/`; DDK 1.8 drop at `/home/psyden/Pdrive/GFX_Linux_DDK-master` (not the code we run); open-stack archive `local/open_powervr_sgx/`; trees `local/kernel-tree` (closed) and `local/kernel-tree-sgx` (open) |
 
 
 ## 2. Working rules
@@ -228,10 +230,11 @@ toward the 128 MiB TILER aperture.  A wedged compositor shows as `catacomb` in
 * **Parse every ctlblk dump BY WORD INDEX**; **one word, one instrument** (trap
   422); **a word is free only if no store anywhere touches it** (trap 403).
 * **A GPU-side marker's zero is not evidence** (trap 430, session 83) until a
-  task of the **same class and pipe** has been seen to write.  On this
-  stack **no client task class can be that control in a stalling frame** — the
-  vertex pipe services nothing, and the event pipe that runs is the µkernel's.
-  (The per-instruction pitfalls are itemised once, in §0b's instrument rules.)
+  task of the **same class and pipe** has been seen to write.  On the open stack
+  **no client task class could be that control in a stalling frame** — the
+  vertex pipe services nothing, and the event pipe that ran is the µkernel's.
+  (The per-instruction pitfalls are itemised once, in the archive:
+  `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.)
 * **A knob that RELOCATES is not a knob that COVERS** (trap 433, DECISIONS §125,
   session 84).  Check what an instrument does to the *layout* it is meant
   to probe, before trusting a sweep built on it — and prove it with `-n 0`
@@ -266,16 +269,18 @@ toward the 128 MiB TILER aperture.  A wedged compositor shows as `catacomb` in
   touching the µkernel; the wall is there.
 * **Do not trust the SGX545's init-register offsets for the 540** (trap 428).
 
-## 3. The build and deploy recipe, exactly
+## 3. Appendix — the OPEN stack's build recipe (archived; not the active loop)
 
-**This section is the OPEN stack's recipe and is retained for the archive only.**
-It is not the active loop: the closed stack is already running (two modprobe.d
-files, §0a), and a *kernel* rebuild only matters if the next region-0 image has to
-change — e.g. to drop both the cmdline `modprobe.blacklist=` and
-`powervr-open.conf` from a shipped rootfs instead of patching them on the unit.
-For that case the tree is `local/kernel-tree` (`CONFIG_SGX=y`,
-`CONFIG_PVRSGX_1_17_4948957=y`) and the loop is DEVELOPMENT.md §3, which builds
-region 0 and flashes block `0x825`.
+**Retained for reference only — the closed stack is the active route and needs no
+build to run** (two modprobe.d files, §0a; the kernel patch is already built and
+installed, `kernel/vendor/README.md`).  This recipe matters only if the open
+stack is resumed, or if the next region-0 image has to change — e.g. to drop both
+the cmdline `modprobe.blacklist=` and `powervr-open.conf` from a shipped rootfs
+instead of patching them on the unit.  For a closed-stack kernel rebuild the tree
+is `local/kernel-tree` (`CONFIG_SGX=y`, `CONFIG_PVRSGX_1_17_4948957=y`), the
+driver comes from the vendored archive plus
+`kernel/vendor/patches/0001-pvrsgx-gem-dumb-prime.patch`, and the loop is
+DEVELOPMENT.md §3, which builds region 0 and flashes block `0x825`.
 
 ```bash
 # ALL paths below are relative to the CLONE (local/work/powervr_sgx), which is
@@ -334,13 +339,15 @@ material was archived in session 88; `local/` and `local/work/` are gitignored.
   `DECISIONS-107-139.md`, `ROADMAP-7a.md`) plus full snapshots of the five docs.
   **This is where traps 416+ and §107–139 now live**; the stubs in the tracked
   docs point here.
-* **For the closed route:** `kernel/vendor/pvrsgx-1.17.4948957-101c687a.tar.xz`
-  and `kernel/vendor/README.md` (source, licence, sha256, the copy step) — the
-  closed DDK is vendored and `local/kernel-tree` is the tree that produced
-  `0x3547D613`.
+* **For the closed route:** `kernel/vendor/pvrsgx-1.17.4948957-101c687a.tar.xz`,
+  `kernel/vendor/patches/0001-pvrsgx-gem-dumb-prime.patch` (this session's GEM
+  work) and `kernel/vendor/README.md` (source, licence, sha256, the copy step,
+  the build recipe and the `depmod` step) — the closed DDK is vendored and
+  `local/kernel-tree` is the tree that builds it.
 * **The browser gap:** `docs/reports/275-*.md` **is tracked** (kept on purpose —
-  it is the closed-stack evidence).  The probes are `local/work/gbmplane.py`
-  (gitignored) and `tools/bench/gpu/{gbmprime.c,gbmprime2.c}` (tracked).
+  it is the closed-stack evidence).  All probes are in `tools/bench/gpu/`
+  (tracked, `ctypes`, no compiler needed on the unit); the results table and
+  what each one answers are in that directory's `README.md`.
 * **The DDK drop** (`/home/psyden/Pdrive/GFX_Linux_DDK-master`, **on NTFS**): read
   it for anything about the closed stack's own behaviour — it is the
   `srvinit`/`srvclient` source the closed userspace is built from, and
@@ -358,14 +365,10 @@ Each item names what would settle it.  The open-stack questions moved with the
 archive (`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`); what follows is
 what is still open **on the closed route**.
 
-* ~~Whether the closed stack renders on this kernel/root as built today.~~
-  **SETTLED (session 89): it renders.**  `pvrsrvkm` bound, all three clients on
-  the SGX540, `GL renderer "PowerVR SGX 540"`, 0.4–1.4 ms per frame, 0 `PVR_K`
-  errors, 0 DSI errors.
-* ~~Whether the closed GBM exports plane fds.~~  **SETTLED (session 89): on
-  `renderD129` it does not** (`fd_for_plane0 = -1`, `gbm_bo_get_fd = -1`,
-  `handle_for_plane = 0xFFFFFFFF`).  **On `card1` it now does**, after the kernel
-  patch: `fd_for_plane0 = 5`, `gbm_bo_get_fd = 6`, PRIME round-trip ok.
+**Settled this session — do not re-test:** the closed stack renders on this
+image; `card1` exports a dma-buf and `renderD129` does not; the desktop is on
+the SGX540 with 0 `PVR_K`/DSI errors.  `STATE.md` carries the numbers.
+
 * **Whether the SGX will RENDER INTO a `card1`-exported buffer and whether
   another process can import it.**  This is the gate for the WPE-side route.
   *Settle with:* the experiment in §0d (create on `card1` → import via
@@ -405,7 +408,7 @@ Workspace: this repository — a git checkout.  Map: docs/README.md.
 
 READ FIRST, in this order: docs/project/SAFETY.md, STATE.md, HANDOFF.md (this
 file, especially **section 0d**: the one experiment), ROADMAP.md item 7a,
-KNOWN-ISSUES.md §2 (traps; 462/463/464 are this session's) and §3,
+KNOWN-ISSUES.md §2 (traps; 462/463/464/465 are this session's) and §3,
 DEVELOPMENT.md §2/3/3a/4/5/7a, DECISIONS.md (§140 the route, **§141 the new
 permission to patch the 1.17 pvrports userspace**), docs/reports/INDEX.md,
 docs/reports/275-kumo-runtime-sgx-gbm-2026-11-26.md,
