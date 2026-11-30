@@ -4696,3 +4696,68 @@ still apply, and the open `powervr_sgx` stack stays parked (§140).
 pins `MightyM17/sgx-ddk-um` `c7dbb0a08424a4fb1c034444b00f10781c4e7108`
 (sha512 verified against `local/work/pvrports/non-free/sgx-ddk-um/APKBUILD`);
 `kernel/vendor/patches/0001-pvrsgx-gem-dumb-prime.patch`; trap 464.
+
+## 142. The DDK userspace is not the lever for the render node — the render-node buffer is a Mesa `gbm_dri` routing problem, and the DDK's type-3 gate is deliberate (session 90)
+
+**Decision.**  Do **not** patch the PowerVR DDK userspace
+(`libpvr_dri_support.so`) to make a pvr render node export a buffer.  The fix
+belongs one layer up, in Mesa's `gbm_dri` backend, and it is **implemented,
+built and installed**.  §141's permission to patch the 1.17 pvrports userspace
+stands — this session used it, in the `mesa-pvr-dri-classic` package — but the
+DDK blob itself is the wrong target for *this* problem.
+
+**Why — three measurements, in order.**
+
+1. **DRM core refuses dumb buffers on every render node.**  `CREATE_DUMB` and
+   `MAP_DUMB` return `-EACCES` for a render client because
+   `DRM_IOCTL_MODE_CREATE_DUMB` is declared without `DRM_RENDER_ALLOW` (the
+   PRIME ioctls carry it).  Measured on `renderD129` (pvr) **and**
+   `renderD128` (omapdrm, the control) — so it is policy, not a driver defect,
+   and no userspace change can lift it.
+2. **The DDK does not use dbm on a pvr render node, deliberately.**
+   `PVRDRIGetDeviceTypeFromFd` returns **3** for a pvr render node (`card1`→2,
+   `renderD129`→3, `renderD128`→2).  The disassembly at the decision is
+   `strcmp(driver_name, "pvr")` → `moveq r4,#3` (match) / `movne r4,#2`
+   (differ), and the type-3 branch at `55f8` sets `primary_fd = -1` and **skips
+   `dbm_device_create`** entirely — so that screen has no dbm device and
+   `PVRDRIBufferCreate` falls through to `PVRSRVAllocDeviceMem`, which returns
+   no exportable handle.  A trace inside libdbm confirms it: `dbm_device_create`
+   fires for `card1` and **never** for `renderD129`.
+3. **Patching the type gate is actively harmful.**  Changing the `moveq` arm to
+   2 collapses both arms (`match` and `differ` become the same value); `card1`
+   still *reports* 2 because its name differs, but the library then
+   **segfaults** at `glEGLImageTargetTexture2DOES` where the stock one
+   completes.  Measured, and reverted.
+
+**What was done instead, and it works.**  `gbm_dri` opens the matching
+**primary** node once (`dri->primary_fd`), allocates dumb buffers through it
+(which is exactly what libdbm already does for the desktop), skips `map_dumb`
+on that path (the pvr driver installs its own `PVRMMap`, which cannot serve
+dumb objects), and PRIME-exports/destroys the handle through the fd that owns
+it.  A `RENDERING`-only request is diverted to this path; `SCANOUT`/`CURSOR`/
+`RENDERING|SCANOUT` keep the DDK's DRI-image path, so the compositor is
+untouched.  Three `libdbm` defects had to be fixed alongside it (driver-name
+whitelist, `bpp=8` request, wrong fd in `cpu_access_prepare`).
+
+**Measured result.**  `renderD129` `gbm_bo_create(RENDERING)` →
+`fd_for_plane0=6, gbm_bo_get_fd=7`; **exactly 1.000×** at 1024×600
+(2 457 600 B) and 1024×515 (2 109 440 B).  The full WebKit sequence —
+`gbm_bo_get_fd_for_plane` → `eglCreateImage(EGL_LINUX_DMA_BUF_EXT)` →
+`glEGLImageTargetTexture2DOES` → complete FBO → clear — passes **3/3** with the
+installed libraries and no `LD_LIBRARY_PATH`.  The desktop is unregressed
+(0 `PVR_K` errors, all three clients on dev 129, a fresh client still renders).
+
+**Constraint — a deployment rule learned the hard way.**  `libgbm` and
+`libEGL_amber` are a **struct-ABI pair**: `platform_drm.c` compiles
+`struct gbm_dri_device`/`gbm_dri_bo`, so adding a field to one and leaving the
+other in place segfaults in `eglInitialize`.  Install the package, never a
+single file.  Likewise a library *override* must carry the name the loader
+looks up — `libdbm.so.1` by SONAME, `libpvr_dri_support.so` as the bare name
+`pvr_dri.so` `dlopen`s — or it is silently ignored and a working patch looks
+inert.
+
+**Evidence.**  `docs/sessions/session-90.md`;
+`local/work/nura/pmaports/main/mesa-pvr-dri-classic/0002-gbm-dumb-buffer-on-render-node.patch`;
+`kernel/vendor/dbm-1.17.4948957/dbm.c` and `kernel/vendor/README.md`;
+`tools/bench/gpu/{pvr-import-dumb,pvr-import-stages,pvr-wpe-path,pvr-egl-formats}.py`
+and that directory's `README.md`; STATE.md's Mesa row.

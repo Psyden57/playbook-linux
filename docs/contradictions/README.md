@@ -90,7 +90,16 @@ IFS rebuild, but each changes how a result should be read:
    90 s, and no drop in 376 s).  Only `twl6030_usb_irq()` disables `usb3v3`.
    *Would settle it:* a kmsg capture that spans the disconnect (the session-65
    run outlived the event), or a `VBUS_DET`/`linkstat` log in that handler.
-8. **ARCHIVED (session 88)** — three open-stack items moved to
+8. **`kumo-handle-type-mismatch.md`** — the pvr render node now exports a buffer
+   and WPE's surface is created, but the first composite fails with
+   `GetHandleStructure: Handle type mismatch (6 != 5)` (6 = `SYNC_INFO`,
+   5 = `MEM_INFO`).  Whether that is a DDK handle-ABI problem or a consequence
+   of the new dumb/PRIME buffer path cannot be separated from existing evidence:
+   no run exists where the web process got a device-memory buffer *and* a
+   working export.  *Would settle it:* one Kumo run on `card1` with the current
+   Mesa, a second composite after the first, or a `PVRSRVAllocHandle` type trace
+   at the first submit.  (Session 90; page stays gray.)
+9. **ARCHIVED (session 88)** — three open-stack items moved to
    `local/open_powervr_sgx/contradictions/`, rows struck through above.  Briefly: `USE_CODE_BASE` remains a
    named-write question; the srvinit-vs-powervr_sgx item was **resolved** in
    session 74 (one-context image + `pdtable` + list-0 load); the kick-offset item

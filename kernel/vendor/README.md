@@ -17,11 +17,43 @@ the source, and **it is the library we ship** — the unit's
 
 | file | what |
 |---|---|
-| `dbm.c` | **patched**: `width = size; height = 1` — one wide 8-bpp scanline, so the pitch is already 8-aligned and `size == pitch` |
+| `dbm.c` | **patched**: `width = size / 4; height = 1; bpp = 32` — one row at the device's own bpp, so the pitch is already aligned and `size == pitch` (see below for why 32 bpp, not the original 8) |
 | `dbm_stock.c` | **unpatched upstream, byte-identical to the pinned commit (`8270fdf1…`)** — kept so the fix is validated as an A/B, never asserted |
 | `dbm.h`, `dbm_helpers.{c,h}` | the rest of the build |
 | `config.h` | stand-in for autotools' output; `dbm.c` uses nothing from it |
 | `include/` | `xf86drm.h`, `xf86drmMode.h`, `gbm.h` — the headers libdrm/gbm do not install for this vintage |
+
+### Three further fixes, for the pvr node (session 90)
+
+The 8× pitch fix above was validated on **omapdrm**.  To let the DDK allocate on
+its *own* node, three more defects had to be corrected, all measured:
+
+1. **`dbm_device_create()` accepted only the `omapdrm` driver name**
+   (`strcmp("omapdrm", ver->name)`), refusing every other DRM device with
+   `ENODEV`.  That is why the whole desktop borrows buffers from omapdrm.  It
+   now also accepts `"pvr"`.  A/B on the unit: stock returns NULL on both
+   `/dev/dri/card1` and `/dev/dri/renderD129`; patched returns a device on both.
+2. **`buffer_create()` asked for `bpp = 8, width = <bytes>`**, which
+   `pvr_gem_dumb_create()` refuses with `EINVAL` — the pvr driver implements
+   32 bpp only.  It now asks for `width = bytes / 4, height = 1, bpp = 32`,
+   the same byte count with a 4-aligned width, so the pitch equals the request.
+   Measured: 1024×600 → 2 457 600 B (1.000×) on both nodes.
+3. **`buffer_cpu_access_prepare()` mapped through `dev->fd`** while
+   `buffer_create()` allocates through `get_primary_fd(dev)`.  On a render node
+   those differ, and `MAP_DUMB` of a primary-node handle on the render node is
+   refused with `EACCES`.  It now uses `get_primary_fd()`, as
+   `dbm_buffer_get_fd()` already did.
+
+**What this does *not* fix.**  A pvr **render** node still cannot hand its
+buffers to GBM: `PVRDRIGetDeviceTypeFromFd()` returns type 3 for a pvr render
+node (`strcmp(name,"pvr") == 0` ⇒ 3, else 2), and the type-3 branch skips
+`dbm_device_create()` entirely, so the DDK's screen has no dbm device there and
+`gbm_bo_create(RENDERING)` falls back to device memory with no exportable
+handle.  That is a deliberate vendor design decision; overriding it by patching
+the `moveq` broke `card1`'s own path (session 90).  The route that avoids it is
+in Mesa's `gbm_dri` backend — allocate a dumb buffer on the **primary** node and
+PRIME-export it (`0002-gbm-dumb-buffer-on-render-node.patch` in the
+`mesa-pvr-dri-classic` package).
 
 | field | value |
 |---|---|
@@ -35,6 +67,31 @@ Build either arm with `tools/bench/gpu/build-libdbm.sh` (`--stock` for the
 control) and validate with `tools/bench/gpu/dbmcheck.c`.  **Use `MUSL_CC`** —
 `local/toolchains/armv7-eabihf` is glibc and its output will not load on the musl
 unit.  Result: report 285, DECISIONS §135.
+
+**Deploying it:** the DDK (`libpvr_dri_support.so`) links `libdbm.so.1` by
+SONAME, so an override must be named `libdbm.so.1`, not `libdbm.so` — a copy
+under the wrong name is silently ignored (`LD_LIBRARY_PATH` only helps if the
+file name matches the SONAME).  Likewise `pvr_dri.so` `dlopen`s
+`libpvr_dri_support.so` by bare name, so a DDK override must carry that exact
+name.  Both were traps in session 90.
+
+## Mesa `gbm_dri` — dumb buffers on a render node
+
+`local/work/nura/pmaports/main/mesa-pvr-dri-classic/0002-gbm-dumb-buffer-on-render-node.patch`
+(mesa-pvr `eaad230a…`, package `mesa-pvr-dri-classic` 21.3.9):
+
+`DRM_IOCTL_MODE_CREATE_DUMB` / `_MAP_DUMB` are declared without
+`DRM_RENDER_ALLOW`, so **any** render node refuses them with `EACCES` — measured
+on `renderD128` (omapdrm) as well as `renderD129` (pvr), so this is DRM core's
+policy, not a driver defect.  The patch makes `gbm_dri` open the matching
+primary node once (`dri->primary_fd`), allocate dumb buffers through it, skip
+`map_dumb` on that path, and PRIME-export the handle via the fd that owns it.
+`GBM_BO_USE_RENDERING` is accepted, because on this stack the dumb/PRIME buffer
+is the one allocation that both exports and that the SGX renders into.
+
+Build with `local/work/nura/run-build-mesa-pvr.sh` (needs root: the pmbootstrap
+chroot is root-owned).  Output:
+`work/packages/edge/armv7/mesa-pvr-dri-classic-21.3.9-r1.apk`.
 
 ## `pvrsgx-1.17.4948957-101c687a.tar.xz` — the SGX540 kernel driver
 

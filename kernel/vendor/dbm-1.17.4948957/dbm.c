@@ -77,16 +77,24 @@ buffer_cpu_access_prepare(dbm_buffer *buf)
 {
   struct drm_mode_map_dumb map_req;
   void *ptr;
+  /*
+   * The handle was allocated through get_primary_fd(dev) (see buffer_create),
+   * so it lives in the PRIMARY device's handle namespace.  On a render node
+   * dev->fd is that node, where the handle does not exist and MAP_DUMB is
+   * refused to render clients anyway (EACCES).  Use the same fd the
+   * allocation used, exactly as dbm_buffer_get_fd() already does.
+   */
+  int fd = get_primary_fd(buf->dev);
 
   memset(&map_req, 0, sizeof(map_req));
 
   map_req.handle = buf->handle;
   map_req.offset = 0LL;
 
-  if (drmIoctl(buf->dev->fd, DRM_IOCTL_MODE_MAP_DUMB, &map_req))
+  if (drmIoctl(fd, DRM_IOCTL_MODE_MAP_DUMB, &map_req))
     return -errno;
 
-  ptr = mmap(0, buf->size, PROT_READ | PROT_WRITE, MAP_SHARED, buf->dev->fd,
+  ptr = mmap(0, buf->size, PROT_READ | PROT_WRITE, MAP_SHARED, fd,
              map_req.offset);
 
   if (ptr == MAP_FAILED)
@@ -441,14 +449,23 @@ buffer_create(dbm_device *dev, uint32_t size, uint32_t flags, dbm_buffer **buf)
    * therefore rounds the 1-pixel pitch up to 8 and allocates 8x the request
    * (measured: a 2,457,600-byte frame became 19,660,800 B).
    *
-   * Re-express the same byte count as one wide 8-bpp scanline instead, so the
-   * pitch is already 8-aligned and size == pitch * 1 == the request.
-   * tools/bench/gpu/dbmfix.c is this same fix applied over ioctl, which is how
-   * it was validated before the source was available (report 271).
+   * Re-express the same byte count as ONE row at the device's own 32 bpp,
+   * i.e. width = bytes/4 x height = 1 x bpp = 32.  The width is then already
+   * 4-aligned, so pitch == bytes for both omapdrm (8-byte alignment) and the
+   * pvr driver (which only implements 32 bpp -- see pvr_gem_dumb_create; the
+   * old width = bytes, bpp = 8 form is refused there with EINVAL).
+   * tools/bench/gpu/dbmfix.c is this same idea applied over ioctl, which is
+   * how it was validated before the source was available (report 271).
    */
+  if (size & 3)
+  {
+    /* 32 bpp cannot express a byte count that is not a multiple of 4. */
+    errno = EINVAL;
+    return -EINVAL;
+  }
   create_dumb_req.height = 1;
-  create_dumb_req.width = size;
-  create_dumb_req.bpp = 8;
+  create_dumb_req.width = size / 4;
+  create_dumb_req.bpp = 32;
 
   if (drmIoctl(fd, DRM_IOCTL_MODE_CREATE_DUMB, &create_dumb_req))
     return -errno;
@@ -558,7 +575,21 @@ dbm_device_create(int fd)
     return NULL;
   }
 
-  if (strcmp("omapdrm", ver->name))
+  /*
+   * Upstream accepts only omapdrm: this library was written for the OMAP's
+   * display driver, and DRM's dumb-buffer ioctls (CREATE_DUMB / MAP_DUMB) are
+   * refused to render clients (drm_ioctl.c: DRM_IOCTL_MODE_CREATE_DUMB is
+   * declared without DRM_RENDER_ALLOW), so a render-only device could not
+   * allocate at all.  The pvr (PowerVR SGX) driver is the other DRM device on
+   * this board and it *does* implement dumb buffers + PRIME (pvr-gem.c).  On
+   * the pvr *primary* node (card1) it can allocate directly; on the pvr
+   * *render* node (renderD129) the ioctl is still refused, but the code below
+   * opens the matching primary node and get_primary_fd() routes privileged
+   * operations there -- which is exactly the case this branch was written for.
+   * Accepting "pvr" therefore lets the DDK's own buffers be dbm-backed on a
+   * render node instead of always borrowing an omapdrm buffer.
+   */
+  if (strcmp("omapdrm", ver->name) && strcmp("pvr", ver->name))
   {
     drmFreeVersion(ver);
     errno = ENODEV;

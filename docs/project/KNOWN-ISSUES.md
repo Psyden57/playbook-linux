@@ -4905,6 +4905,105 @@ report 121 §3/§11/§12.
          claim, grep the whole tree for the phrasing and fix every copy — the
          wrong sentence was in three files.  (Session 89.)
 
+466. **A DRM ioctl refused to a *render client* is DRM core's policy — check the
+          ioctl's flags, not the driver.**  `CREATE_DUMB` and `MAP_DUMB` returned
+          `-EACCES` on `renderD129` (pvr).  The driver was not at fault:
+          `DRM_IOCTL_MODE_CREATE_DUMB` is declared with flags `0` in
+          `drm_ioctl.c` while `PRIME_HANDLE_TO_FD`/`PRIME_FD_TO_HANDLE` carry
+          `DRM_RENDER_ALLOW`, and `drm_ioctl_permit()` rejects a render client on
+          anything without it.  **The control that proves it is another driver**:
+          `renderD128` (omapdrm) refuses identically.  Consequence: no userspace
+          change can make a render node allocate a dumb buffer; it must go
+          through the matching primary node (`drmGetPrimaryDeviceNameFromFd`),
+          which is what libdbm — and now Mesa's `gbm_dri` — do.  (Session 90.)
+
+467. **A conditional's two arms must both be read before patching one — `it
+          eq`/`moveq`/`movne` is a matched pair.**  Patching
+          `PVRDRIGetDeviceTypeFromFd`'s `moveq r4,#3` to `#2` (to make a pvr
+          render node take the dbm path) **collapsed both arms**: the code is
+          `strcmp(driver_name,"pvr")` → `moveq r4,#3` on match, `movne r4,#2`
+          otherwise.  `card1` still *reported* 2 (its name differs, so it took
+          the `ne` arm either way), which made the patch look harmless, but the
+          library then **segfaulted** at `glEGLImageTargetTexture2DOES` where the
+          stock one completed.  **Also: the type-3 branch is deliberate** — it
+          skips `dbm_device_create` for a pvr render node by design, so patching
+          it is fighting the vendor, not fixing a bug.  Compare the working
+          artefact (`card1` under the same patch) rather than the constant.
+          (Session 90; the same class as trap 452.)
+
+468. **Never call a PVRSRV entry point directly from ctypes with a guessed
+          signature — it hangs the unit.**  Driving `PVRDRIBufferCreate` by hand
+          (7 arguments, assumed) did not return: the process hung, the panel
+          froze, and the operator had to power-cycle.  It is not a fault in the
+          driver; those entry points expect the caller to have done the
+          PVRSRVConnect/context setup that Mesa does, and a wrong argument feeds
+          garbage into the GPU services.  Probe through the **GBM/EGL** path a
+          real client uses (trap 367's class: a live pvr operation that does not
+          come back).  (Session 90.)
+
+469. **A library override must carry the name the loader looks up, or it is
+          silently ignored.**  `pvr_dri.so` `dlopen`s `libpvr_dri_support.so`
+          (bare name, no `NEEDED` entry) and the DDK links `libdbm.so.1` by
+          SONAME.  Placing patched copies under other names (`libpvr_dri_support.so.1.17.4948957`,
+          `libdbm.so`) left the **stock** libraries in use, so the patch looked
+          inert for several test rounds.  Also: a `libEGL.so.1` symlink made by
+          hand broke ctypes' `eglGetProcAddress`.  **Always `md5sum` the pushed
+          file next to the local one** and confirm via `/proc/self/maps` which
+          copy actually loaded.  (Session 90.)
+
+470. **`libgbm` and `libEGL_amber` are a struct-ABI pair — install the package,
+          never one file.**  The EGL platform code (`platform_drm.c`) compiles
+          `struct gbm_dri_device`, `gbm_dri_bo` and `gbm_dri_surface`, so adding
+          a field to `libgbm` and leaving the old `libEGL_amber` installed
+          **segfaults in `eglInitialize`** — with no GL/PVR error, and only on
+          the EGL path (plain `gbm_bo_create` still worked, which is what made it
+          look like a GBM bug).  Both ship in the one APK; install it with
+          `apk add --force-overwrite`.  (Session 90.)
+
+471. **`0x300c` is `EGL_BAD_PARAMETER`, not `EGL_BAD_MATCH` — and
+          `EGL_LINUX_DMA_BUF_EXT` requires `ctx == EGL_NO_CONTEXT`.**  Session 89
+          recorded the pvr import failure as `EGL_BAD_MATCH 0x300c` and read it as
+          a driver refusal; `eglapi.c`'s `_eglCreateImageCommon` returns
+          `EGL_BAD_PARAMETER` when a context is passed for that target.  With
+          `EGL_NO_CONTEXT` the import **succeeds** on the pvr EGL.  Check the
+          error code against `egl.h` before naming it (0x3009 vs 0x300C).
+          (Session 90.)
+
+472. **A pvr render-node client that is CLOSED (even by a swipe, not a kill)
+          wedges the whole GPU: the driver's own recovery loop cannot
+          re-initialise the SGX.**  This sharpens trap 367 with the mechanism.
+          Closing Kumo from the compositor produced, on the unit:
+
+          ```
+          PVR_K:(Error): HWRecoveryResetSGX: SGXInitialise failed (24)
+          PVR_K: HWRecoveryResetSGX: SGX Hardware Recovery triggered
+          ... repeated 13 times and still counting, ~1.0 s apart
+          ```
+
+          * **24 is `PVRSRV_ERROR_DEVICE_REGISTER_FAILED`** (ordinal in
+            `pvrsrv_errors.h`), i.e. `SGXInitialise(psDevInfo, IMG_TRUE)` — the
+            post-reset re-init — fails every time.  The recovery path therefore
+            spins: dump `SGXDumpDebugInfo`, re-init, fail, dummy kick, repeat.
+            There is **no** `SUPPORT_HWRECOVERY_TRACE_LIMIT` on omap4 (no
+            `SYS_SGX_MAX_HWRECOVERY_OCCURANCE_COUNT` in its `sysconfig.h`), so
+            the `OSPanic()` escape hatch is **not** compiled in and the loop
+            never terminates.
+          * **The display is not at fault**: panel `On`, `bl_power` 0,
+            **0 DSI errors**.  `catacomb` is alive but parked in
+            `LinuxEventObjectWait` — blocked on a GPU fence that a
+            never-initialised SGX will never signal, so it composites nothing.
+            Its clients stay registered in `dri/1/clients`.
+          * **Recovery: `reboot -f`.**  There is no in-software exit; the re-init
+            failure is repeatable, so waiting does not help.  The closing boot
+            came back with 0 `PVR_K`/DSI errors and the desktop on the SGX540.
+          * **Consequence for bench practice:** treat *closing* a pvr client as
+            the same hazard as killing one (trap 367).  On this stack, a client
+            exit tears down fences while the SGX may still have work in flight,
+            and the driver's recovery does not converge.  Reboot between Kumo
+            runs rather than closing the window.
+          (Session 90; capture `docs/captures/kumo-render-node-2026-11-30.txt`
+          is the failed-composite run, `docs/sessions/session-90.md` the wedge.)
+
 ## 3. Corrections to older reports
 
 These corrections are preserved deliberately. Each is newer than the text it

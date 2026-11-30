@@ -1,49 +1,56 @@
-# Handoff — session 89 (absolute) → session 90
+# Handoff — session 90 (absolute) → session 91
 
 Self-contained.  **A paste-ready kickoff prompt is at the end (§6).**
 Numbering: the reports call the Linux-era sessions "session 1…N", i.e. absolute
-`N+6` — this handoff is for **absolute 90 = Linux-era 84**, written at the
-session-89 close.  See `docs/sessions/NUMBERING.md`.
+`N+6` — this handoff is for **absolute 91 = Linux-era 85**, written at the
+session-90 close.  See `docs/sessions/NUMBERING.md`.
 
-> **SESSION 89 RESULT, AND IT IS THE ONE THING THE OPERATOR ASKED FOR: the CLOSED
-> PowerVR stack is UNPARKED and the desktop renders on the SGX540.**
-> All three clients (`catacomb`, `epitaph`, `tabula`) map `pvr_dri.so` +
-> `libGLESv2_PVR_MESA` with **no** `swrast`/`llvmpipe` in any of them, `epitaph`
-> reports `GL renderer "PowerVR SGX 540"`, a full 1024×585 frame draws in
-> **0.4–1.4 ms**, `PVR_K:(Error)` count 0, panel `connected`/`On`, 0 DSI errors.
-> **No flash was spent.**
+> **SESSION 90 RESULT: the pvr RENDER NODE NOW EXPORTS A BUFFER, AND KUMO WAS
+> RUN — the buffer gate passes, but the page is still gray, one layer deeper.**
+> `gbm_bo_create(GBM_BO_USE_RENDERING)` on `renderD129` returns
+> `fd_for_plane0=6, gbm_bo_get_fd=7`, **exactly 1.000×** at 1024×600
+> (2 457 600 B) and 1024×515 (2 109 440 B).  The full WebKit sequence — GBM BO →
+> `gbm_bo_get_fd_for_plane` → `eglCreateImage(EGL_LINUX_DMA_BUF_EXT)` →
+> `glEGLImageTargetTexture2DOES` → complete FBO → clear — **passes 3/3 with the
+> installed libraries**, no `LD_LIBRARY_PATH`.  Before this session every one of
+> those calls returned −1 on that node.
 >
-> **The block was TWO things, not the "one file" three sessions had recorded**
-> (trap 462): the modprobe.d `install … /bin/false` **and** the DTB bootargs'
-> `modprobe.blacklist=pvrsrvkm_omap4_sgx540_120`.  The applied fix blocks the
-> **open** driver instead — `/etc/modprobe.d/powervr-closed.conf` = `blacklist
-> powervr_sgx` + `install powervr_sgx /bin/false` — so the device stays free
-> until `/etc/modules` loads `pvrsrvkm` by exact name.  Rollback is the reverse
-> plus `reboot -f`.
+> **But the page still does not paint.**  `WPEWebProcess` is on dev 129 and the
+> old `Failed to extract DMA-buf attributes` is gone, yet the first composite
+> fails with a **handle-type mismatch** — the KM is asked for a `SYNC_INFO` (6)
+> on a slot holding a `MEM_INFO` (5), once, in a 0.36 s burst.  That is
+> userspace/kernel handle accounting, not the buffer path.  §0d has the
+> decode and the next four things to try.
 >
-> **The browser did NOT move, and the docs' premise was wrong.**  Report 275's
-> probes re-run against the closed nodes give the same −1
-> (`gbm_bo_get_fd_for_plane`, `gbm_bo_get_fd`, `handle_for_plane =
-> 0xFFFFFFFF`, `drmPrimeHandleToFD = -1`).  Session 72's measurement was **itself
-> taken on the closed stack**; "the open stack's pvr GBM" was a bookkeeping error,
-> corrected in STATE/ROADMAP/KNOWN-ISSUES/DECISIONS §140.
+> **The fix is in Mesa `gbm_dri`, and it is installed.**  DRM core refuses
+> `CREATE_DUMB`/`MAP_DUMB` to **any** render client with `EACCES` (measured on
+> `renderD128`/omapdrm as well — not a driver defect).  So `gbm_dri` now opens
+> the matching **primary** node once, allocates a dumb buffer through it,
+> skips `map_dumb` on that path (the pvr driver's own `PVRMMap` cannot serve
+> dumb objects), and PRIME-exports the handle through the fd that owns it.
+> `mesa-pvr-dri-classic` was **replaced on the unit** via
+> `apk add --force-overwrite` from the session-90 build.
 >
-> **AND THE APP-WIDE FIX LANDED: the pvr DRM driver had NO GEM AT ALL.**  It
-> advertised only `DRIVER_RENDER` — no `DRIVER_GEM`, no `.dumb_create`, no
-> `.gem_prime_*` — so DRM core returned `-EOPNOTSUPP` for `CREATE_DUMB` with
-> **errno untouched**, and no buffer was exportable (trap 464).  The patch
-> `kernel/vendor/patches/0001-pvrsgx-gem-dumb-prime.patch` adds GEM, a 32bpp
-> linear dumb allocator and PRIME export/import, and it is **deployed and
-> working**: `card1` now goes `CREATE_DUMB` ok → PRIME fd=4 → handle 1, and
-> `gbm_bo_create` yields `fd_for_plane0=5 gbm_bo_get_fd=6` (it FAILED before).
-> `renderD129` is unchanged.  The stock module is preserved as
-> `…ko.stock-0x56e`; rollback is a copy plus `reboot -f`.
+> **The DDK userspace is NOT the lever — do not patch it for this.**
+> `PVRDRIGetDeviceTypeFromFd` returns **3** for a pvr render node
+> (`strcmp(name,"pvr")==0` ⇒ 3, else 2), and the type-3 branch deliberately
+> skips `dbm_device_create`, so that screen has no dbm device.  Session 90 tried
+> patching the `moveq` to 2: it updates nothing useful and **breaks `card1`**
+> (measured — the library then segfaults at `glEGLImageTargetTexture2DOES`).
 >
-> **The operator's position, corrected in the docs:** patching the **1.17
-> pvrports userspace** is a legitimate and preferred route (DECISIONS §141); what
-> is out is the decade-old DDK **1.8** drop, which is not the code we run.
-> Session 89 had wrongly recorded "do not patch the vendor blob" as if it were an
-> instruction.
+> **`libgbm` and `libEGL_amber` are a matched pair.**  The EGL platform code
+> compiles `struct gbm_dri_device`/`gbm_dri_bo`, so installing one without the
+> other **segfaults in `eglInitialize`**.  Install the APK, never single files.
+>
+> **Three wrong turns that cost time — read them before touching this area.**
+> (a) Driving `PVRDRIBufferCreate` directly from ctypes with a guessed signature
+> **hung the unit** and cost the operator a power cycle; use the GBM/EGL path a
+> real client uses.  (b) A library override must carry the name the loader looks
+> up (`libdbm.so.1` by SONAME, `libpvr_dri_support.so` as the bare name
+> `pvr_dri.so` `dlopen`s) — a copy under any other name is silently ignored and
+> makes a working patch look inert.  (c) `0x300c` is `EGL_BAD_PARAMETER`, not
+> `EGL_BAD_MATCH`: `EGL_LINUX_DMA_BUF_EXT` requires `ctx == EGL_NO_CONTEXT`, so
+> session 89's "the pvr EGL refuses imports" was a probe error.
 
 ## 0. The job, and where it stands
 
@@ -131,76 +138,121 @@ not drift into this; it is a decision.**
   --dest-block 0x825 --from-bootrom --password 0000 --apply`; **start the
   flasher, then reset with `reboot -f`**.
 
-## 0d. WHERE SESSION 90 STARTS — one experiment: make the render node export, or use the primary
+## 0d. WHERE SESSION 91 STARTS — the page is still gray, and the log says why
 
-**The desktop is done and verified; do not re-do the unpark or the kernel module
-swap.**  Verify in two commands: `readlink /sys/bus/platform/devices/
-56000000.gpu/driver` (expect `…/drivers/pvrsrvkm`) and
-`md5sum /lib/modules/7.3.3/kernel/drivers/gpu/drm/pvrsgx/1.17.4948957/
-eurasia_km/pvrsrvkm_omap4_sgx540_120.ko` (expect **`1b561565…`**, the GEM build;
-the stock one is `.stock-0x56e`).
+**The buffer gate is passed; do not re-do the Mesa/libdbm work or the unpark.**
+Verify in three commands:
 
-**Where the browser actually stands, measured.**  WPE 2.54.3 picks a render
-target from the display type, and the web process's display is chosen by
-`mainGBMDevice(NodeType::Render)` — the **render node of the main device**,
-i.e. `renderD129`.  Two of the three targets are shut there:
+```sh
+readlink /sys/bus/platform/devices/56000000.gpu/driver   # .../drivers/pvrsrvkm
+md5sum /lib/modules/7.3.3/kernel/drivers/gpu/drm/pvrsgx/1.17.4948957/\
+eurasia_km/pvrsrvkm_omap4_sgx540_120.ko                   # 1b561565… (GEM build)
+md5sum /usr/lib/libgbm.so.1.0.0                           # 3b95d1b8… (patched)
+```
 
-1. `RenderTargetEGLImage` — needs `gbm_bo_get_fd_for_plane`; on `renderD129` the
-   DDK refuses every non-`RENDERING` usage
-   (`PVRDRIPlaneCreate: Cannot create display buffer without a display device`)
-   and `RENDERING` gives `fd=-1, handle=0xffffffff`.  **On `card1` this is now
-   FIXED** by the kernel patch (`fd_for_plane0=5`, `gbm_bo_get_fd=6`).
-2. `RenderTargetTexture` — the pvr GBM display advertises
-   `EGL_MESA_image_dma_buf_export` and `eglCreateImage(GL_TEXTURE_2D)` +
-   `eglExportDMABUFImageQueryMESA` succeed (`fourcc=AB24`, 1 plane), but
-   `eglExportDMABUFImageMESA` **SIGSEGVs** (0 `PVR_K` errors).
-3. `RenderTargetWPEBackend` — no dma-buf at all; a build change.
+**Where it actually stands, measured.**  Kumo was run against this stack (no
+reboot is needed — the change is userspace): `WPEWebProcess` appears on
+**dev 129**, the log has **no** `Failed to extract DMA-buf attributes`, and GEM
+grows 11 → 24 objects.  So the render node's export works end to end.  **The
+page still does not paint**, and the kernel log names a *new, narrower* fault:
 
-**THE ONE EXPERIMENT — pick the route with a measurement, not a rebuild.**
-Session 89 proved that a GBM buffer on the **primary** node now exports.  The
-question is whether the SGX will **render into** such a buffer and whether a
-second process can **import** it — i.e. is `card1` a usable whole path, or only
-an exportable allocation?
+```
+PVR_K:(Error): GetHandleStructure: Handle type mismatch (6 != 5)
+PVR_K:(Error): PVRSRVLookupHandle: Error looking up handle (151)
+PVR_K:(Error): GetHandleStructure: Handle type mismatch (6 != 4)
+```
 
-Inputs (all already on the unit, `ctypes`, no compiler, no reboot):
-`/tmp/gbmplane.py`, `/tmp/gbmprime`, `/tmp/scanout.py`,
-`/tmp/pvr-usage-by-node.py`; host copies in `tools/bench/gpu/`.
+* Handle types (`services4/srvkm/include/handle.h`): **5 = `MEM_INFO`,
+  6 = `SYNC_INFO`**, 4 = `DEV_MEM_HEAP`.  The KM is asked to look up a
+  **`SYNC_INFO`** handle on a slot holding a **`MEM_INFO`** — a
+  userspace/kernel handle-accounting disagreement at the first submit.
+* **`(151)` is the error code, not a handle number**
+  (`PVRSRVLookupHandle: Error looking up handle (%d)`), and 151 in the *error*
+  enum is `UNABLE_TO_LOCK_PAGES` — a coincidence of numbering.  Read the
+  `GetHandleStructure` line, not the number.
+* **One-shot**: four lines in 0.36 s at t = 3323 s, then silence.  Not a storm,
+  not the trap-423 IRQ flood.
+* The **desktop is unaffected** (Kumo's clients sat on dev 129 alongside the
+  compositor's) and Kumo was alive (52 MiB, 12 threads) — a failed first
+  composite, not a crash.
+* Capture: `docs/captures/kumo-render-node-2026-11-30.txt`.
 
-1. On `card1`: `gbm_bo_create(AR24, 1024×600, RENDERING|SCANOUT)` → confirm
-   `fd_for_plane0 >= 0` (measured `5`).
-2. Import that fd into the pvr EGL (`EGL_LINUX_DMA_BUF_EXT`) and **render a
-   clear into it through an FBO**, then read back one texel.  The compositor
-   already renders into imported dumb buffers, so this should pass — it is the
-   gate that decides whether option 1 above is viable at all.
-3. If it passes, the browser work is a **WPE patch**: make the web process's GBM
-   device the primary node (`DRMDeviceManager`/`WebProcessGLib`), then rebuild
-   with the existing fork recipe (`local/work/nura/run-build-wpewebkit.sh`).
-4. If it fails (render-into-imported is broken on the SGX), the route is the
-   **DDK userspace** instead — `PVRDRIPlaneCreate`/`PVRDRIBufferCreate` on a
-   render node — which is **allowed** (DECISIONS §141) and app-wide, or the
-   `PlatformDisplay::WPE` build.
+**And: closing Kumo wedges the GPU** (trap 472).  The operator swiped the window
+away and the panel froze; `dmesg` showed `HWRecoveryResetSGX: SGXInitialise
+failed (24)` looping ~1 s apart, 13+ times.  **24 =
+`PVRSRV_ERROR_DEVICE_REGISTER_FAILED`**, so the driver's own recovery path
+cannot re-initialise the SGX, and `SUPPORT_HWRECOVERY_TRACE_LIMIT` is not
+defined for omap4, so its `OSPanic()` escape is not compiled in — the loop has
+no exit.  The display was healthy (panel `On`, `bl_power` 0, **0 DSI errors**);
+`catacomb` was simply parked in `LinuxEventObjectWait` on a fence that would
+never arrive.  **`reboot -f` is the only exit.**  Treat *closing* a pvr client
+as the same hazard as killing one (trap 367): reboot between Kumo runs rather
+than closing the window.
 
-**What each outcome means.**  Step 2 pass → do the WPE primary-node patch (one
-rebuild, no driver work).  Step 2 fail → go to the 1.17 userspace, and expect
-disassembly work on `libpvr_dri_support.so` (the by-plane getters are thin
-forwarders to libdbm — trap 463 — so the change is about which allocator the
-render node takes).  Either way, **do not** touch the DDK 1.8 drop and **do not**
-re-run the `WPE_*` permutations (report 275 §1.2–§1.4).
+**THE ONE EXPERIMENT (session 91): does a second composite paint?**
 
-**Do not leave Kumo running or kill it** (trap 367 — a kill wedges the pvr driver
-and freezes the panel with 0 DSI errors; reboot instead), and it can drive GEM
-toward the 128 MiB TILER aperture.  A wedged compositor shows as `catacomb` in
-`LinuxEventObjectWait` with 0 DSI and 0 `PVR_K` errors.
+**Why this one.**  The mismatch is *one-shot* — four lines in 0.36 s, then
+silence, at the first composite.  If the type confusion is a per-buffer
+first-frame artefact, a second composite is free evidence; if it recurs, the
+fault is systemic and attempt 3 (`card1`) is the discriminator.
 
-## 1. Bench state at the session-89 close (read on the unit)
+**Inputs.**  The unit as it stands (patched Mesa installed, `pvrsrvkm` bound);
+`kumo` 1.10.0; one page.  **Reboot first** (the wedge from the last run is
+cleared, and closing a client wedges — trap 472):
+
+```sh
+su playbook -c '
+  export XDG_RUNTIME_DIR=/run/user/10000 WAYLAND_DISPLAY=wayland-1
+  export MESA_LOADER_DRIVER_OVERRIDE=pvr XDG_SESSION_TYPE=wayland
+  export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/10000/bus
+  export HOME=/home/playbook; cd /home/playbook
+  nohup kumo https://example.com >/tmp/kumo.log 2>&1 </dev/null &'
+```
+
+Then, **without closing Kumo**, ask for a second composite (scroll the page, or
+navigate to a second URL) and re-read:
+
+```sh
+dmesg | grep -c "Handle type mismatch"     # 4 before the second composite
+dmesg | grep "GetHandleStructure" | tail -4
+grep -c "WPEWebProcess" /sys/kernel/debug/dri/1/clients
+```
+
+**What each result means.**
+
+| result | meaning | next |
+|---|---|---|
+| count stays 4 and the page paints | the confusion is per-buffer on the *first* buffer only; the stack works | the browser is fixed — record it, then bake Mesa + libdbm into hd3 |
+| count rises with each composite | systemic: every buffer hits it | go to attempt 3 (`card1`), which changes the allocator and therefore the handle types |
+| count stays 4 and the page stays gray | the mismatch is not the only fault, or the page is not repainting for another reason | check `catacomb`'s `wchan` and whether it is compositing at all |
+
+**Do not close the Kumo window** — `reboot -f` instead (trap 472).
+
+**If the experiment does not settle it, the remaining attempts** (detail in
+`docs/sessions/session-90.md`):
+
+1. **`MESA_LOADER_DRIVER_OVERRIDE` unset vs `pvr` for the web process only** —
+   that changes which client allocates, and the handle types follow it.
+2. **One clean Kumo run with the web process on `card1`** (`WPE_DRM_DEVICE`).
+   Session 89's wedge predates the Mesa fix, so that result no longer applies.
+3. **The DDK revision / handle-ABI question** — whether the shipped `libsrv_um`
+   matches the KM's expectations for a PRIME-imported dumb buffer.  `dbm` and
+   `pvrsrvinit` are source; only `libpvr_dri_support` is a blob.
+
+**Do not** re-run the old `WPE_*` permutations (report 275 §1.2–§1.4), patch the
+DDK userspace to make the render node export (§0 headline — it is fixed in Mesa
+now), or drive `PVRDRIBufferCreate` directly from ctypes (trap 468: it hung the
+unit).
+
+## 1. Bench state at the session-90 close (read on the unit)
 
 | item | value |
 |---|---|
 | OS | **Linux `7.3.3`**, `Nura edge` — not TabletOS.  **No restore required** |
 | region 0 | **`0x02C1DDC2`** — no flash this session; recomputed from `boot/chainloader/kernel.img` (10 450 520 B, sha256 `70474c01…`, magic `0xD7C82D1F`) |
-| region 1 | sha256 **`20a5edd3a791a37ef5e6ab9a50d1c83f8967d8257ed76c9fe23a318d4b887422`** — re-read from media this session (`dd … skip=656 count=64`) |
+| region 1 | sha256 **`20a5edd3a791a37ef5e6ab9a50d1c83f8967d8257ed76c9fe23a318d4b887422`** (session 89 read; unchanged, no flash) |
 | hd3 | the session-71 rebake **`5d3eac8f…`** at `0x4915`, 62.5 G, `/dev/loop0` ext4 rw |
-| `BOOTCTR_FCTRY` | **`0x2c`** (`pbrpmb: topup: 0x2c >= threshold 0x1e, no write`).  Health check, not a budget; read it fresh (`dmesg \| grep pbrpmb`), and if the ring has wrapped note the idle rather than inferring |
+| `BOOTCTR_FCTRY` | health check, not a budget; read it fresh (`dmesg \| grep pbrpmb`), and if the ring has wrapped note the idle rather than inferring |
 | CPU | `nproc` 2; PID 1 affinity mask `3` (`0,1`) |
 | GPU | **`card1`/`renderD129` = the CLOSED `pvrsrvkm`**, `card0`/`renderD128` = `omapdrm`.  `56000000.gpu` → `/sys/bus/platform/drivers/pvrsrvkm`.  `/sys/kernel/debug/dri/1/clients` lists `elogind`, `catacomb`, `tabula`, `epitaph` |
 | desktop | **SGX540** — `pvr_dri.so` + `libEGL_amber` + `libGLESv2_PVR_MESA` in all three clients, **no** `swrast`/`llvmpipe`; `epitaph: GL renderer "PowerVR SGX 540", version "OpenGL ES 2.0 build 1.17@4948957"`; `render=` 0.4–1.4 ms per 1024×585 frame, `swap=` 0.1–3 ms |
@@ -210,7 +262,8 @@ toward the 128 MiB TILER aperture.  A wedged compositor shows as `catacomb` in
 | panel | LVDS `card0-LVDS-1` `connected`, dpms `On`, `bl_power` 0; **0 DSI errors** on the boot; gesture handle 0 height (temporary, DECISIONS §114) |
 | GEM | 15 objects / **31 498 240 B**, largest **2 457 600 B** (1.00× a frame — the libdbm pitch fix holds); `PVR_K:(Error)` count **0** |
 | WLAN | DHCP — **read it every time**.  It was **DOWN** at the close (no association; the `wlcore` recovery WARNs at `main.c:880` are the known noise, and `iw` is not installed).  `usb0` `169.254.0.1/16` UP, dropbear running — **use usb0 for the bench** |
-| browser | `wpewebkit-2.54.3-r1000`, `kumo-1.10.0-r1000` installed on the **live root only** (not in the hd3 image).  **Not running** |
+| **Mesa** | **`mesa-pvr-dri-classic` 21.3.9-r1 replaced (session 90)**: `libgbm.so.1.0.0` **`3b95d1b8…`**, `libEGL_amber.so.0.0.0` **`a041c092…`** — the patched pair.  Stock libgbm kept as `/usr/lib/libgbm.so.1.0.0.stock-s90`.  See §0d for rollback |
+| browser | `wpewebkit-2.54.3-r1000`, `kumo-1.10.0-r1000` installed on the **live root only** (not in the hd3 image).  **Not running.**  Every driver-side gate now passes; the app has not been run (§0d) |
 | host | probes in `tools/bench/gpu/` (**eleven** Python/`ctypes` scripts + `gbmprime{,2}.c`; the results table is in that directory's `README.md`), plus the pinned `sgx-ddk-um` source and the kernel patch under `kernel/vendor/`; Mesa pvr source `local/work/mesa-pvr-src/`; DDK 1.8 drop at `/home/psyden/Pdrive/GFX_Linux_DDK-master` (not the code we run); open-stack archive `local/open_powervr_sgx/`; trees `local/kernel-tree` (closed) and `local/kernel-tree-sgx` (open) |
 
 
@@ -365,25 +418,22 @@ Each item names what would settle it.  The open-stack questions moved with the
 archive (`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`); what follows is
 what is still open **on the closed route**.
 
-**Settled this session — do not re-test:** the closed stack renders on this
-image; `card1` exports a dma-buf and `renderD129` does not; the desktop is on
-the SGX540 with 0 `PVR_K`/DSI errors.  `STATE.md` carries the numbers.
+**Settled in session 90 — do not re-test:** the pvr render node exports a
+1.000× buffer; the SGX renders into an imported dumb buffer (CPU-verified); the
+whole WebKit surface chain passes on `renderD129`; `CREATE_DUMB` is
+`EACCES` on *any* render node (DRM core policy); the DDK classifies a pvr render
+node as type 3 by design.  `STATE.md` carries the numbers.
 
-* **Whether the SGX will RENDER INTO a `card1`-exported buffer and whether
-  another process can import it.**  This is the gate for the WPE-side route.
-  *Settle with:* the experiment in §0d (create on `card1` → import via
-  `EGL_LINUX_DMA_BUF_EXT` → clear through an FBO → read back one texel).
-* **Whether the 1.17 DDK userspace can be made to give a render-node buffer an
-  exportable handle.**  App-wide route, allowed (DECISIONS §141); the by-plane
-  getters already forward to libdbm (trap 463), so the question is which
-  allocator `PVRDRIBufferCreate` chooses on a render node.
-  *Settle with:* disassembly of the shipped `libpvr_dri_support.so` (Thumb;
-  `arm-linux-objdump -M force-thumb`) around the 7-argument
-  `PVRDRIBufferCreate`, plus pvrports source if it publishes one.
-* **Why pointing Kumo at `card1` wedged the compositor** (`LinuxEventObjectWait`,
-  0 DSI/`PVR_K` errors) while a plain `gbm_bo_create` on `card1` does not.
-  *Settle with:* one Kumo run with only `WPE_DRM_DEVICE` changed, watching
-  `catacomb`'s `wchan` and `dri/1/clients`.
+* **Whether KUMO now renders.**  Every driver-side gate passes; the app has not
+  been run.  *Settle with:* one Kumo run against the installed stack (§0d),
+  watching `dri/1/clients` and the page area.
+* **Why the `card1` DRI-image BO segfaults at an FBO clear.**  Its export is
+  1.067× at 1024×600 (the DDK's own pitch rounding, pre-existing) and the crash
+  reproduces **with stock libraries**, so it is not a regression from session 90
+  and it is not the compositor's path.  *Settle with:* only if something starts
+  importing `card1` GBM BOs through EGL.
+* **Whether the hd3 image should bake the new Mesa package and the libdbm fix.**
+  Both are live-root only today.  *Settle with:* a rebake once Kumo is confirmed.
 * **Where the cmdline `modprobe.blacklist=pvrsrvkm_omap4_sgx540_120` came from**,
   and whether the next region-0 image should drop it together with
   `powervr-open.conf`.  *Settle with:* the DTS/bootargs history for the image.
@@ -402,66 +452,62 @@ the SGX540 with 0 `PVR_K`/DSI errors.  `STATE.md` carries the numbers.
 ## 6. Paste-ready kickoff prompt
 
 ```
-PlayBook (OMAP4430 "winchester") — session 90 (absolute; Linux-era 84)
+PlayBook (OMAP4430 "winchester") — session 91 (absolute; Linux-era 85)
 
 Workspace: this repository — a git checkout.  Map: docs/README.md.
 
 READ FIRST, in this order: docs/project/SAFETY.md, STATE.md, HANDOFF.md (this
-file, especially **section 0d**: the one experiment), ROADMAP.md item 7a,
-KNOWN-ISSUES.md §2 (traps; 462/463/464/465 are this session's) and §3,
-DEVELOPMENT.md §2/3/3a/4/5/7a, DECISIONS.md (§140 the route, **§141 the new
-permission to patch the 1.17 pvrports userspace**), docs/reports/INDEX.md,
-docs/reports/275-kumo-runtime-sgx-gbm-2026-11-26.md,
-docs/sessions/session-89.md.
+file, especially **section 0d**: the one thing to do), ROADMAP.md item 7a,
+KNOWN-ISSUES.md §2 (traps) and §3, DEVELOPMENT.md §2/3/3a/4/5/7a, DECISIONS.md
+(§140 the route, §141 the permission to patch the 1.17 pvrports userspace),
+docs/reports/INDEX.md, docs/reports/275-kumo-runtime-sgx-gbm-2026-11-26.md,
+docs/sessions/session-89.md and session-90.md.
 
 THE BIG CHANGE — read this before doing anything:
 
- (1) THE CLOSED POWERVR STACK IS LIVE AND THE DESKTOP RENDERS ON THE SGX540.
-     All three clients map pvr_dri with no swrast/llvmpipe; epitaph reports
-     "PowerVR SGX 540"; 0 PVR_K errors; 0 DSI errors.  NO flash was spent.
-     Do not redo the unpark.
+ (1) THE pvr RENDER NODE NOW EXPORTS.  renderD129 gbm_bo_create(RENDERING)
+     returns fd_for_plane0=6 gbm_bo_get_fd=7, exactly 1.000x at 1024x600 and
+     1024x515, and the full WebKit surface chain (gbm_bo_get_fd_for_plane ->
+     eglCreateImage(DMA_BUF) -> glEGLImageTargetTexture2DOES -> FBO -> clear)
+     passes 3/3 with the INSTALLED libraries, no LD_LIBRARY_PATH.  That was the
+     browser's last driver-side gate.
 
- (2) THE KERNEL DRIVER NOW HAS GEM/DUMB/PRIME, AND THAT IS DEPLOYED.  It had
-     NONE: driver_features was DRIVER_RENDER only, with no dumb_create and no
-     gem_prime_*, so DRM core returned -EOPNOTSUPP for CREATE_DUMB with errno
-     untouched and nothing could be exported (trap 464).  Patch:
-     kernel/vendor/patches/0001-pvrsgx-gem-dumb-prime.patch.  Measured: card1
-     CREATE_DUMB ok, PRIME fd=4 round-trip, gbm_bo_create gives
-     fd_for_plane0=5 / gbm_bo_get_fd=6 (it FAILED before).  renderD129 is
-     UNCHANGED.  The installed module is md5 1b561565... ; the stock one is
-     beside it as .stock-0x56e; rollback is a copy, depmod -a 7.3.3, reboot -f.
+ (2) THE FIX IS IN MESA gbm_dri, AND IT IS INSTALLED.  DRM core refuses
+     CREATE_DUMB/MAP_DUMB to ANY render client with EACCES (measured on
+     renderD128/omapdrm too -- not a driver defect), so gbm_dri opens the
+     matching primary node once, allocates the dumb buffer through it, skips
+     map_dumb on that path, and PRIME-exports via the fd that owns it.
+     mesa-pvr-dri-classic 21.3.9-r1 was replaced on the unit from the session-90
+     build: libgbm.so.1.0.0 3b95d1b8..., libEGL_amber.so.0.0.0 a041c092....
+     NOTE: libgbm and libEGL_amber are a struct-ABI PAIR -- install the APK,
+     never one file alone (one without the other segfaults in eglInitialize).
 
- (3) THE BROWSER IS STILL GRAY, AND THE REASON IS ONE LINE OF WPE: the web
-     process takes its GBM device from mainGBMDevice(NodeType::Render), i.e.
-     renderD129, where the DDK still allocates device memory.  WPE_DRM_DEVICE
-     moves only the main device.  Forcing Kumo onto card1 fetched the page but
-     left it gray AND wedged the compositor in LinuxEventObjectWait (0 DSI and
-     0 PVR_K errors) -- recovered by reboot.
+ (3) THE DDK USERSPACE IS NOT THE LEVER -- do not patch it for this.
+     PVRDRIGetDeviceTypeFromFd returns 3 for a pvr render node
+     (strcmp(name,"pvr")==0 => 3, else 2) and the type-3 branch deliberately
+     skips dbm_device_create.  Session 90 patched that moveq to 2: it fixed
+     nothing and BROKE card1 (segfault at glEGLImageTargetTexture2DOES).
+     libdbm itself got three real fixes and is worth keeping (it accepts "pvr",
+     asks 32bpp, and uses get_primary_fd in cpu_access_prepare) but those alone
+     do not make the render node export.
 
- (4) THE OPERATOR'S POSITION, corrected in the docs: patching the **1.17
-     pvrports userspace** (MightyM17/sgx-ddk-um c7dbb0a0, mesa-pvr-dri-classic
-     21.3.9) is ALLOWED and preferred for an app-wide fix (DECISIONS 141).
-     Only the decade-old DDK 1.8 drop is out of scope.  Session 89 had wrongly
-     recorded "do not patch the vendor blob" as an instruction.
+THE ONE THING TO DO (HANDOFF 0d): RUN KUMO.  Every driver-side gate passes and
+the app has never been run since the fix.  Start it as in §0d, then check
+/sys/kernel/debug/dri/1/clients, grep the log for "Failed to extract DMA-buf
+attributes" (it must be GONE), and confirm 0 PVR_K errors.  Never kill Kumo --
+reboot -f (trap 367).
 
-THE ONE EXPERIMENT (HANDOFF 0d), ~15 minutes, no compiler, no reboot: on card1
-create a GBM buffer (RENDERING|SCANOUT), import its fd into the pvr EGL with
-EGL_LINUX_DMA_BUF_EXT, clear through an FBO and read back one texel.
-  PASS -> the SGX renders into an exported card1 buffer: do the WPE patch
-          (primary GBM node) and rebuild with local/work/nura/
-          run-build-wpewebkit.sh.
-  FAIL -> go to the 1.17 DDK userspace (allowed): make PVRDRIBufferCreate /
-          PVRDRIPlaneCreate produce an exportable buffer on a render node.
-Inputs already on the unit: /tmp/gbmplane.py, /tmp/gbmprime, /tmp/scanout.py,
-/tmp/pvr-usage-by-node.py; host copies in tools/bench/gpu/.
+DO NOT: re-do the unpark, the kernel module swap, or the Mesa build; re-run the
+WPE_* env permutations (report 275 §1.2-§1.4); or drive PVRDRIBufferCreate /
+any PVRSRV entry directly from ctypes -- a guessed signature HUNG the unit and
+cost a power cycle in session 90.
 
 WHERE IT STANDS: Linux 7.3.3 (Nura edge) on hd3.  region 0 0x02C1DDC2 (no
-flash; recomputed from the image), region 1 20a5edd3... (re-read from media),
-hd3 5d3eac8f at 0x4915 grown to 62.5 G.  BOOTCTR_FCTRY 0x2c (health check; /init
-tops it up).  card1/renderD129 = the CLOSED pvrsrvkm (patched 1b561565...),
+flash), region 1 20a5edd3..., hd3 5d3eac8f at 0x4915 grown to 62.5 G.
+card1/renderD129 = the CLOSED pvrsrvkm (patched 1b561565...),
 card0/renderD128 = omapdrm.  usb0 169.254.0.1/16 UP, dropbear UP, wlan0 is DHCP
-and was DOWN -- read it.  Panel connected/On, bl_power 0, battery Full 4.151 V.
-Desktop on the SGX540.  Kumo not running.
+-- read it.  Panel connected/On, bl_power 0, battery Full.  Desktop on the
+SGX540; Kumo not running.
 
 TRAPS THAT STILL APPLY (KNOWN-ISSUES §2): a block "verified as one file" can be
 two -- read all four load paths and the ordering (462); a vendor getter that
@@ -475,14 +521,17 @@ same quantity (453); a size match is not a content match (456); a scripted doc
 edit can silently delete sections -- verify heading counts (458); a prescribed
 experiment must be checked against the record that documents its blocker (459);
 an errata entry marked "workaround in uKernel" is not automatically ours (460).
+New in session 90: a library override must carry the name the loader looks up
+(libdbm.so.1 by SONAME, libpvr_dri_support.so as the bare dlopen name) or it is
+silently ignored; and 0x300c is EGL_BAD_PARAMETER (ctx must be EGL_NO_CONTEXT
+for EGL_LINUX_DMA_BUF_EXT), not EGL_BAD_MATCH.
 
 BENCH: usb0 169.254.0.1/16 (PB_LINK=usb tools/pbssh.sh; if it times out check
 the cable, the host VPN (341) and ufw (342) first).  nproc 2; panel bl_power 0,
-dpms On.  Host: L=local/kernel-tree (the CLOSED tree, where the module is built),
-local/work/mesa-pvr-src (Mesa 21.3.9 pvr), local/work/pvrports (APKBUILDs),
-local/work/src/wpe-src (WPE 2.54.3 tarball + six patches),
-local/open_powervr_sgx (the archive), the DDK 1.8 drop at
-/home/psyden/Pdrive/GFX_Linux_DDK-master (NOT the code we run).
+dpms On.  Host: L=local/kernel-tree (the CLOSED tree), local/work/mesa-pvr-src
+(Mesa 21.3.9 pvr source), local/work/nura/pmaports (the Mesa/libdbm APKBUILDs),
+local/work/src/wpe-src (WPE 2.54.3), local/open_powervr_sgx (the archive), the
+DDK 1.8 drop at /home/psyden/Pdrive/GFX_Linux_DDK-master (NOT the code we run).
 
 Kernel printk goes to the panel; use reboot -f; ask the operator for visual
 checks; do not screenshot; do not restart tinydm (353) or kill Kumo -- reboot

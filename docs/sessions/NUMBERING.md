@@ -1,15 +1,15 @@
 # Session numbering
 
-The project spans **eighty-nine sessions** so far (and continues).  Two numbering schemes are in use and they
+The project spans **ninety sessions** so far (and continues).  Two numbering schemes are in use and they
 must not be confused:
 
 > **Scope.**  These sessions are *this* project: a native, CRC-path boot of
 > a clean mainline kernel.  The pre-Linux sessions are boot-chain research, not a
 > separate OS project.
 
-* **Absolute** (`session-01` … `session-89`, with **73–88 archived**) — chronological, used by the note
+* **Absolute** (`session-01` … `session-90`, with **73–88 archived**) — chronological, used by the note
   files in this directory.  This is the scheme the backfill uses.
-* **Linux-era** ("session 1…83") — used inside the reports and handoffs, because
+* **Linux-era** ("session 1…84") — used inside the reports and handoffs, because
   numbering only began when the CRC boot path was confirmed and the Linux work
   started.  **Linux session N = absolute session N + 6.**
 

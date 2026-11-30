@@ -291,3 +291,9 @@ Session **79** added one, covering the first render campaign (boots 1-7):
 
 | file | what it shows |
 |---|---|
+
+Session **90** added one — the first run of Kumo against the fixed render node:
+
+| file | what it shows |
+|---|---|
+| `kumo-render-node-2026-11-30.txt` | `WPEWebProcess` on dev 129 and **no** "Failed to extract DMA-buf attributes" (the buffer path works), but the page stays gray: a one-shot `GetHandleStructure: Handle type mismatch (6 != 5)` / `(6 != 4)` at the first composite, where 5 = `PVR_HANDLE_TYPE_MEM_INFO` and 6 = `SYNC_INFO`. |

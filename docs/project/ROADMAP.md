@@ -123,52 +123,62 @@ and it binds.  DECISIONS §140; traps 462 and 381.
 * **(7a-netsurf) CLOSED — netsurf is not an answer.**  Operator, session 88:
   modern pages do not load.  The browser requirement means **WebKit/Kumo**; do
   not propose netsurf as a substitute.
-* **(7a-browser) the browser needs a render target that works — and two of the
-  three are now excluded by measurement.**  Report 275's probes re-run on the
-  closed nodes reproduce the −1, so unparking did not move the browser.  Session
-  89 then removed the guesswork: WPE's `AcceleratedSurface` has exactly three
-  shippable targets, and two are measured shut.
+* **(7a-browser) the render target is FIXED; the app has not been run.**
+  Session 90 removed the last driver-side gate.  `gbm_bo_create(RENDERING)` on
+  `renderD129` now returns `fd_for_plane0=6, gbm_bo_get_fd=7`, exactly **1.000×**
+  at 1024×600 and 1024×515, and the whole WebKit surface chain
+  (`gbm_bo_get_fd_for_plane` → `eglCreateImage(EGL_LINUX_DMA_BUF_EXT)` →
+  `glEGLImageTargetTexture2DOES` → complete FBO → clear) passes 3/3 with the
+  **installed** libraries.  So `RenderTargetEGLImage`, the target Kumo's GBM
+  display selects, is no longer shut.
 
-  | target | needs | state here |
+  | target | needs | state |
   |---|---|---|
-  | `RenderTargetEGLImage` (GBM display; Kumo's today) | `gbm_bo_get_fd_for_plane` | **closed** — −1 on `renderD129`; on a render node the DDK refuses every non-`RENDERING` usage (`PVRDRIPlaneCreate: Cannot create display buffer without a display device`) and `RENDERING` gives `fd=-1, handle=0xffffffff` |
-  | `RenderTargetTexture` (Surfaceless display) | `EGL_MESA_image_dma_buf_export` | advertised **YES** by the pvr GBM display, but `eglExportDMABUFImageMESA` **SIGSEGVs** (twice, 0 `PVR_K` errors) → unusable |
-  | `RenderTargetWPEBackend` (`PlatformDisplay::WPE`) | host fd, **no dmabuf** | **the only one left** |
+  | `RenderTargetEGLImage` (GBM display; Kumo's) | `gbm_bo_get_fd_for_plane` | **OPEN** — `fd_for_plane0=6` on `renderD129` since session 90 |
+  | `RenderTargetTexture` (Surfaceless) | `EGL_MESA_image_dma_buf_export` | advertised YES but `eglExportDMABUFImageMESA` **SIGSEGVs** — irrelevant now |
+  | `RenderTargetWPEBackend` (`PlatformDisplay::WPE`) | host fd, no dmabuf | not needed |
 
-  Two sub-findings that constrain any fix: the DDK's `PVRDRIBufferCreate` takes
-  **7** arguments in this build (a `display`/`is_primary` pair absent from the
-  DDK 1.8 source), so its routing must be read from the binary; and the
-  by-plane export at `libpvr_dri_support.so` is a **thin forwarder to libdbm**
-  whose failure is "the buffer is not dbm-backed", not "the DDK cannot export".
-  **Kernel-side fix landed (session 89), app-wide but not sufficient for WPE.**
-  `kernel/vendor/patches/0001-pvrsgx-gem-dumb-prime.patch` gives the pvr DRM
-  driver `DRIVER_GEM`, a 32bpp linear `dumb_create` and PRIME export/import — it
-  had none, which is why `CREATE_DUMB` returned −1 with `errno` 0 and no buffer
-  was ever exportable (trap 464).  Measured: **`card1` went from
-  `gbm_bo_create FAILED` to `fd_for_plane0=5 gbm_bo_get_fd=6`** with a full
-  `CREATE_DUMB → PrimeHandleToFD → PrimeFDToHandle` round-trip, and the desktop
-  is unaffected.  **`renderD129` is still −1**, and **WPE's web process opens
-  `renderD129`** (`mainGBMDevice(NodeType::Render)`), so the page stays gray;
-  forcing Kumo onto `card1` via `WPE_DRM_DEVICE` fetched the page but left it
-  gray and **wedged the compositor** in `LinuxEventObjectWait` (0 DSI/`PVR_K`
-  errors), cleared by a reboot.
+  **How it was fixed — two layers, both app-wide:**
+  1. **Mesa `gbm_dri`** (`mesa-pvr-dri-classic`
+     `0002-gbm-dumb-buffer-on-render-node.patch`, built with
+     `local/work/nura/run-build-mesa-pvr.sh`, **installed on the unit**).  DRM
+     core refuses `CREATE_DUMB`/`MAP_DUMB` to **any** render client with
+     `EACCES` (`DRM_IOCTL_MODE_CREATE_DUMB` has no `DRM_RENDER_ALLOW`; measured
+     on `renderD128`/omapdrm as well, so it is policy, not a driver defect).
+     `gbm_dri` therefore opens the matching **primary** node once, allocates the
+     dumb buffer through it, skips `map_dumb` on that path (the pvr driver's own
+     `PVRMMap` cannot serve dumb objects), and PRIME-exports/destroys via the fd
+     that owns the handle.  `RENDERING`-only requests divert there; `SCANOUT`/
+     `CURSOR`/`RENDERING|SCANOUT` keep the DRI-image path, so the compositor is
+     untouched.
+  2. **`libdbm`** (`kernel/vendor/dbm-1.17.4948957/dbm.c`): it accepted only the
+     `omapdrm` driver name (now also `pvr`), asked for `bpp=8` which the pvr
+     `dumb_create` refuses (now `bpp=32, width=bytes/4`), and mapped through
+     `dev->fd` instead of `get_primary_fd()`.
 
-  **Three routes remain, and all are now permitted** (operator, session 89: the
-  **1.17 pvrports userspace is a legitimate patch target** — what is out is the
-  decade-old DDK **1.8** drop, which is not the code we run):
+  **What is NOT the lever — recorded so it is not retried:** the DDK userspace.
+  `PVRDRIGetDeviceTypeFromFd` returns **3** for a pvr render node
+  (`strcmp(name,"pvr")==0` ⇒ 3, else 2) and the type-3 branch deliberately skips
+  `dbm_device_create`, so that screen has no dbm device.  Patching the `moveq`
+  to 2 fixed nothing and **broke `card1`** (segfault at
+  `glEGLImageTargetTexture2DOES`, measured).
 
-  1. **WPE-side:** make the web process allocate on the **primary** node
-     (`card1`), which now exports.  Smallest change; needs a WPE rebuild.
-  2. **DDK userspace (1.17, `MightyM17/sgx-ddk-um` `c7dbb0a0`):** make
-     `PVRDRIBufferCreate`/`PVRDRIPlaneCreate` produce an exportable buffer on a
-     render node (the by-plane getters already forward to libdbm; the wall is
-     that a render node gets device memory and libdbm's `CREATE_DUMB` is
-     primary-only).  App-wide, including `renderD129`; needs RE/patch of a
-     stripped blob or its source if pvrports publishes it.
-  3. **`PlatformDisplay::WPE` build** (`-DENABLE_WPE_PLATFORM=OFF`): no dmabuf
-     at all; needs a Kumo that can drive a libwpe `WPEDisplay`.
+  **Also note:** `libgbm` and `libEGL_amber` are a **struct-ABI pair** (the EGL
+  platform code compiles `struct gbm_dri_device`/`gbm_dri_bo`) — install the
+  APK, never a single file, or `eglInitialize` segfaults.
 
-  Do **not** re-run the `WPE_*` permutations (report 275 §1.2–§1.4).
+  **Where it stands after the Kumo run.**  The two gates above are **passed**:
+  `WPEWebProcess` is on dev 129 and `Failed to extract DMA-buf attributes` is
+  gone.  The page still does not paint, for a **different** reason, measured:
+  the first composite fails with `GetHandleStructure: Handle type mismatch
+  (6 != 5)` — a `SYNC_INFO` looked up on a `MEM_INFO` slot, one-shot, 0.36 s
+  (trap 472's session context; `docs/contradictions/kumo-handle-type-mismatch.md`).
+  Note also that **closing** Kumo (a swipe) wedges the GPU in a
+  non-converging `HWRecoveryResetSGX` loop — trap 472 — so reboot between runs.
+
+  **Closes when:** Kumo renders a page.  The four next attempts are in
+  `docs/sessions/session-90.md` (a second composite; the loader-override toggle;
+  one run on `card1`; the `libsrv_um` handle-ABI question).
 * **(7a-a2) a heavy-redraw / frame-latency measurement** — now meaningful twice
   over: the TILER pressure is gone and the renderer is real hardware.  The
   `epitaph` draw counters (`render=`/`swap=`) are already in the tinydm log and

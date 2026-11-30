@@ -71,3 +71,38 @@ because the pmbootstrap build chroot is deleted after each build and
 musl unit).
 
 Result and interpretation: **report 271**.
+
+### Session 90 — the render node exports (the browser's wall, removed)
+
+These probes answer "can `gbm_bo_create(GBM_BO_USE_RENDERING)` on `renderD129`
+hand back a usable, exportable, renderable buffer?" — the call WebKit's
+`AcceleratedSurface` makes.  Results in `docs/sessions/session-90.md`.
+
+| probe | question | answer |
+|---|---|---|
+| `pvr-import-dumb.py` | does the SGX render into a card1 dumb buffer imported into the pvr EGL? | **YES**, and the readback is CPU-verified: prefill `[17,34,51,68]` → `[0,255,0,255]` after the clear, 4/4 runs incl. 1024×600 |
+| `pvr-import-stages.py` | the same chain in stages, so a crash names the stage | import + FBO + clear all clean |
+| `pvr-wpe-path.py` | the exact WPE sequence on `renderD129`: GBM BO → `gbm_bo_get_fd_for_plane` → `eglCreateImage(DMA_BUF)` → FBO clear | **PASS** after the Mesa `gbm_dri` patch; was `fd=-1` before |
+| `pvr-egl-formats.py` | why `eglCreateImage` returned `0x300c` | **`0x300c` is `EGL_BAD_PARAMETER`, not `EGL_BAD_MATCH`**: `EGL_LINUX_DMA_BUF_EXT` requires `ctx == EGL_NO_CONTEXT` (`eglapi.c`). Passing a context is a probe error, and session 89 recorded it as a driver refusal |
+
+**Traps this table encodes.**
+
+* `glReadPixels` on a pvr EGL image **segfaults**, so verify a render through
+  the exported fd's own memory (a dumb buffer is CPU-mappable) rather than a GL
+  readback.
+* A library override must carry the name the loader looks for:
+  `libdbm.so.1` (SONAME, linked by the DDK) and `libpvr_dri_support.so` (the
+  bare name `pvr_dri.so` `dlopen`s).  A copy under any other name is silently
+  ignored, which makes a working patch look inert.
+* `libgbm` and `libEGL_amber` **must be installed as a matched pair**: the EGL
+  platform code compiles `struct gbm_dri_device`/`gbm_dri_bo`, so changing a
+  field in one and not the other segfaults in `eglInitialize`.
+* **Do not drive `PVRDRIBufferCreate` (or any PVRSRV entry) directly from
+  ctypes with a guessed signature.**  It enters the GPU services and *hangs the
+  unit* on bad arguments — that cost a power cycle in session 90.  Use the
+  GBM/EGL path a real client uses.
+* The DDK's own routing is **not** the lever: `PVRDRIGetDeviceTypeFromFd`
+  returns 3 for a pvr *render* node (`strcmp(name,"pvr") == 0` ⇒ 3, else 2) and
+  the type-3 branch deliberately skips `dbm_device_create`, so its screen has no
+  dbm device.  Patching that `moveq` to 2 collapses both arms and breaks
+  `card1` (measured).

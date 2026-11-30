@@ -6,6 +6,20 @@ state is [`docs/project/STATE.md`](../project/STATE.md).
 
 ## Previous states
 
+## Previous state — 2026-11-30 (session 90, mid-session — the render node exports)
+
+Superseded by the session-90 close, which adds the Kumo run (page still gray on
+a handle-type mismatch) and the post-reboot bench.  Kept because the buffer
+numbers below were the session's central measurement.
+
+| item | value |
+|---|---|
+| region 0 | **`0x02C1DDC2`** — recomputed from `boot/chainloader/kernel.img`: 10 450 520 B, sha256 `70474c01…`, magic `0xD7C82D1F` |
+| region 1 | sha256 **`20a5edd3…`** |
+| GPU | `pvrsrvkm` closed driver, patched module `1b561565…` |
+| **Mesa** | `mesa-pvr-dri-classic` 21.3.9-r1 replaced: `libgbm.so.1.0.0` `3b95d1b8…`, `libEGL_amber.so.0.0.0` `a041c092…` |
+| browser | `renderD129` `gbm_bo_create(RENDERING)` → `fd_for_plane0=6 fd=7`, exactly 1.000× at 1024×600 and 1024×515; the whole WebKit surface chain passes 3/3; **Kumo not yet run** |
+
 ## Previous state — 2026-11-27 (session 83, first half — the marker)
 
 **THE GPU-SIDE MARKER WAS BUILT AND SUBMITTED, AND IT IS NOT VALIDATED — its

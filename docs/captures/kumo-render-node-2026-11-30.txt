@@ -1,0 +1,30 @@
+# Kumo on the session-90 stack — capture 2026-11-30
+#
+# Kumo 1.10.0 against the patched Mesa (libgbm 3b95d1b8…) + libdbm, no reboot.
+# The stage-89 failure line ("Failed to extract DMA-buf attributes") is GONE and
+# WPEWebProcess is on dev 129 — the buffer path works.  The page is still gray,
+# and the kernel log shows a one-shot handle-type mismatch at the first
+# composite.  Handle-type enum (handle.h): 4=DEV_MEM_HEAP, 5=MEM_INFO,
+# 6=SYNC_INFO — so the KM is asked for a SYNC_INFO on a slot holding MEM_INFO.
+
+=== capture ===
+[   12.499969] PVR_K: UM DDK-(4948957) and KM DDK-(4948957) match. [ OK ]
+[ 3323.236755] PVR_K:(Error): GetHandleStructure: Handle type mismatch (6 != 5)
+[ 3323.236938] PVR_K:(Error): PVRSRVLookupHandle: Error looking up handle (151)
+[ 3323.601531] PVR_K:(Error): GetHandleStructure: Handle type mismatch (6 != 4)
+[ 3323.601745] PVR_K:(Error): PVRSRVLookupHandle: Error looking up handle (151)
+=== clients ===
+             command  tgid dev master a   uid      magic                                                             name                   id
+            catacomb  1568 129   n    n 10000          0                                                          <unset>                    6
+            catacomb  1568 129   n    n 10000          0                                                          <unset>                    8
+             elogind  1247   1   y    y     0          0                                                          <unset>                    9
+              tabula  1682 129   n    n 10000          0                                                          <unset>                   12
+              tabula  1682 129   n    n 10000          0                                                          <unset>                   14
+             epitaph  1684 129   n    n 10000          0                                                          <unset>                   18
+             epitaph  1684 129   n    n 10000          0                                                          <unset>                   20
+                kumo  4928 129   n    n 10000          0                                                          <unset>                  266
+                kumo  4928 129   n    n 10000          0                                                          <unset>                  268
+       WPEWebProcess  4959 129   n    n 10000          0                                                          <unset>                  278
+       WPEWebProcess  4959 129   n    n 10000          0                                                          <unset>                  280
+=== gem ===
+Total 24 objects, 46399488 bytes
