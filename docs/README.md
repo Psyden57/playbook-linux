@@ -64,6 +64,17 @@ Four files in `project/` are **link stubs** for parked work: `BB10-PORT.md`,
 `BB10-IMAGE-GUIDE.md`, `IFS-REBUILD.md` and `IMAGE-REBUILD-GUIDE.md`.  Their
 content is in `parked/`.
 
+## The parked open-stack archive
+
+`local/open_powervr_sgx/` (gitignored) holds the **open `powervr_sgx` run** —
+sessions 73–88, reports 276–297, the `sgx540-*` captures and contradiction files,
+the SGX540 factsheets — plus `canonical/` with the canonical-doc sections that
+were removed from this tree, verbatim.  It exists because that axis is **parked**
+(DECISIONS §140) and its history was ~1 MB of prose in documents every session
+reads in full.  Numbered stubs remain in place here, so `trap 447` or `§132` in
+an older note still resolves.  **Nothing in the archive is current**, and a fresh
+clone will not have it.
+
 ## `history/` — superseded material
 
 Append-only or completed material moved out of the canonical docs.  Nothing here
@@ -97,7 +108,7 @@ are never committed.
 |---|---|
 | `reference/startup-playbook/` | the 1917 `proc/boot/startup-playbook` board bring-up: the board/silicon identity, the 75-record GPIO table, the WLAN/BT pin selection, the SCRM `AUXCLK1` programming, the WDT2 policy and the MMIO map |
 | `reference/qnx-hwio/` | the reference's hardware-interface tables as CSV: `gpio-table-winchester.csv` and `pad-table-winchester.csv` (the GPIO/pad muxing the vendor OS applies) |
-| `reference/sgx540-factsheet.md` | the SGX540 (OMAP4) register/feature/MMU facts from the vendored GPL DDK 1.17 and mainline OMAP4 sources, tagged in the upstream `powervr_sgx` fact-sheet format — the groundwork for an open SGX540 port (report 276, DECISIONS §108) |
+| *(archived session 88)* `reference/sgx540-{factsheet,ddk18-facts}.md` | the SGX540 register/feature/MMU facts — moved to `local/open_powervr_sgx/reference/` with the parked open-stack work (DECISIONS §140) |
 
 ## `reports/` — the analysis this is built on
 

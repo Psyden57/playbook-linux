@@ -4385,1339 +4385,104 @@ report 121 §3/§11/§12.
         `sgx540-first-render-2026-11-27.txt`, boots 6-7.)
         **Both closed in session 80** — see trap 416.
 
-416. **The VDM control stream's record encodings ARE per-core in the vendor's
-        own source, and our client emits the SGX545 ones — but changing them
-        did not move the stall, so the stream's field layout is not the wall.**
-        Three divergences, each found in the GPL-2 DDK 1.8 drop and each with an
-        explicit `#if defined(SGX545)` in the vendor's *client-side* builder:
-
-        | what | vendor's SGX540 value | what we emitted |
-        |---|---|---|
-        | index-list header b24 (`EURASIA_VDM_IDXPRES45`) | **set** (`opengles2/clear.c:462-469`, `scissor.c:369-376`, `accum.c:554-561`, `validate.c:3987-3994`: all `#if !defined(SGX545)`) | clear |
-        | state record PARTITIONS (b11-9) | **1** (`validate.c:474-480`; `sgxinit.c:1263-1266`, `1452-1455`, `1608`, `3281-3284`) | 2 (the 545's) |
-        | draw word 5 field positions (`sgxdefs.h:1124-1155`) | VERTEXSIZE b25-31, VTXADVANCE b23-24, USEATTRIBUTESIZE b8-14, DATASIZE b0-6 | the 545's b24-31/b22-23/b7-21/b0-6 |
-
-        **Measured, and all three are non-fixes.**  The first two together
-        (exactly 4 of the stream's 28 words) and the third alone (exactly 2 of
-        28, `0x02c00082 → 0x05800102` — the 540 packing, byte-for-byte the value
-        `clear.c:488-494` computes) were each emitted for real render jobs: the
-        timeout signature is unchanged every time — `EVENT_STATUS2 TRIG_TA`,
-        `EVENT_STATUS = 0` (no `TA_FINISHED`), `DPM_PAGE_STATUS 0`, an
-        identical `job timed out (… events 0x00000000/0x00000010)` line.  So
-        the record field layout is **not** where the VDM stalls; it is a real
-        divergence to fix for correctness, not the blocker.  Not deployed — the
-        tool carries the measurement and the citation at each site instead.
-        **Consequence for the search:** with the kick path, the TA register
-        block, the invalidate/load protocol AND the stream's record layout all
-        excluded by measurement, the remaining 0xb14-class suspect is the
-        **client state-load PDS/USE programs** those STATE records point at
-        (dumped in session 80 — `vdm_state[0..]` are real PDS programs in the
-        PDS-vertex ring), or the VDM↔USE handshake itself.  (Session 80;
-        capture `sgx540-first-render-2026-11-27.txt` continuation.)
-
-417. **SETTLED — `EVENT_STATUS2 = 0x10` is NON-DISCRIMINATING: it reads 0x10 on an
-        IDLE driver, so it is not evidence that a kick happened.**  `0x10` is
-        `EUR_CR_EVENT_STATUS2_TRIG_TA` (sgx540defs.h) — the SGX545's TRIG_TA is
-        `0x80`/b7, and `ukernel/ukernel.py:62` still cites the 545's value.
-        Session 79's headline ("the TA task STARTS — `EVENT_STATUS2 TRIG_TA`
-        latches at the driver's timeout") rests on this bit; measured this
-        session, it does not support that claim:
-
-        | state | `EVENT_STATUS2` |
-        |---|---|
-        | idle, before any job | **`0x00000010`** |
-        | after a null job (the path that completes) | `0x00000010` |
-        | after a full render job (the stall) | `0x00000010` |
-        | at the 2 s timeout, in flight | `0x00000010` |
-
-        Who writes it: **nobody on this path** — verified by disassembling our
-        own image, not by grep: `sgx-disasm -c sgx540` on
-        `ukernel/build.py sgx540` output shows **seven stores to word 69
-        (`0x114`, `HOST_CLEAR2`) and ZERO to word 70 (`0x118`,
-        `EVENT_STATUS2`)**.  `srvinit` writes only `EVENT_HOST_ENABLE`/
-        `_ENABLE2` (`sgxinit.c:3897-3918`).  So the bit is a constant here and
-        any argument built on it is built on nothing.
-
-        **What still supports "the VDM runs":** `CLKGATESTATUS` gaining
-        VDM/MTE/UCACHEL2/USE0 over idle, the VDM/TE register block being
-        programmed with correct values, and `VDM_CTRL_STREAM_BASE` pointing at
-        the client's stream.  **What does NOT:** the STATUS2 latch, and
-        therefore the word "STARTS" in session 79's headline should be read as
-        "the host delivered the kick and the µkernel consumed it" — which is
-        what the CCB counters show — not as "the TA began executing".
-
-        **The cheap control this trap asked for, now taken:** read the register
-        **before** the kick as well as at the timeout.  It took one `cat`.
-        (Session 80; `docs/captures/sgx540-first-render-2026-11-27.txt`.)
-
-418. **The 540's `0x200` and `0x428` ARE named — in the 540 header, not the
-        vendored 1.17 one — and the 540 has no `VDM_TASK_KICK`.**  Our
-        `ukernel/cores/sgx540.py` carried `CR_TA_KICK = 0x200` ("unnamed") and
-        `CR_3D_KICK = 0x428` ("unnamed").  The DDK 1.8 `sgx540defs.h` names
-        both: **`0x200 = EUR_CR_VDM_START`** (:819, `PULSE_MASK` = 1) and
-        **`0x428 = EUR_CR_ISP_START_RENDER`** (:1207).  It also has **no**
-        `EUR_CR_VDM_TASK_KICK` (the SGX545's 0x1F8), which settles the polarity
-        question the "kick" naming raised: on this core `VDM_START` *is* the TA
-        kick, and the vendor's own µkernel starts the VDM with exactly
-        `CTRL_STREAM_BASE <- ptr; VDM_START <- 1` (`ta.asm:925-939`).
-        Corrected in place with the citations.  Related C facts gathered at the
-        same time and checked against our code (all **verified matching**, do
-        not re-derive):
-        * the vendor's 540 TA register order (`ta.asm:3439-3460`, read from
-          `SGXMKIF_TAREGISTERS` in struct order) is TE_AA, TE_MTILE1,
-          TE_MTILE2, TE_SCREEN, TE_MTILE, TE_PSG, **VDM_CTRL_STREAM_BASE**,
-          MTE_CTRL, … — **identical to our `TA_TE`**;
-        * `SGXMKIF_TAREGISTERS` is **17 words** on the 540 (TE_AA..BIFTAReqBase
-          + MTEWCompare/WClamp/MTEScreen/USELDRedirect/USESTRange); the GSG*
-          and VDM-PDS tail exists only under `#if defined(SGX545)` — which is
-          why session 80 could prune it;
-        * `dpm_load` writes **CLEAR (2)** to 0x694/0x698, and the 540 takes the
-          vendor's `#else` branch (`SGX_FEATURE_RENDER_TARGET_ARRAYS` is **not**
-          set) whose wait is `EVENT_STATUS` `0x240` = `DPM_STATE_CLEAR`(0x40) |
-          `DPM_CONTROL_CLEAR`(0x200) — **not** the LOAD bits.  Ours matches;
-        * `dpm_freelist` writes **LOAD (1)** to 0x680/0x684
-          (`EUR_CR_DPM_TASK_3D_FREE`/`_TA_FREE`) and waits `EVENT_STATUS2` b0/b1
-          then acks `HOST_CLEAR2` — the same shape as the vendor's
-          `LTAPB_WaitForPBLoad` (`sgx_utils.asm:1071-1097`).  Ours matches;
-        * the client's VDM stream at `0x00042000` lies inside the general heap
-          `{0x1000, 0x04400000}` on this core, so it is mapped for the client.
-        **CLOSED (session 83): `TE_PSG` = `0x01000000` is the vendor's own
-        value, not a mystery.**  `ta.asm:4346-4352` reads `TE_PSG` and ORs
-        `ENABLE_CONTEXT_STATE_RESTORE` (b24) into it on **every TA kick,
-        unconditionally**, then ORs `ZLOADENABLE` on top only when the RT data's
-        common status says so.  So the "always bit" is the vendor's behaviour and
-        our read-modify-write matches it.  (Session 83; vendor `ta.asm`; capture
-        "SESSION 83", fifth part.)
-
-419. **`IDXFIFO` — the index FIFO — wakes mid-hang, and it EXISTS ONLY ON THE
-        SGX540.**  Reading `CLKGATESTATUS` at three points in one boot (idle,
-        1.2 s into the stalled render, and after the driver's 2 s reset):
-
-        | | `CLKGATESTATUS` |
-        |---|---|
-        | idle | `0x001000a0` |
-        | mid-hang | `0x001800f0` |
-        | after the reset | `0x001000a0` (bit-identical to idle — the reset restores it) |
-
-        Isolated against the header's own `EUR_CR_CLKGATESTATUS_*_CLKS_MASK`
-        values, the units that are awake only mid-hang are **MTE (b4), VDM (b6)
-        and IDXFIFO (b19)**; TA/DPM/PDS are awake throughout and **TE (b3) never
-        wakes at any point**.  Session 79 recorded the wake set as
-        {VDM, MTE, UCACHEL2, USE0}; the sample above adds **IDXFIFO**, which is
-        the one that matters: the index FIFO is the VDM's **first read of a
-        draw** (the primitive's index list), so "the index fetch started and did
-        not finish" is what the clock gates say.
-
-        Two facts that make this a 540-specific blind spot:
-        * **the SGX545 header does not mention IDXFIFO once** — it is a 540-only
-          unit, so every 545-derived table, mask and instrument in this port was
-          written without it.  (Consistent with the fact-sheet's note that the
-          540's `CLKGATECTL` gates IDXFIFO and TA too, so the mask must be
-          `GENMASK(19,0)`.)
-        * there is **no index-fetch control register** in the 540 header: the
-          only IDXFIFO entries are `CLKGATECTL` b16-17, `CLKGATECTLOVR` b16-17,
-          `CLKGATESTATUS` b19 and `SOFT_RESET` b16.  So there is nothing to
-          program — the observable is the gate and the reset.
-
-        Live `CLKGATECTL = 0x000a66aa` has IDXFIFO = 2 (**AUTO**), as does
-        every unit except DPM and PDS (forced ON), so this is not a
-        mis-programming by itself.
-
-        **It LATCHES — sampled 7x at 0.3 s intervals through the whole hang:
-        `0x001000a0` at t=0, then `0x001800f0` at every one of t=1…6.**  So the
-        index fetch is *held on*, not cycling: the VDM opened the index FIFO,
-        the unit stayed clocked, and the draw never completed.  That is a stall
-        *inside* the fetch or the first record it consumed, not a gate
-        flickering.
-
-        **Next test (session 81):** pin the gate ON for a run to see whether the
-        stall moves — `EUR_CR_CLKGATECTLOVR` b16-17 (`IDXFIFO_CLKO`) and
-        `SOFT_RESET` b16 (`IDXFIFO_RESET`) are both named, so it is a one-boot
-        experiment on named registers (trap 369 satisfied).  Also worth capturing
-        the *first* sample sooner (the `do_ta` kick is at the start of the
-        window, so t=1 is up to 0.3 s late).  (Session 80; capture
-        `sgx540-first-render-2026-11-27.txt`.)
-
-        **SESSION 81 MEASURED IT — the gate is not the cause.**  Module
-        `4a928e15…` adds a default-off module parameter that forces the
-        `CLKGATECTL` IDXFIFO field (b16-17) ON — the vendor's own
-        `DisableClockGating` shape (`sgxinit.c:4778-4784` forces every unit ON
-        when that registry value is set; the header's encoding is ON 1 / AUTO
-        2).  With `idx_clk_on=1` the write is visible at idle —
-        `CLKGATECTL = 0x000966aa` (IDXFIFO field 1), `CLKGATESTATUS =
-        0x001800a0` (b19 set while idle, where the baseline reads
-        `0x001000a0`) — but one render gives **exactly the same hang**:
-        `CLKGATESTATUS = 0x001800f0`, `TE_SCREEN 0x0000f007`,
-        `VDM_CTRL_STREAM_BASE 0x00042000`, `MTE_CTRL 0xa2`, `TE_STATE 0`,
-        `DPM_PAGE_STATUS 0`, `0/1 frames right`, the same timeout line.  So the
-        index FIFO is already clocked through the whole hang and forcing its
-        gate on changes nothing; the observable (b19 latched) is real, the gate
-        is not the wall.  (Session 81.)
-
-420. **Our µkernel never tests `SGXMKIF_TAFLAGS_LASTKICK` — and the vendor's own
-        spec says the scene becomes renderable only on that flag.**  This is the
-        best structural suspect left on the render path and it was found by
-        reading the DDK drop's specification PDFs (DECISIONS §118), not the
-        binary.
-
-        `SGX Services Microkernel.Overview.1.1.5` §6.2.3, "Context CCB (TA)
-        Command Completion Details":
-
-        > 4. If this is the last TA command for the scene (indicated by the
-        >    **SGXMKIF_TAFLAGS_LASTKICK** flag) then **the scene is ready for
-        >    rendering**. In this case the SGXMKIF_HWRENDERDETAILS structure is
-        >    removed from the unfinished TA commands run list and added to the
-        >    tail of the unfinished 3D commands run list within the
-        >    HWRENDERCONTEXT.
-
-        §6.2.4 then has `SGXMK_TA3D_CTL` pick the render from that 3D run list,
-        check its synchronisation values, and start the 3D.  So with no LASTKICK
-        no render-details entry ever reaches the 3D run list and **the 3D is
-        never started** — which is exactly our symptom (the TA side runs,
-        `DPM_PAGE_STATUS` stays 0, the TE never starts, nothing faults).
-
-        * **The vendor's code tests it in seven places** —
-          `ta.asm:425, 892, 1135, 1136, 2841, 2842` (and mentions it twice more
-          in comments/traces at `:1130`, `:1279`; nine occurrences in all).  At
-          TA finish (`ta.asm:1125-1178`) it does work we do none of: set
-          `SGXMKIF_HWRTDATA_CMN_STATUS_TACOMPLETE`, clear
-          `SGXMK_TA3D_CTL.sTARTData`, write `EUR_CR_TE_TPCCONTROL` FLUSH, spin
-          on `EUR_CR_EVENT_STATUS_TPC_FLUSH`, and ack it.
-        * **Our code reads `ta_flags` and masks it with `#1`** —
-          `ukernel/ukernel.py:1646-1648` (`and r13, r13, #1`), i.e.
-          `SGXMKIF_TAFLAGS_FIRSTKICK` only.  `grep -rc 'LASTKICK\|LAST_KICK'`
-          over `ukernel/` returns **zero** hits in `ukernel.py` and
-          `cores/sgx540.py`.  `ta_finished` does none of the last-kick
-          work (no TACOMPLETE, no `sTARTData = 0`, no TPC flush/wait/ack).
-        * **The kernel does deliver the flag**:
-          `drm/powervr_sgx/pvrsgx_render.c:806` sets
-          `first = (k == 0)`, `last = (k == rj->nkicks - 1)`, and `:874-876`
-          writes `PVRSGX_TA_FLAGS_BASE | (first ? PVRSGX_TA_FIRST_KICK : 0) |
-          (last ? PVRSGX_TA_LAST_KICK : 0)`.  The frame tool submits 2 kicks
-          (`ta_kicks`), so **kick 2** carries LASTKICK (`last = k ==
-          nkicks - 1` with `k = 0, 1`) — the session-80 wording "kick 1
-          carries LAST" was wrong; session 81 measured `0x71` on kick 1.
-
-        **Unmeasured caveat, and the first step:** "the kernel sets it" is not
-        "the µkernel sees it".  Build with `UK_CCBTRACE=1` (the existing
-        instrument, `ukernel.py:53`, logs `cmd+0x04` to ctlblk word **0x38** at
-        `do_ta`) and read that word on the unit **before** changing any code.
-        This project has had three instruments lie about exactly this kind of
-        gap (traps 403/406/410).  (Session 80; DECISIONS §118; the scratch
-        analysis is folded into `docs/sessions/session-80.md`.)
-
-        **SESSION 81 MEASURED IT — the µkernel DOES see the flags, and
-        LASTKICK is NOT the wall.**  Firmware `kick18ccb` (`d4087521…`) carried
-        `UK_CCBTRACE=1` **without** `UK_WAITLOG` (trap 422 — the two instruments
-        collide on 0x38), and `do_ta` recorded `cmd+0x04`:
-
-        | render | `0x35` do_ta | `0x38` cmd+0x04 | `0x39` cmd+0x58 ready |
-        |---|---|---|---|
-        | idle | 0 | `0x00000000` | 0 |
-        | `-k 2`, mid-hang | 1 | **`0x00000071`** | 1 |
-        | `-k 1`, mid-hang | 1 | **`0x00000073`** | 1 |
-
-        `0x71` = `FLAGS_BASE (0x60) | FIRST_KICK (1) | INVAL_USE (0x10)`;
-        `0x73` adds `LAST_KICK (2)`.  `cmd+0x58` ready = 1 proves the µkernel
-        read the command **after** the host wrote it, so delivery is clean.
-
-        So **the µkernel sees LASTKICK when a kick carries it**, but with the
-        frame tool's default `-k 2` kick 0 is FIRST-only (`0x71`): `last =
-        (k == nkicks - 1)` puts LASTKICK on **kick 2**, which the µkernel never
-        services because kick 1's TA never finishes (`do_ta` count stays 1).
-        **LASTKICK is downstream of the stall, not its cause** — a last-kick
-        branch in `ta_finished` can never run for a TA that never finishes.
-        This also corrects HANDOFF-81 §0b's premise that "kick 1 carries LAST".
-        Do not add the `ta_finished` branch as a fix attempt; the stall is
-        inside kick 1's TA execution (trap 419's IDXFIFO and the launch stub
-        remain the discriminators).  (Session 81; capture
-        `sgx540-first-render-2026-11-27.txt`, "SESSION 81".)
-
-421. **The vendor `ukernel.bin`'s `limm` sites are NOT interchangeable with
-        ours — the magic matches, the guard does not.**  Easy to misread, and
-        session 80 did misread it before checking:
-
-        * Both images have `limm` patch sites whose word 0 satisfies our test
-          `(i[0] & 0x1fffff) == 0xdbeef` — the vendor has **9** (all 8-aligned,
-          at `+0xe50, 0xe60, 0xe68, 0xea0, 0xeb0, 0xf00, 0xf10, 0x3e38,
-          0x3e50`), ours has **2** (`+0x78`, `+0xb8`).
-        * But `fw_limm()` also requires `!(i[1] & 0x0003f1f0)`
-          (`pvrsgx_fw.c:173`) — the "value bits are clear" guard.  Ours pass:
-          word 1 = **`0xfc200000`**.  The vendor's **all fail**: word 1 =
-          **`0xfc237150`**.
-        * `0x37150` is exactly the value bits of the sentinel `0xdeadbeef`
-          (`(0xdeadbeef >> 17) & 0x1f0 | ((0xdeadbeef >> 26) << 12)`), i.e. the
-          vendor's sites are the sentinel *fully encoded in the clear* — they are
-          **filled**, not blank placeholders.  A wrapper that patches them would
-          be told "no patch placeholder at +0x…" by our own loader.
-
-        So "the vendor image has the same patch codec, we can just point the
-        loader at it" is **false**; combined with the entry-table mismatch
-        (54 per-command labels vs our `entry[5]`), the vendor image is a driver
-        port.  Do not re-derive this.  (Session 80;
-        `drm/powervr_sgx/pvrsgx_fw.c:170-182`.)
-
-422. **A control-block word shared by TWO instruments is not free — enabling
-        `UK_CCBTRACE` on top of the usual flags silently invalidates the
-        measurement.**  Trap 403's check was applied to live state but not to
-        the other `UK_*` instruments, and the two overlap in three words:
-
-        | word | `UK_CCBTRACE` (once per `do_ta`) | `UK_WAITLOG` (per timer tick, last wins) |
-        |---|---|---|
-        | 0x35 | `do_ta` count | live wait-site id (0 outside a wait) |
-        | 0x37 | client RO (bytes) | `EVENT_STATUS` |
-        | 0x38 | **`cmd+0x04` (ta_flags)** | **`EVENT_STATUS2`** |
-        | 0x39 | `cmd+0x58` (ready) | `CLKGATESTATUS` |
-        | 0x3b | — | tick counter |
-
-        `UK_TICKLOG` additionally writes the marker `0x22222222` to 0x37 at
-        its tick site, and `UK_TMRLOG` writes 0x38 as a tick counter.  So the
-        documented "usual flags + `UK_CCBTRACE=1`" (`kick17ccbtrace`,
-        `79bffc34…`) read **`0x00000010`** at 0x38 — exactly `EVENT_STATUS2`'s
-        constant (trap 417) — and that is not the TA flags at all.  One boot was
-        spent before the collision was found by reading the WAIT_LOG block.
-        **Rule: before enabling an instrument, grep every `if <FLAG>:` block in
-        `ukernel.py` for the word it claims, not just `cores/<core>.py` and the
-        live-state constants; the build is valid only when the word has one
-        writer.**  The corrected build (`kick18ccb`, `d4087521…`) is
-        `UK_CCBTRACE` **without** `UK_WAITLOG` and gives a clean 0x38.
-        (Session 81; capture `sgx540-first-render-2026-11-27.txt`.)
-
-423. **A render submission storms IRQ 147 to the kernel's 100 000 limit and the
-        kernel disables the SGX interrupt; the handler cannot clear the OMAP
-        wrapper latch.**  In the `kick18ccb` boot the first render's parameter
-        buffer is allocated at t=37.44 s and at t=37.71 s dmesg prints
-        `irq 147: nobody cared (try booting with the "irqpoll" option)` followed
-        by `Disabling IRQ #147`; `/proc/interrupts` reads **100001** for the
-        line.  At the same time the driver's `status` shows the OCP wrapper
-        `status_2 = 0x00000001`, `enable_set_2 = 1`, while
-        `EVENT_STATUS = 0` and `EVENT_HOST_ENABLE = 0x4000` (SW_EVENT only), so
-        this is **not** the trap-396 TIMER-in-`EVENT_HOST_ENABLE` shape — the
-        core/wrapper is asserting with no event the handler recognises, and
-        `pvrsgx_irq()`'s only wrapper touch is the Intel VDC latch
-        (`vdc_ack`, a no-op on OMAP where `sdev->vdc == NULL`).  Consequences:
-        (a) after the first render in a boot, SGX completion interrupts are
-        **dead**, so a later "job timed out" in that boot is not pure GPU
-        evidence — reboot before a measurement that needs interrupts;
-        (b) the null family still passed *before* the storm (`600 jobs/91 ms`),
-        so this is specific to a render submission (or to the PB/normal render
-        path); (c) the earlier claim that the desktop's black frames were the
-        GPU's is not supported — catacomb holds only `card0` (omapdrm,
-        llvmpipe).
-
-        **INTERMITTENT: measured on two boots, absent on a third.**  The
-        `kick18ccb` and IDXFIFO-override boots each reached `100001` and
-        `Disabling IRQ #147` within ~2.6 s of the first render's
-        `parameter buffer: 0x1022 pages`; but the session-81 bisection boot ran
-        **8 GPU resets with `irq 147: 0`** and no storm, with the same desktop
-        running.  So it is a race (the bad boots also had an eMMC write stall
-        and a `wlcore` recovery nearby, but so did the good one).  Do not
-        assume it: when it does happen, a post-storm timeout is not pure GPU
-        evidence.  (Session 81.)
-
-424. **A render submission CAN wedge the DMM/TILER and take the compositor's
-        scanout with it — the panel alternates between frames and black.**
-        Intermittent: measured on two boots, **absent on a third** (the
-        session-81 bisection boot: 8 GPU resets, 0 `dmm`/pin/plane errors and
-        `irq 147: 0`, panel stable).  It is downstream of a render, not of the
-        desktop.  Measured window (session 81, IDXFIFO boot; `boot+37 s`, where
-        the render's first job is):
-
-        ```
-        [36.37] Buffer I/O error on dev mmcblk1 … lost async page write
-        [37.03] powervr_sgx: parameter buffer: 0x1022 pages      <- render
-        [37.25] dmm 4e000000.dmm: timed out waiting for done      <- TILER
-        [37.30] irq 147: nobody cared … Disabling IRQ #147
-        [37.30] omapdrm omapdrm.0: could not pin: -110
-        [37.47] omapdrm omapdrm.0: Failed to setup plane plane-0
-        … 13 of them through t=78 s
-        ```
-
-        `omap_dmm_tiler.c:438` waits on the PAT engine's completion (its IRQ
-        131 had fired 33 times before this); the completion never comes, so
-        `omap_gem` pinning returns `-ETIMEDOUT` and every subsequent atomic
-        commit fails its plane.  catacomb keeps drawing on llvmpipe but its
-        flips no longer reach the scanout, which is exactly "frames and black
-        fighting".  Consequences **when it happens**: the desktop is not a
-        witness and the panel may stay broken until a reboot.  It is not
-        automatic — one boot in three ran many renders cleanly — so a panel
-        check cannot be used to infer that a render ran, and a healthy panel is
-        no evidence the GPU is fine.  Not the IDXFIFO override (the IRQ storm
-        reproduces with it off; the DMM line was captured on the override
-        boot).  A reboot clears it.  (Session 81; capture
-        `sgx540-first-render-2026-11-27.txt`.)
-
-425. **The VDM stalls inside the STATE_LOAD records — the draw/index path is
-        not the wall, and `IDXFIFO`'s latch is not the index fetch.**  Session
-        81 bisected the stream with environment-gated generator knobs in one
-        frame-tool build (`SGXGEN_NO_STATE`, `SGXGEN_NO_PRIM`, `SGXGEN_NO_CLEAR`,
-        `SGXGEN_NO_DRAW`, plus `SGXGEN_STATE_STUB`/`_540`/`_DEP`), sampling
-        `CLKGATESTATUS`, `TE_SCREEN`, `EVENT_STATUS`, `BIF_FAULT` and
-        `DPM_PAGE_STATUS` mid-hang:
-
-        | stream | `CLKGATESTATUS` | TE | `DPM_PAGE_STATUS` |
-        |---|---|---|---|
-        | baseline | `0x001800f0` | asleep | 0 |
-        | `NO_PRIM` (state only) | `0x001800f0` | asleep | 0 |
-        | `NO_CLEAR` / `NO_DRAW` | `0x001800f0` | asleep | 0 |
-        | **`NO_STATE` (PRIMs only)** | **`0x001800f8`** | **AWAKE (b3)** | 0 |
-        | `STATE_STUB` (HALT program) | `0x001800f0` | asleep | 0 |
-        | `STATE_540` / `STATE_DEP` / both | `0x001800f0` | asleep | 0 |
-
-        * **Removing the PRIMs changes nothing; removing the STATE_LOADs wakes
-          the TE.**  So the VDM stops in the state-load records, before the
-          draw, and b19 (`IDXFIFO`, trap 419) latches even with **no PRIM in
-          the stream** — it is not the draw's index fetch.
-        * **Three real per-core divergences in our state record, none the
-          wall.**  The vendor's own 540 builder (`validate.c:3055-3072`) writes
-          `USEPIPE = (USEPIPE_1 + pipe) << 13` with the pipe rotating 0..3,
-          `PARTITIONS = 1 (b9)`, `SD` b25, `MTE_EMIT` b17, attribute size at
-          b0-7.  Ours writes `0x2000 + counter` (never rotates the pipe and
-          corrupts the attribute-size field), `PARTITIONS = 2 (b10)`, and its
-          copy task word omits `PDSDMADEPENDENCY` (b21, `sgxdefs.h:4045`).
-          Corrected in the `_540`/`_DEP` variants (one at a time and together)
-          — **all still stall identically**.  (`SGX_USE_MINTEMPREGS` is 0 in
-          this DDK, so the second task word is already right; the data-segment
-          size is excluded too — `STATE_SEG4`, a padded 4-row/64-byte segment,
-          alone and combined, also stalls.)
-        * **What is left:** the record's **program code**.  Our
-          `state_block()` PDS program (`tst; bra; doutd; tst; bra; doutd;
-          doutu; halt`, two DOUTDs from DS0 indices 0 and 2) versus the vendor's
-          23-word `pds_mte_state_copy` ([64-byte data segment][code
-          `07030203 87040000 90000004 07070203 17000CE0 070B0305 af000000`],
-          `PDS_MTESTATECOPY_DATA_SEGMENT_SIZE = 64`).  A HALT-only program also
-          stalls, consistent with the record waiting for the copy task to
-          *complete*; the next test is the vendor's own copy program with our
-          DMA source and USE address patched in.  Two USE-program variables
-          were then excluded against the DDK's own `USEGenWriteStateEmitProgram`
-          (`codegen/usegen/usegen.c:592`): passing `ui32EmitSrc1 = n` to the
-          EMITMTE (ours passed `#0`), and dropping the `emit.t3`/`op0xd6` pair
-          (`SGX_FEATURE_VCB` is a 545 feature) — **both stall identically**.
-          **Next: diff our 28-word stream against the DDK's own reference
-          frame builder**, `eurasia/unittests/sgx_render_flip_test/
-          sgx_render_flip_test.c`, which builds a complete known-good stream
-          with the same codegen; stop varying fields one at a time.  (Session
-          81; capture `sgx540-first-render-2026-11-27.txt`,
-          "VDM-STREAM BISECTION".)
-
-426. **The render stall is the MTE state EMIT — `MTE_EMIT` (b17) is the field the
-        VDM waits on, and the state-copy task never delivers the emit.**  The
-        session-81 bisection said "the VDM stops in the STATE_LOAD records"; this
-        names the record's field.  The record that stalls is the **primary** MTE
-        state record (`SD` b25 | `MTE_EMIT` b17 | `USEPIPE_1` | `PARTITIONS`); the
-        record that does **not** stall is the vertex-secondary one (`SECONDARY`
-        b8 | `USEPIPE_ALL`, **no** `MTE_EMIT`) — it survives the session-81
-        `NO_STATE` run, where the TE wakes.  One-variable variants of the primary
-        record's second word, one boot, read mid-hang (t=0.5/1.4 s):
-
-        | variant | `CLKGATESTATUS` | TE (b3) |
-        |---|---|---|
-        | baseline | `0x001800f0` | asleep |
-        | **`MTE_EMIT` b17 cleared** | **`0x001800f8`** | **awake** |
-        | `SD` b25 cleared | `0x001800f0` | asleep |
-        | `USEPIPE_ALL` (7<<13) | `0x001800f0` | asleep |
-
-        Reproduced twice each (`0x001800f0` baseline, `0x001800f8` with b17
-        cleared); `b3` set is the same signature as removing the state loads
-        entirely (trap 425).  **The client stream is now proven against the DDK:**
-        `docs/STATE.md` §2 (24 captures) gives the clear's record as
-        `43040e00 0e022403` — info word `0e022403`, byte-identical to ours — and
-        its program `tst;bra;doutd ds0[0..1]; tst;bra;doutd ds0[2..3]; doutu
-        ds0[4..5]`, exactly our `state_block()`; our `emit.t1` (`a0200600
-        fb2f4000`) equals the vendor's `BuildEMITMTE`, and `f3_20` IS
-        `EMIT_FREEP`.  **Correction:** the earlier "vendor state-emit form"
-        (`MKUSSE_VENDOR_STATE`) dropped `f3_20`/FREEP, so it was *not* a fair
-        test — the emit encoding was already right.  **Excluded by measurement
-        this round:** the state-copy `DOUTD` (`SGXGEN_STATE_NO_DOUTD` still
-        stalls), the USE pipe (`USEPIPE` 0/1/all all stall), and the per-pipe
-        service counters (empty even under `NO_STATE`, so they do not track VDM
-        TA tasks — not evidence either way).  **So the wall is µkernel-side: the
-        state-copy USSE task never emits.**  Remaining suspects: `FIX_HW_BRN_33181`
-        (`IDLETA`/`RESUME_TA`, idle the TA USE core, `usedefs.h:687`), the `do_ta`
-        `cmd+0x14`/`a74` path (trap 429), and the frame tool's two-kick layout.
-        **Do not re-run the record-field variants** (traps 425/416) or the PDS
-        address (trap 427).  (Session 82; report 283 §7; capture
-        `sgx540-first-render-2026-11-27.txt`, "SESSION 82 CONTINUATION".)
-
-427. **The VDM stream's PDS addresses are `PDSExecBase`-relative on the SGX540,
-        and ours were absolute — a real divergence, measured NOT the wall.**  On
-        a core without `SGX_FEATURE_EDM_VERTEX_PDSADDR_FULL_RANGE` (this one) the
-        state-record and index-list base-address fields hold
-        `(program − PDS_EXEC_BASE) >> 4`, `PDS_EXEC_BASE` being the PDS-pixel
-        heap base (`0x0dc00000` here).  The reference builder subtracts
-        `uPDSExecBase` before every such record (`sgx_render_flip_test.c:2488`
-        state, `:3142` terminate, `:3017`/`:3064` index list) and so does the
-        GLES2 client (`validate.c:387-388`, `:3062-3063`); the clone's own
-        `docs/UAPI.md:638` states the rule.  Our generator already subtracted it
-        for the pixel PDS words *inside* the state block (`pds_word()` writes
-        `(addr − heap_base[H_PDSPIXEL]) >> 4`) but wrote the record headers
-        (`0x40000000 | addr>>4`) absolutely — an internal inconsistency.
-        **Emitting the relative form everywhere changed the stream exactly as
-        predicted** (state word0 `40e80120` → `400c0120`, resolving to the same
-        `0x0e801200` program) **and left the timeout signature and mid-hang
-        state field-for-field identical** (`CLKGATESTATUS 0x001800f0`, TE asleep,
-        `DPM_PAGE_STATUS 0`, `0/1`).  Per DECISIONS §117 the production stream
-        stays absolute; `SGXGEN_REL_PDS=1` opts in.  Also corrected: session 81's
-        "`USEPIPE = (USEPIPE_1 + pipe) << 13`" is a double shift —
-        `EURASIA_TAPDSSTATE_USEPIPE_1` is already `1<<13`, and both the reference
-        (`:2521`) and the client (`validate.c:3067`) write `(USEPIPE_1 + pipe)` =
-        `0x2000|pipe`, which our production `counter + 0x2000` already matched.
-        (Session 82; report 283.  Restored to its place in the list at the
-        session-83 wrap-up: an earlier edit had lost this item's header and left
-        its body under a duplicate `## 3.` heading.)
-
-428. **Two real SGX540 init/config bugs, both fixed to the vendor's value, and
-        neither moves the render stall.**  (a) **`EUR_CR_USE_CTRL` (0x0a00) was
-        never written on the 540** — `srvinit` writes it on *every* core as
-        `(31<<INSTLIMIT)|REGBOUND = 0x7c000` (`sgxinit.c:4124`); the SGX545 init
-        had `{0xa00,0x7c000}`, the SGX540's did not.  Added; live `0x0007c000`.
-        (b) **`DMS_CTRL`'s EDM task count was 63 and must be 32.**  `sgxerrata.h`
-        defines `FIX_HW_BRN_23632` **only** in the SGX530 (revs 110-125) and
-        SGX531 blocks — **not** the SGX540 — so the "at least 33 EDM tasks" bump
-        never applies and `0x00208200` (32/32/32) is correct (`ddk18-facts.md`
-        §3).  Trap 401 had assumed rev 120 has BRN-23632; wrong.  Corrected in
-        `pvrsgx_fw.c`; live `0x00208200`.  Each was one module build + reboot;
-        the stall signature stayed `CLKGATESTATUS 0x001800f0`, TE asleep, `0/1`.
-        Also: the SGX545's other init regs (`0x818/0x810/0x814/0x4e8/0x800/0xaac/
-        0xa78/0xa7c/0xa80`) are **not named in the 540 header** — do not copy
-        them; only `USE_CTRL` was a real omission.  (Session 82; modules
-        `6ca3b4bf…` and `92e14ad4…`.)
-
-429. **SETTLED (session 83): the `cmd+0x14 → 0xa74` RMW DOES land — but `0xa74`'s
-        b27-31 is `MAX_NUM_VERTEX_PARTITIONS`, a partition COUNT, not TA flags.**
-        Session 82 read this as "the RMW does not land the TA field in
-        `DMS_CTRL`" and left the mechanism open.  The answer: `0xa74` b27-31 on the
-        SGX540 is `MAX_NUM_VERTEX_PARTITIONS` (`MASK 0x0E000000`, `SHIFT 25` —
-        three bits, so b27 is already **outside** the field), and the microkernel
-        writes it from the command's `ui32NumVertexPartitions`
-        (`ta.asm:3507-3548`), a per-core default derived by the vendor's client as
-        `SGX_DEFAULT_MAX_NUM_VERTEX_PARTITIONS << shift` (`sgxkick_client.c:1024`).
-        Our `TA_CTL = 0x50000000` is `10 << 27`, the **SGX545's** value at its
-        shift 27, so on the SGX540 it evaluates to **0** and the field reads what
-        srvinit left (0).  That is why nothing appeared to land.  Fixed per core
-        in trap 431: the live command now carries `0x08000000` (`4 << 25`).
-        **Do not re-open this as a µkernel bug.**  (Session 83; headers
-        `sgx{540,545}defs.h`; `ta.asm`, `sgxkick_client.c`; capture "SESSION 83".)
-
-430. **A GPU-side marker is only evidence once its store path is validated on the
-        core — and on this stack every client task that could validate it is
-        downstream of the same stall.**  Session 83 built HANDOFF-83 §0b step 1
-        (a fixed word written to client memory as the state-emit task's first
-        instruction) and every marker read 0 — **including four controls** (the
-        clear's vertex task, the pixel-event ptoff task, and a `sa0`-base store in
-        the vertex-secondary task).  Per DECISIONS §113 a zero from an
-        uncontrolled instrument is not evidence, so the marker did not answer the
-        question.  The measured reason: the vertex pipe services **nothing** on
-        this stack — `USE0_SERV_VERTEX`/`USE1_SERV_VERTEX`/`USE0_SERV_PIXEL` read
-        `0x00010000` (EMPTY) at idle, 1.0 s into the stall, and after — and the
-        state-copy task runs on the vertex heap.  The one pipe that services tasks
-        (`USE0_SERV_EVENT`, ~40/s) is the **microkernel's** event handler; the
-        client pixel-event program is dispatched per 3D tile, which never starts.
-        **So "a GPU task ran" cannot be shown from the client side in a stalling
-        frame**, and the marker needs one of: a vertex-heap client task that
-        provably completes, a microkernel-side store (validates the readback path
-        only), or a driver debugfs read of the BO from the GPU side.
-        Also settled here, as instrument rules: `st.a.d base,#0` writes `base+4`
-        (ISA.md:1485); a `limm` patch must be a read-modify-write (the naive
-        rewrite drops `skipinv`); a shmem BO mapped by `drm_gem_shmem_object_mmap`
-        is **cacheable** (`map_wc` unset), so a GPU store is invisible to a plain
-        load after a `memset` — clean+invalidate first; and the DOUTU word-0 temp
-        count must be nonzero for a program that uses `r` registers
-        (PDS.md:301-305).  The HANDOFF premise "point `sa0` at a known client BO"
-        is wrong: kind-3 DMA lands in `pa`, and `sa0` is the vertex-secondary
-        block's self-address.  **Production is unchanged** (the marker is behind
-        `SGXGEN_STATE_MARK` and every production program is byte-identical).
-        (Session 83; trap 426's question stays open; capture "SESSION 83".)
-
-431. **`EUR_CR_DMS_CTRL`'s `MAX_NUM_VERTEX_PARTITIONS` is per-core and the port sent
-        the SGX545's value to the SGX540 — so the SGX540 had ZERO vertex
-        partitions, and the render's failure changed from a timeout to a specific
-        write fault when it was fixed.**  The field moves per core:
-        `sgx545defs.h` MASK `0xF8000000`/SHIFT 27 (5 bits), `sgx540defs.h` MASK
-        `0x0E000000`/SHIFT 25 (3 bits), `sgx543defs.h` shift 26, `sgx535defs.h`
-        shift 25.  The single `#define TA_CTL 0x50000000` is `10 << 27`, the
-        SGX545's default (`SGX_DEFAULT_MAX_NUM_VERTEX_PARTITIONS 10`,
-        `sgxinfo_client.h`), and on the SGX540
-        `0x50000000 & 0x0E000000 == 0` — **zero vertex partitions** — while the
-        microkernel copies the command's control words into that field at every TA
-        (`ta.asm:3507-3548`).  The vendor's client derives it per core,
-        `SGX_DEFAULT_MAX_NUM_VERTEX_PARTITIONS << shift`
-        (`sgxkick_client.c:1024`), = `4 << 25 = 0x08000000` for the SGX540.
-        **The pixel half was missing as well:** the microkernel ORs
-        `HWRENDERDETAILS.ui32NumPixelPartitions` (+0x6c) into `DMS_CTRL` at the 3D
-        (`3d.asm:2914-2920`) and SPM (`spm.asm:2692-2698`); our render-details
-        struct kept +0x6c inside a private pad, so the 3D got 0 as well (SGX540
-        default `6 << 22`).  Both are now per-core fields on
-        `struct pvrsgx_cmd_core` (`.ta_ctl`, `.pixel_partitions`), the render
-        details carry the value with a `static_assert(… == 0x6c)`, the SGX545's
-        bytes are unchanged, and KUnit asserts each fits its core's mask.
-        **Measured effect:** the live command now reads cmd+0x14/+0x18 =
-        `08000000`, and the render's failure moved from
-        `job timed out (… events 0x0/0x10)` to, reproducibly 3/3,
-        `job page fault at 0x00401000 (BIF status 0x0000e000, requestor 0x2000,
-        write)`.  `0xe000` = FAULT | `PF_N_RW` (a **write**) | `FLUSH_COMPLETE`.
-        `0x00401000` is 4 MiB + 4 KiB, **inside the general heap**
-        `[0x00001000, 0x04400000)` (`pvrsgx_core.c:283`) and merely *unallocated*
-        — a correction: the first reading of it as "in no VM heap" was wrong.  The
-        frame still does not render (`0/1 frames right`), so this is not the fix.
-        (Session 83; vendor DDK 1.8; capture "SESSION 83 CONTINUATION".)
-
-432. **The post-DMS_CTRL page fault is a SIDE EFFECT, not the render wall — a block
-        writes ~4 MiB into an unallocated general-heap address — and mapping the
-        range removes it and restores the session-82 timeout.**  Diagnosed in one
-        clean boot with a new tool knob (`SGXGEN_MAP_AT` / `SGXGEN_MAP_SIZE`,
-        general heap only, `/tmp/frame-mapto` `775889e7…`):
-
-        | mapping | result |
-        |---|---|
-        | none | page fault `0x00401000`, requestor `0x2000`, status `0xe000`, write |
-        | 4 KiB at `0x401000` | fault **moves** to `0x0001f000`, requestor `0x0002`, status `0xc002`, write |
-        | 1 MiB / 4 MiB at `0x400000` | **no fault**; `job timed out (… events 0x20000000/0x00000010)` |
-
-        So (a) the writer **walks forward** through the general heap rather than
-        aiming at one wrong constant, and (b) with its range present it writes
-        successfully and the job fails with **exactly the session-79 timeout** —
-        the render wall is unchanged and this fault sits on top of it.  Facts that
-        constrain the writer: it runs **with the client PD loaded**
-        (`DIR_LIST_BASE0 0x8cf3e000` vs kernel PD `0x86599000` in the driver's own
-        fault message, so the address is not mapped in *that* PD); the
-        `*_REQ_BASE` set does not name it (`TA_REQ_BASE 0x08800000` = the 3D params
-        heap base, `3D_REQ_BASE 0`, `ZLS_REQ_BASE 0`, `MEM_REQ_STAT 0`); and the
-        requestor field is a **mask** (`FAULT_REQ_MASK 0x3FFF`) whose per-bit names
-        the 1.8 headers do not give.  It is a real
-        out-of-allocation write (a memory-safety defect on real hardware) but
-        **not** the render blocker.  **Next:** bound the high-water mark by
-        mapping growing ranges and matching the size where it stops against the
-        client-side sizes we hand the GPU (`pages`, `tail_pointers_size`,
-        `mt_bytes`, `MTRegionArraySize`, region sizes, strides).  **A degraded GPU
-        (`resets` high) gives false "still faults" readings** — one such reading
-        (eighth-part of the capture) was wrong and is corrected there.
-        (Session 83; capture "SESSION 83" eighth/ninth parts.)
-
-433. **The page fault's writer is BOUNDED: it writes a fixed 5 pages (20 KiB) at
-        general-heap base + 4 MiB, and the footprint does NOT track the client —
-        so trap 432's candidate list (`pages`, `tail_pointers_size`, `mt_bytes`,
-        `MTRegionArraySize`, region sizes, strides) is ruled out.**  Session 84
-        ran HANDOFF-84 §0b after first fixing the instrument it handed over.
-
-        **The handed-over instrument could not answer the question.**  Session 83's
-        `SGXGEN_MAP_AT`/`SGXGEN_MAP_SIZE` did not add coverage: `bo_alloc`
-        **relocated the tool's own next general allocation** to the chosen
-        address, changing two things at once (mapping the target *and* unmapping
-        the baseline region), and because it only ever grows the allocation, the
-        prescribed sizes `0x1000`/`0x10000`/`0x40000` all produced the identical
-        configuration (the first general allocation is the 256 KiB `gen` ring).
-        Three of the five prescribed sweep points were duplicates.  Measured with
-        `-n 0` (setup only, no render), so no boot was spent finding it.  Fixed as
-        `map_extra_range()`: a separate range is bound at the chosen address and
-        the bump allocator steps over it, so the layout stays the baseline's
-        (verified case by case), and the tool announces
-        `sgxgen: cover <addr> +<len>`.
-
-        **Measured, three clean boots (`resets 0`), coverage at `0x400000`:**
-
-        | coverage | result |
-        |---|---|
-        | none | page fault `0x00401000`, requestor `0x2000`, status `0xe000`, write |
-        | 4 KiB / 8 KiB / 16 KiB | fault at the range **top**: `0x00402000` / `0x00404000` / `0x00405000` |
-        | 20 KiB | fault `0x00405000` |
-        | 24 KiB and above | **no fault** — `job timed out (… events 0x20000000/0x00000010)` |
-
-        So the writer covers `[0x401000, 0x406000)` = **5 pages at general-heap
-        base (`0x1000`) + 4 MiB**, and it is a **sequential forward** write (the
-        fault lands at the top of whatever is mapped; mapping `0x401000` alone
-        still faults at `0x402000`).
-
-        **The footprint is invariant to the client** — the new result.  With the
-        coverage held at 4 KiB, each of these was varied alone and the fault
-        stayed `0x00401000`: surface `64x64`, `256x256`, `512x512`; `-k 1` and
-        `-k 2`; `SGXGEN_NO_PRIM`; `SGXGEN_NO_DRAW`.  Every client size that scales
-        with those changes, so none of them is the base.  `SGXGEN_NO_STATE` alone
-        moves the write to **`0x0dc00000` = `PDS_EXEC_BASE` exactly**, so the base
-        is chosen from two field classes depending on the stream and the defect is
-        in the **offset**.
-
-        **Two things excluded on the way.**  The tool's VDM ring is `0x5000` — the
-        same 20 KiB — and doubling it to `0x8000` did **not** move the boundary
-        (coincidence, reverted and proven).  The live microkernel image
-        (`/tmp/k18.bin`) contains the word `0x00400000` three times as *data*
-        (`0x2f8`, `0x508`, `0x540`); a `limm` packs its immediate inside one
-        instruction word (`ISA.md:1604`), so decoding every instruction for
-        `imm == 0x400000` finds **none** — the 4 MiB is computed at run time, not
-        carried as a literal.
-
-        **Session 83's second fault (`0x0001f000`, requestor `0x0002`) does not
-        reproduce** with the corrected knob: it was the relocating instrument's
-        unmapped baseline ring, not a second writer.  Trap 432's "two different
-        blocks write into the heap" reading is withdrawn.
-
-        **A degraded GPU is not a witness** (trap 423/424 class): after ~15 resets
-        the sweep began returning empty messages; every number above is from a
-        boot with `resets 0`.  (Session 84; capture "SESSION 84"; tool
-        `/tmp/frame-mapto2` `f6b5c81a…`.)
-
-434. **The page fault ENDS the job in ~0.07 s — it has been masking the 2 s wall,
-        not replacing it — and the writer deposits no data when it succeeds.**
-        Two results from the session-84 continuation, both with instrument defects
-        found and fixed on the way.
-
-        **The timing.**  With `/proc/uptime` as the clock (the device's BusyBox
-        `date` has no `%N`, and my first attempt with it reported "0 ms" for
-        every run):
-
-        | coverage at `0x400000` | elapsed | result |
-        |---|---|---|
-        | 4 KiB (fault not cleared) | **0.07 s** | `job page fault at 0x00401000` |
-        | 24 KiB (fault cleared) | **2.05 s** | `job timed out (… events 0x20000000/0x00000010)` |
-
-        So the fault terminates the job almost at once (BIF raises it, the driver
-        resets) and the session-79 2 s timeout only appears underneath it.  **A
-        mid-hang measurement must clear the fault first**, or it samples a window
-        28× shorter than it believes.  This also explains why sessions 79–82 saw
-        only a silent timeout: the fault was not absent, it was unreachable (the
-        DMS_CTRL fix, trap 431, is what first got the job far enough to fault).
-
-        **The write deposits nothing.**  The coverage range is now read back
-        (`sgx_cover_map()`, pre-filled with `0xA5A5A5A5`): with the fault cleared
-        — i.e. the configuration where the writer SUCCEEDS — it reads **16384
-        dwords, 16384 untouched, 0 zeroed, 0 foreign**.  Per trap 430 that is not
-        yet evidence (no validated GPU store into a client BO exists on this
-        stack), but it is *directional*: the access deposits no data even when it
-        succeeds, which is the shape of a **page-table walk** (a PDE/PTE read or
-        an invalidate), not a mis-addressed data store.
-
-        **Two readback defects, each of which would have lied.**  (a) The pre-fill
-        must be flushed to DRAM *before* the GPU runs: glibc's `__clear_cache` on
-        ARM is `cacheflush(2)`, which **cleans** as well as invalidates, so a
-        read-time clean wrote the still-dirty pattern back over the GPU's data and
-        the first runs read all-zeros.  (b) A zeroed range cannot distinguish
-        "wrote zeros" from "never wrote", hence the fill pattern and the
-        untouched/zeroed/foreign split.
-
-        **Retracted in this session: "mapping `0x1000` makes the render done".**
-        One run printed `frame 0: render done` with `elapsed 0.04 s` and
-        `firmware running: 0` right after — that is the fence returning with the
-        firmware momentarily down (the trap-388/389 class), not a render.  On a
-        clean boot the same mapping gives the identical fault (0.05 s,
-        `0x00401000`), so nothing from that run stands.
-
-        **`BIF_FAULT`'s SB field names nothing either** (one module build,
-        reverted): `sb 0x00` — the sub-block selector below the requesting master
-        (b4-8, `sgx540defs.h:2828`) is zero, so it does not narrow requestor
-        bit 13.  Module `154bc398…`, revert `.pre-sb` `96368b07…`.
-
-        **`FIX_HW_BRN_31620` is checked and NOT implicated.**  It is in the 540
-        rev-120 block ("workaround in services"), our driver implements none of
-        it, and its constants match the fault's arithmetic exactly — a 4 MiB
-        page-table range (`BRN31620_PT_ADDRESS_RANGE_SHIFT 22`), a dummy page at
-        **offset `0x1000` in every directory** (PDE 0/PTE 1), and `0x401000` is
-        PDE 1/PTE 1.  But mapping `0x1000` does not move the fault, and covering
-        the faulting page yields a walk that deposits nothing.  So it stays
-        **unimplemented and unfalsified** — a candidate for the MMU writer, not
-        the cause.  (Session 84; capture "SESSION 84 CONTINUATION"; tool
-        `/tmp/frame-cover` `756ffd30…`.)
-
-435. **The faulting walk is STRUCTURALLY SOUND: the GPU walks to a VALID page
-        table and an EMPTY entry — so this is a well-formed translation to a page
-        the client never allocated, exactly `heap_base + 4 MiB + 1 page`.**  The
-        instrument already existed and had never been read: `pvrsgx_dump.c`'s
-        `dump_bif()` calls `dump_lookup("job's", bad->ctx->vm->mmu, addr)`, which
-        translates the faulting address **in the client directory** and prints
-        both PDE and PTE.  It rides the **devcoredump**
-        (`CONFIG_DEV_COREDUMP=y`), so `/sys/class/devcoredump/devcdN/data` holds
-        it.  Two one-variable boots:
-
-        | configuration | `job's` directory |
-        |---|---|
-        | baseline (nothing mapped at `0x401000`; PDE index 1 never created) | `pde 0x00000000 pte 0x00000000` |
-        | `0x400000` covered (a table exists at PDE 1, one page at PTE 0) | **`pde 0x8ae68001`** `pte 0x00000000` |
-
-        **Baseline: there is no page table at all for that 4 MiB block** —
-        `pde 0x00000000` in the client *and* the firmware directory.  So session
-        83's "inside the general heap, merely unallocated" was **too generous**:
-        the heap's *range* is declared in the layout
-        (`general = [0x1000, 0x04400000)`) but no table exists inside it.  The GPU
-        faults on the **walk**, not on a page.
-
-        **With a table present the PDE is valid (`0x8ae68001` = address |
-        4K page size | VALID) and the PTE is still empty.**  So the walk is
-        **structurally sound**: not a corrupt directory, not a wild pointer — a
-        correct table lookup that finds an unmapped page.  The access is a
-        legitimate translation to an address the client never allocated.
-
-        **The arithmetic is exact:** `0x401000` = general-heap base (`0x1000`) +
-        **4 MiB + 1 page**, and 4 MiB is precisely **one full page table**
-        (1024 × 4 KiB).  Two shapes fit and are now separable: (1) an address
-        computed from a 4 MiB-quantised base (something treating a PT *range
-        shift* of 22 as an address shift), or (2) a size used as an address where
-        the size is ~4 MiB.  Both are the trap-431/§124 class — a value used with
-        the wrong meaning — one level down, in the addressing rather than a
-        register field.
-
-        **Not the colour buffer.**  The 256×256 frame's general allocations are
-        all in PDE 0 (`gen 0x2000`, `vdm 0x42000`, colour `0x47000`), so the fault
-        is 4 MiB past the heap base rather than the colour buffer through a bad
-        base.
-
-        **`type 1` in the dump is the read/write bit, not a fault class** — both
-        cores set `bif_int_stat_fault_type = BIT(14)` and the 540 header defines
-        no separate fault-type field, so `type 1` = write.
-
-        **Instrument note (cost me a boot):** this kernel has **no `dismiss`
-        node**, the dump node is **consumed by the read**, and
-        `/sys/class/devcoredump/disabled` is a **one-way global kill switch** —
-        do not write to it; a reboot restores it.  Take one fault per fresh boot
-        and read the dump in the same pass.  (Session 84; capture "SESSION 84
-        THIRD PART".)
-
-
-436. **The 4 MiB the fault walks to is NOT in the TA command, the client sizes, the
-        microkernel source or any driver-read register — every TA address field is
-        sane.**  Checked after trap 435 left "address computed from a 4 MiB
-        quantity" as the hypothesis.  The live TA command does contain
-        `0x00400000`, so it was mapped word by word against `TA_TE`:
-
-        | register | command word | value | verdict |
-        |---|---|---|---|
-        | `0x218` `TE_PSG` | `cmd[0x24c]` | `0x00400000` | `BIT(22)` = `COMPLETEONTERMINATE`, a **flag** |
-        | `0x21c` `TE_PSGREGION_BASE` | `cmd[0x258]` | `0x0f025000` | 64-byte aligned, in its heap |
-        | `0x220` `TE_TPC_BASE` | `cmd[0x25c]` | `0x0f025050` | 64-byte aligned, in its heap |
-        | `0xc90` `BIF_TA_REQ_BASE` | `cmd[0x274]` | `0x08800000` | 1 MiB aligned, correct |
-
-        So every **address** the command programs is correct and the one 4 MiB-shaped
-        word is a documented bitfield.  Greps also find **no** `0x400000`, no
-        `<< 22`/`>> 22` and no 4 MiB constant in `ukernel/` (any core file) or in
-        the client generator's address paths.  The 4 MiB is therefore computed at
-        run time from a base — which is why the next step is a µkernel trace of
-        what feeds the walk, not another field check.
-
-        **Also noted (not the defect, but the same class):** the vendor's TA does
-        not *write* `TE_PSG` from the command — it **reads the register and ORs
-        into it** (`ta.asm:4346-4352`: `ldr r4, #EUR_CR_TE_PSG >> 2`, `or …`
-        `ENABLE_CONTEXT_STATE_RESTORE`, `str`).  Our port writes the command word
-        instead.  The value happens to be benign here, but it is a second place
-        where a hardware read-modify-write was replaced by a constant write —
-        check that pattern for other registers before trusting any of them.
-        (Session 84; capture "SESSION 84 FOURTH PART".)
-
-437. **The TA command's addresses are ALL well-formed; the faulting value is computed
-        inside the microkernel.**  Completed the field-by-field convention audit
-        against the vendor's *client* builder
-        (`eurasia/services4/srvclient/devices/sgx/sgxkick_client.c` — `srvclient`,
-        not `srvinit`).  Matches, so do not re-derive: `aui32SpecObject[0..2]` ->
-        our `bg_pds[0..2]` is a **straight copy** (:2481-2483) and ours are proper
-        `pds_word()` encodings; `ui32NumPixelPartitions` is a shifted **count**
-        (:896-913) and our `6<<22`/`31<<22` is right; `ui32TEState[]` is zeroed by
-        the client (:2101); `sHWRTDataDevAddr` is `base + offsetof + sel*size`
-        (:2092-2096), a finished device address, and our `rt_data`/`rt_data_entry`
-        are that shape.
-
-        The live TA command, every address well-formed:
-
-        | field | value |
-        |---|---|
-        | `TE_PSG` (0x24c) | `0x00400000` = `BIT(22)` `COMPLETEONTERMINATE`, a **flag** |
-        | `TE_PSGREGION_BASE` / `TE_TPC_BASE` | `0x0f025000` / `0x0f025050`, 64-byte aligned |
-        | `BIF_TA_REQ_BASE` | `0x08800000`, 1 MiB aligned |
-        | `render_details` / `rt_deps` / `rt_data` / `rt_data_entry` | `0x0f02c000` / `0x0f02f000` / `0x0f025000` / `0x0f025050` |
-        | `pb_desc` / `vdm_base` | `0x0f010000` / `0x0004205c` |
-
-        So nothing the command carries can produce an address at the general
-        heap's base; the bad value is computed **inside the µkernel** from values
-        it loads.  **Next, in this order:** (1) read `BIF_CTRL` b8-15
-        (`MMU_BYPASS_*`) mid-hang — a set bypass bit means it is not a walk at all,
-        and that would moot the arithmetic reasoning in one boot; (2) diff our
-        µkernel's TA/3D address arithmetic against `ta.asm`/`3d.asm` for
-        `sTARenderDetails`, `sTARTData`, `uRTDataEntry` and the
-        `sBGObjBaseDevAddr` **write** path (`3d.asm:3335-3341` writes three words
-        *through* a client-supplied address — the one place a wrong base lands
-        exactly like this fault).
-
-        **A caution recorded with it:** the "unique arithmetic fit"
-        (`0x401000 = 0x1000 + ((ta_data_base − pb_base) >> 4)`) is the difference
-        of two **fixed heap bases** — an identity any fixed layout satisfies, not a
-        value any pointer arithmetic produced.  It is a hypothesis generator, not a
-        result.  Its falsifiable prediction is that the fault moves if `pb_base`
-        moves (predict `0x003f1000` for `pb_base 0x08900000`); if it does not, the
-        line closes.  (Session 84; capture "SESSION 84" fifth/seventh parts.)
-
-438. **MMU bypass is EXCLUDED by measurement — the walk really is a walk — and a
-        latent "device address dereferenced as a pointer" defect sits in the
-        bgblock path (not this fault).**
-
-        **(a) Bypass excluded.**  `BIF_CTRL` (0x0c00) is already in the `status`
-        dump, so this cost no code change.  Sampled mid-hang with the fault
-        cleared (the job then runs its full 2 s and the BIF is genuinely
-        translating): `BIF_CTRL = 0x00000000` at idle, at 0.5 s, at 1.3 s and
-        after; `BIF_INT_STAT 0x00008000` (`FLUSH_COMPLETE` only); `BIF_FAULT 0`.
-        **Not one `MMU_BYPASS_{CACHE,VDM,TE,PBE,TSPP,ISP,USE}` bit (b8-15) is
-        set**, so every block goes through the MMU, trap 435's walk is a genuine
-        page-table walk, and the bypass hypothesis is closed by measurement.
-
-        **(b) A latent defect, not the cause.**  The vendor's 3D writes three
-        words from `aui32SpecObject` in the branch our core takes —
-        `SGX_FEATURE_RENDER_TARGET_ARRAYS` is **not** set for the SGX540 — as
-        `stad.f3` straight from the render details (`3d.asm:3321-3342`).  Our
-        µkernel computes the third word *through an address*:
-
-        ```
-        r6 = *(rd+0x114)   /* bg_pds_word: a DEVICE ADDRESS (0x0f02e000 live) */
-        r7 = *(rd+0x108)   /* inside pad_108[2] — the driver NEVER writes it, so 0 */
-        r6 = r6 + 4*r7
-        r6 = *(r6)         /* DEREFERENCE it */
-        bgblock[2] = r6
-        ```
-
-        Live values confirm the field map (`rd+0x110` = `word8` `0x0f02d000`,
-        `rd+0x114` = `bg_pds_word` `0x0f02e000`), so today the dereference lands on
-        `rd_w4`'s well-formed PDS word **by accident, because `pad_108` is zero**.
-        **It is not this fault** (the value it yields is sane) — but it reads an
-        uninitialised field as an index and treats a device address as a pointer.
-        Fix deliberately with one variable, outside a bisect: either write `0x108`
-        or take the third word from the struct as the vendor does.
-
-        **What is left:** with bypass excluded, the command clean (trap 437), the
-        client structures well-formed and the arithmetic identity withdrawn, the
-        remaining class is the µkernel computing an address from a value it loads.
-        The `sBGObjBaseDevAddr` write is still the best-shaped candidate — the one
-        place the µkernel writes *through* a client-supplied address — but its
-        base comes from an **RT-entry** word (`*(rtentry+0x10)`), not the render
-        details, so confirm that word's provenance next.
-        (Session 84; capture "SESSION 84 EIGHTH PART".)
-
-439. **`bg_block`'s provenance is CORRECT (and a parse error of mine is recorded);
-        the device-address-as-pointer in trap 438(b) is the only code defect left
-        in that path.**  Checked because the µkernel writes through `bg_block`.
-        Live RT data, parsed by word index:
-
-        ```
-        entry 0 @ rtdata+0x18:  hw_render_ctx 0e410000
-                                mt_units 2   mt_bytes 0x180
-                                bg_block 09863000   <- 3DPARAMS, correct
-                                ta_data 0c804000/0c801000/0c802000
-                                tail_pointers 0c800000 size 0x400 num_rts 1
-        ```
-
-        `PVRSGX_KRANGE_3DPARAMS` with a VM lands in the VM's own `drm_mm`
-        (`pvrsgx_vm.c:434`, base `params_3d.base = 0x08800000`), and `09863000` is
-        inside it, so the allocation is where the code says.  Our µkernel reads it
-        as `*(rtentry+0x10)`, which matches `struct pvrsgx_fw_rt_entry`
-        (`sizeof == 0x38`).
-
-        **A parse error of mine, recorded so it is not rediscovered as a finding:**
-        I first read `bg_block` as `0x0f026000` and concluded the heap was wrong.
-        That was mine — I indexed the dump's `words[]` with a **byte** offset
-        (`0x18 + 0x38*e`) instead of dividing by 4, so I read `entry_word` and
-        called it `bg_block`.  `0x0f026000` is `entry_word` and belongs in
-        kernel_data.  Second indexing slip this session; the rule is trap 116's —
-        **parse every dump by word index and divide the byte offset by four.**
-
-        **So every input to the bg-object write is confirmed correct**: `bg_block`
-        is a valid 3DPARAMS address in the client PD, `cmd+0x08/+0x0c` are proper
-        PDS words, `rd+0x114` is a valid device address, and the PB descriptor is
-        read from `command+0x24` (`0f010000` live, valid).  That *weakens* the
-        write path as the fault's source and leaves the field-by-field `ldad`-site
-        diff (below) as the next step.  Trap 438(b)'s defect — reading
-        `rd+0x108` (an unwritten pad) as an index and dereferencing a device
-        address — still stands and is still not this fault.
-
-        (Session 84; capture "SESSION 84" eighth/ninth parts.)
-
-440. **The `ldad`-site diff over the TA/3D path finds NO mixed-up field: the three PB
-        descriptors are legitimately zero, the context's PB descriptor is
-        populated, and the page directory resolves through `pdtable`.**
-        Completed the reading task trap 439 set (no boot, no build).
-
-        * **The three PB descriptors** (`sTAHWPBDesc`, `s3DHWPBDesc`,
-          `sHostHWPBDesc`, consecutive in `SGXMK_TA3D_CTL` — "KEEP THESE 3
-          VARIABLES TOGETHER FOR UKERNEL BLOCK LOAD"): `sgx_init.use.asm:1126-1127`
-          **zeroes the first two at init**, so 0 is the vendor's own "no PB" state.
-          Our control block has them at zero too (live `ta3dctl` =
-          `0f003000 0f003100 0f002000 0 0 0 0 …`) — **not a divergence**.
-          `ta.asm:604-620` compares TA/3D PBs to decide whether to idle the 3D
-          core; `3d.asm:2554-2590` is the 3D start's PB store/load/copy logic.
-        * **The render context's `sHWPBDescDevVAddr`**: live `hwctx @ 0x0e410000`
-          has `+0x18 pb_desc = 0f010000`, the same value the TA command carries at
-          `cmd+0x24`, and `+0x00 flags = 0x21` (VALID|OWN_PB).  The vendor's field
-          order differs (our struct is a flat reconstruction) but the **value** is
-          right — and copying vendor byte offsets into our structs is already
-          forbidden (trap 431's companion note).
-        * **`page_dir = 1` is a pdtable SLOT**, resolved by `pd_load()` through the
-          r14 patch (`ukernel.py:395-403`); session 83's sixth part already
-          measured it working (`DIR_LIST_BASE0` held the real client PD mid-TA).
-
-        So the reading route is exhausted for this question: the next step is a
-        **measurement** — a `UK_CCBTRACE`-style build that stores the address the
-        TA computes just before its first `stad`, read mid-hang (one word, one
-        instrument, trap 422).  (Session 84; capture "SESSION 84 TENTH PART".)
-
-441. **0x400000 is a STRUCTURAL constant of this core's heap layout, so arithmetic
-        "fits" are worthless here — and the reading route for "which field is
-        wrong" is now exhausted.**  Three heaps are exactly 4 MiB
-        (`sync` 0x0d800000–0x0dc00000, `kernel_code` 0x0e400000–0x0e800000,
-        `kernel_data` 0x0f000000–0x0f400000) and several base pairs differ by
-        exactly 4 MiB (`pds_pixel − sync`, `pds_vertex − kernel_code`,
-        `usse_pixel − kernel_data`, `ta_data − params_3d`, …).  So any
-        `(a − b) >> 4` or `size << 12` over these heaps yields `0x400000` for many
-        choices, and the general heap's base (`0x1000`) then makes it `0x401000`.
-        **Do not treat a matching number as a mechanism** — this session produced
-        four that matched (the fault address, the 20 KiB, the VDM ring's `0x5000`,
-        and `ta_data − params_3d`); three dissolved and the fourth is this.
-
-        Re-confirmed `tailptr_bytes` is excluded **twice over**: it is
-        `0x100`/`0x400`/`0x1000` for 64²/256²/512² and `× 4096` gives
-        `0x100000`/`0x400000`/`0x1000000`, so it does produce `0x400000` at
-        256×256 — but the fault did **not** move across those sizes (the
-        invariance test).
-
-        **Exhausted by reading** (all this session): the TA command is clean
-        (437), the client structures well-formed, MMU bypass excluded (438), the
-        PB descriptors and page-directory resolution match the vendor (440), and
-        the arithmetic is meaningless (this trap).  **The next step must be a
-        measurement** — a `UK_CCBTRACE`-style build storing the address the TA
-        computes immediately before its first `stad`, read mid-hang (one word, one
-        instrument, trap 422): the same shape that settled LASTKICK in session 81.
-        (Session 84; capture "SESSION 84" eleventh part.)
-
-442. **A ctlblk store instrument whose POSITIVE CONTROL also reads 0 has not been
-        validated — and mine read 0 four times.  The `st.a.d` offset question is
-        open and blocks every ctlblk-store instrument.**  Built the measurement
-        trap 441 asked for (`UK_ADDRLOG`, `UK_STAGELOG`), verified it statically,
-        proved the production image byte-identical, and could not make it write.
-
-        Statically it is right: `UK_ADDRLOG=1 UK_ADDRLOG_REG=<hex>` records the
-        value just written to a chosen config register (word 0x3d = the register,
-        0x3e = the value), and the disassembly shows `limm r5, #540`,
-        `st.a.d r17, #61`, `st.a.d r17, #62` with r4 holding the value.  Production
-        is untouched — rebuilding kick18ccb's exact recipe gives
-        `d4087521803889e860e6eccf1cb3c995`, bit-for-bit the deployed image — and
-        the SGX545 golden (`83b5b0a7…`) and `test_emu.py` both pass with the flags
-        on.  Both flags are default off.
-
-        **Every deployed build read 0** at 0x3d/0x3e: `addr21c`, `addr618`,
-        `stage1`, `stage2`, `stage5`.  **And so did the positive control** —
-        `stage3` stamped 100 at the `kick` entry, which demonstrably executes (it
-        reads the CCB; the TA is kicked; the render faults).  Word 0x37 =
-        `0x22222222`, the existing UK_TICKLOG marker, proves ctlblk stores from
-        this image *do* land.  So the defect is in my store path and **a zero from
-        it is worth nothing** (trap 430's rule applied to a new instrument).
-
-        Three hypotheses, each wrong or unresolved: (1) the offset field is narrow,
-        so rebase through `imae` — still 0; (2) `st.a.d base,#i` is 1-based
-        (`ISA.md:1484`, `base + 4*(i+1)`), so use `#(W-1)` — still 0, **and that
-        reading contradicts the working TICKLOG site**, which writes
-        `st.a.d r17, #0x37` and lands `0x22222222` at word 0x37 exactly; (3) the
-        stamp clobbers live registers — moved to r4 — still 0.
-
-        **Unresolved and load-bearing: does `st.a.d r17, #N` write word N or word
-        N+1 on this core?**  Settle it by copying the proven TICKLOG store
-        verbatim to a *different* word and reading both, changing one thing at a
-        time.  Every attempt above changed the form AND the word together, which
-        is why none isolated it.  Do not build another ctlblk-store instrument
-        until that is answered.
-
-        Firmware **reverted and proven** (`kick18ccb` `d4087521…`, named by
-        dmesg); the unvalidated images are kept as
-        `sgx540_ukernel.bin.stagetrace-unvalidated`.  No media write, no flash.
-        (Session 84; capture "SESSION 84 TWELFTH PART".)
-
-443. **`st.a.d r17, #N` addresses control-block word N (0-based) — the offset is
-        NOT the reason session 84's ctlblk instruments read 0.**  The session-84
-        twelfth part left the offset open (`ISA.md:1484` says 1-based, the working
-        TICKLOG site says 0-based) and treated it as blocking every ctlblk store.
-        It is not: the store form works, and the zeros had two other causes, both
-        measured this session.
-
-        **The offset, settled by the prescribed one-boot experiment.**  A probe
-        build (`UK_STORE_PROBE=1`) writes the proven TICKLOG store verbatim
-        (`limm r4, #0x22222222` + `st.a.d r17, #0x37`) AND the same form at `#0x3e`
-        with `0x12345678`, then (a second copy) at the `event` entry, and (a third)
-        a `0x5a5a5a5a` stamp at the `do_ta` entry on `#0x3d`.  Read mid-hang with
-        the fault cleared (`SGXGEN_MAP_AT=0x400000 MAP_SIZE=0x6000`), one clean
-        boot:
-
-        | word | value | written by |
-        |---|---|---|
-        | `0x37` | `0x22222222` | `#0x37` (control) |
-        | `0x3d` | `0x5a5a5a5a` | `#0x3d` (do_ta stamp) |
-        | `0x3e` | `0x12345678` | `#0x3e` (the question) |
-        | `0x3f` | `0` | untouched |
-
-        So **`#N` is word N, 0-based** — every store landed at its immediate's
-        word, and the neighbours stayed 0.  This matches the offline emulator's
-        `[moe]` model (`base + off*4`, `tools/ukernel/emu.py:addrs`) and the live
-        `0x22222222` at word `0x37`.  `ISA.md:1484-1486`'s "base + 4·(i+1)" is the
-        **non-`moe`, repeated** form (`#0`/`#2` read words 1 and 3); every st in
-        this µkernel carries `[moe]`, so the 1-based rule does not apply here.
-        **Do not write `#(W−1)`** — that was session 84 hypothesis (2) and it
-        targets the wrong word.
-
-        **Why session 84's six deploys read 0 — a GPU reset memsets the control
-        block.**  `fw_start(first=false)` (the path every render reset takes) does
-        `memset(sdev->fw.data.cpu, 0, …)` and rebuilds the image
-        (`drm/powervr_sgx/pvrsgx_fw.c:766`).  The ta3dctl block lives in that data
-        arena, so **every word an instrument wrote is wiped by the reset that ends
-        the render it measured**.  Measured with the probe build: the `do_ta` stamp
-        `0x3d = 0x5a5a5a5a` is present at 0.9 s / 1.3 s / 1.8 s into the stalled
-        job (`gen 0`) and **gone after the reset** (`gen 1`, word 0).  The
-        `event`-entry stamps survive only because the event entry re-runs on the
-        post-reset init pass.  Session 84 read 0x3d/0x3e **after** the render, i.e.
-        after the reset, so it read a freshly zeroed arena — not a broken store.
-        **A ctlblk instrument must be read MID-HANG, before the reset, or it reads
-        the wipe; and a `do_ta`-site trace must be caught in the same pass.**
-
-        **The instrument is recovered.**  Rebuilt `UK_ADDRLOG=1
-        UK_ADDRLOG_REG=0x21c` and read it mid-hang with the fault cleared: word
-        0x3d = `0x0000021c` (the register), word 0x3e = `0x0c805000` (the value
-        written to `TE_PSGREGION_BASE`).  Both are correct and the value equals the
-        live `cmd[0x258]` (`0x0c805000`, parsed by word index), so the TA_TE write
-        is faithful to the command — no defect there.  So session 84's "the trace
-        instrument could not be validated" is **withdrawn as an instrument
-        failure**: it was a read-timing error, and the trace works when read
-         mid-hang.  (Session 85; capture "SESSION 85"; probe firmware
-         `storeprobe`/`storeprobe3`/`storeprobe4`, trace `addr21c85`; production
-         `kick18ccb` `d4087521…` reverted and proven.)
-
-444. **`UK_STAGELOG` is clobbered by `kick` re-entry — "last wins" on word 0x3e
-        does not name the furthest point, and a stage reading of 100 means the
-        `kick` entry ran LAST, not that `do_ta` was never entered.**  The stage
-        trace (`stage(n)` writes n to word 0x3e, "last stamp wins, so the word
-        names the FURTHEST point reached") is wrong for a `do_ta` milestone,
-        because `ta_finished` ends with `ba kick` (ukernel.py, the deferred-kick
-        relaunch) and `kick` runs `stage(100)` first.  So after any TA that
-        finishes, word 0x3e reads **100** whatever `do_ta` stamped, and `do_ta`'s
-        1-6 are overwritten.  Measured this session: a stage build read 0x3e =
-        `0x64` mid-hang while `SC_TAFLIGHT 0x36 = 1`, `SC_INFLIGHT 0x14` = the RT
-        entry and `SC_RTENTRY 0x34` = the RT entry were all set — i.e. `do_ta` HAD
-        run and set them, and the 100 was a later `kick`.  **Do not read a stage
-        word as "how far do_ta got"; use `UK_CCBTRACE`'s monotonic `do_ta` count
-        (word 0x35) instead** (one writer, counts up, cannot be overwritten).
-        (Session 85; firmware `stage85` `3a203bfa…`.)
-
-445. **Confirmed on a full 2 s fault-cleared window with a validated instrument:
-        `do_ta` runs ONCE, reads the command, kicks the TA, and the TA never
-        finishes — the session-81/82 wall, unchanged.**  `UK_CCBTRACE=1` (the
-        monotonic counter, not the stage word) on a fresh boot with the page fault
-        cleared (`SGXGEN_MAP_AT=0x400000 MAP_SIZE=0x6000`, so the job runs its
-        full ~2 s) reads mid-hang, `gen 0` (live, not post-reset):
-
-        | word | value | meaning |
-        |---|---|---|
-        | 0x35 `do_ta` count | **1** | entered once, never re-entered |
-        | 0x38 `cmd+0x04` | **`0x71`** | `BASE 0x60 \| FIRST_KICK 1 \| INVAL_USE 0x10` |
-        | 0x39 `cmd+0x58` ready | **1** | the µkernel read the command after the host wrote it |
-
-        So the host-kick path is clean and the TA is kicked once, and no
-        `ta_finished` follows (the count would rise / the flags word would change if
-        it did).  This reproduces session 81 exactly, now on the fault-cleared
-        window rather than the 0.07 s fault window, and with the stage-word
-        artefact (trap 444) removed.  `USE0_SERV_VERTEX` and `USE1_SERV_VERTEX`
-        also stay `0x00010000` (EMPTY) right through the hang while
-        `USE0_SERV_EVENT` climbs — the vertex pipe, where the state-copy task runs,
-        services nothing — but per session 82 the counter reads EMPTY even under
-        `NO_STATE` (where the TE wakes), so it is not a valid observable for
-        VDM-dispatched tasks and proves nothing either way (trap 430).
-        **The wall stands: the VDM waits for the MTE state emit and the state-copy
-        USSE task never delivers it.**  (Session 85; firmware `ccb85`
-        `a9996b82…`; production `kick18ccb` reverted and proven.)
-
-446. **The SGX540 rev-120 defines `FIX_HW_BRN_27330`, which forces a DIFFERENT
-        compiled state-copy / aux-vtx PDS program than the 545-derived one we
-        emit — the "client stream is byte-identical to the DDK capture" proof is
-        against a CE5300 (545) capture, so this is the one program-content
-        difference never submitted.**  Two facts pin it:
-
-        * `eurasia/hwdefs/sgxerrata.h`'s `#if defined(SGX540)` block (opened at
-          line 851), `#if SGX_CORE_REV == 120` branch (line 951), defines
-          **`FIX_HW_BRN_27330`** (line 969).  So the `#else` branch of every PDS
-          codegen that guards on it is the one our core takes.
-        * The compiled 540 program is
-          `eurasia/eurasiacon/binary2_540_omap4430_android_release/target/
-          intermediates/pds_mte_state_copy/pds_mte_state_copy.h`:
-          `{…16 data words…, 0x07030203, 0x87040000, 0x90000004, 0x07070203,
-          0x17000CE0, 0x070B0305, 0xAF000000}`, `DATA_SEGMENT_SIZE 64`.  Decoded
-          it is **`movs doutd` (UNCONDITIONAL, no `tst`/`bra`), `tst DMA2; bra`,
-          `movs doutd`, `mov32 temp_USE2, USE2`, `movs doutu, USE0, USE1,
-          temp_USE2`, `halt`** — versus ours,
-          `tst ds0[0]; bra; doutd ds0[0..1]; tst ds0[2]; bra; doutd ds0[2..3];
-          doutu ds0[4..5]; halt`.  The `mov32 temp_USE2, USE2` exists because
-          BRN 27330/25339 say **PDS bank 1 cannot be a source** (the assembler
-          errors "can't be assigned to a bank", `codegen/pdsasm/main.c:1177-1199`),
-          so USE2 (a DS1 value) must be copied to a DS0 temp before the DOUTU
-          can read it.
-
-        **Not yet submitted.**  Our `state_block()` (`tools/gen/sgxgen.c:1357`)
-         emits the 545 form and only ever writes DS0, so it does not violate the
-         bank rule, but it is *not* the program the vendor's 540 build runs.  The
-         catch to respect: session 82 measured that dropping the DOUTD entirely
-         still stalls, and a bare-HALT program stalls too, so a program-content
-         change is a long shot — but it is the one thing named as "never
-         submitted" and it is client-only (no reboot).  Build it as an env-gated
-         variant (e.g. `SGXGEN_STATE_VEND540`) with the vendor's exact 7 code
-         words and our DMA source / USE address, and read the TE wake
-         (`CLKGATESTATUS` b3) and `DPM_PAGE_STATUS` mid-hang, fault cleared.
-         (Session 85, static only — no boot spent on it.)
-
-        **EXCLUDED BY MEASUREMENT (session 85, same session).**  Built exactly
-        that variant — `SGXGEN_STATE_VEND540` emits the vendor's 7 compiled words
-        verbatim (`07030203 87040000 90000004 07070203 17000CE0 070B0305
-        AF000000`) with the state block still DMA'd into ds0[0..5] and the
-        segment grown to the vendor's 4 rows (64 B) so the `mov32`'s ds0[6] read
-        lands inside it.  Clean boot (`resets 0`), page fault cleared, one render:
-        **`CLKGATESTATUS 0x001800f0` (TE asleep), `DPM_PAGE_STATUS 0`,
-        `EVENT_STATUS 0x20000000` (MADD b26), `0/1 frames right`**, and the job
-        ends `job timed out (… events 0x20000000/0x00000010)` — field-for-field
-        the baseline.  The submission is proven (the state record's info word is
-        `0x12022403` in the dump — rows 4 from the grown segment — not the
-        baseline's `0x0e022403`).  So the vendor's own 540-compiled state-copy
-        program does **not** wake the TE either: the program *body* is excluded,
-        and the remaining class is the task's **admission** to the USE pipe (the
-        PDS→USE dispatch), not the program it would run.  **Do not re-run this
-        variant.**  (Session 85; tool `/tmp/frame-vend540` `eed54ce1…`;
-        client-only — firmware and module unchanged and proven.)
-
-        **A related static check that came out clean:** our clear state record's
-        info word is `0x0e022403`, **byte-identical to the DDK capture**, and the
-        record's `SEC_EXEC` (b16) is legitimately 0 because the SGX540 defines
-        `SGX_FEATURE_SECONDARY_REQUIRES_USE_KICK` (`sgxfeaturedefs.h:263`) — the
-        hardware infers the secondary exec from the USE kick, so 0 is correct, not
-        a missing bit.  So the record encoding is not the problem either.
-
-447. **A dispatch the architecture attributes to HARDWARE cannot be instrumented in
-        the µkernel — look for the hardware's own status register instead.**  Trap
-        446 and DECISIONS §131 handed over "does the VDM's state record ever get
-        its USE (vertex-pipe) task ADMITTED?" as a µkernel-instrument question, and
-        HANDOFF-86 §0b said to build "a store where the µkernel issues the
-        state-record task start".  **There is no such site, in our µkernel or the
-        vendor's**, and that was settled statically before any boot:
-
-        * **Our image kicks and returns.**  `/tmp/k18k.bin` (the `kick18ccb` recipe,
-          reproduced byte-identically as `d4087521…`) writes
-          `EUR_CR_VDM_CTRL_STREAM_BASE` (0x238) from `TA_TE`'s `cmd+0x250` and then
-          pulses `EUR_CR_VDM_START` (0x200); the next instruction is `lapc`.  The
-          image never *reads* 0x238 (`grep 'ldr #142'` = 0 hits), so it cannot walk
-          the stream.
-        * **The vendor ukernel does the same.**  `ta.asm`'s `KickTA` writes the
-          stream base at `:3450` and pulses `VDM_START` at `:4630`, both
-          **unconditional** (the guarded copies at `:939`/`:3129` are inside
-          `SGX_FEATURE_VDM_CONTEXT_SWITCH`, which this core does not define).  No
-          file under `services4/srvinit/devices/sgx/` decodes a `TAPDSSTATE_*`
-          field.
-        * **The spec says so outright.**  `SGX Services Microkernel.Overview.1.1.5`
-          §5: "Execution of the USSE micro-code is *triggered by the SGX PDS
-          hardware component* that schedules tasks on the USSE in response to
-          incoming software and hardware events."
-        * The clone's own `docs/PDS.md` and `docs/STATE.md` agree: the state-emit
-          programs are USSE `emit` programs the PDS runs, and the VDM decodes each
-          control-stream record itself.
-
-        So an "admission counter" would be a store at a site that does not exist —
-        the trap-430 cost with none of the upside.  **The generalizable rule:** when
-        the hardware owns a dispatch, the µkernel has nothing to observe; find the
-        register by which the *hardware* reports the same state.  Here that register
-        is `EUR_CR_VDM_WAIT_FOR_KICK` (0x0348) STATUS b0, named in
-        `sgx540defs.h:1150` and read by the vendor's own per-core debug dump
-        (`sgxinit.c:1073`); the vendor polls it as "wait for VDM to go idle"
-        (`ta.asm:3134-3148`, exit on 1).  Reading it cost one module build + four
-        boots and answered the question the µkernel instrument could not.
-
-        **MEASURED (session 86, module `27d6fedf…`, `kick18ccb`, every measurement
-        from `resets 0`), b0 = "the VDM has finished the control stream and idled":**
-
-        | configuration | b0 | CLKGATESTATUS |
-        |---|---|---|
-        | idle, fresh boot | **1** | `0x001000a0` |
-        | baseline render, t = 0.4/0.8/1.2/1.6 s, two clean boots | **0** | `0x001800f0` |
-        | baseline, after the reset | 1 | `0x001000a0` |
-        | `SGXGEN_NO_STATE` (stream completes, TE wakes) | **1** throughout | `0x001000a0` |
-        | `SGXGEN_STATE_NO_MTEEMIT`, tight 0.15 s sampling | 1 → **0** (TE wakes) → **1** by sample 14 | `0x001000a0` → `0x001800f8` → `0x001000a0` |
-
-        The last row is the instrument's own positive control **on this silicon**:
-        the bit goes 1 → 0 → 1 in real time while the stream starts and finishes.
-        So the semantics are measured here, not inferred from the vendor's MP-only
-        poll.  The stalling frame **never leaves the control stream** — b0 = 0 at
-        every sample through the full 2 s — and clearing `MTE_EMIT` b17 is what
-        lets it leave.  That converts session 82's inference ("the VDM waits for
-        the MTE state emit") into a register fact: **`MTE_EMIT` is what holds the
-        VDM inside the stream.**
-
-        **What it does NOT say.**  b0 = 1 is not "the render works": the
-        `NO_MTEEMIT` run idles the VDM and still ends `job timed out (… events
-        0x20000000/0x00000010)`, `0/1 frames right`.  And b0 = 0 does not separate
-        "still decoding the record" from "blocked on the task that record
-        dispatched" — it says only that the stall is on the **VDM's side of the
-        stream**, not downstream of it.
-
-        **Two negatives taken in the same build, both worth having.**  (a)
-        `PDS_PC_BASE` (0x0b2c) is **not a live program counter on this core**: 8
-        tight idle samples read a constant `0x00200e50` while `USE0_SERV_EVENT`
-        climbed `0x0001040f → 0x0001043a`, i.e. the PDS is provably running
-        tasks; mid-hang it is a constant `0x00a0048c`.  It is a configured value,
-        not a PC — do not read it as progress.  (b) **USE2/USE3 service counters
-        (0x0b88..0x0b9c) are EMPTY (`0x00010000`) at idle and through the hang on
-        all six**, so "the state task ran on a pipe the dump never watched" is
-        excluded — no vertex-pipe task is serviced on any of the four pipes.
-        (Note `PDS_PC_BASE` is 0x0b2c on the 540 but `EUR_CR_USE_FILTER2_EXTRA` on
-        the SGX545, so the dump reads it through a per-core field that is 0 on the
-        545 — trap 369's rule applied to a shared dump.)  (Session 86; module
-        `27d6fedf…` kept on the unit as `powervr_sgx.ko.s86vdmwait`, reverted to
-         `96368b07…` and proven; DECISIONS §132.)
-
-448. **`VDM_CONTEXT_STORE_STATE0/1` (0x340/0x344) are INERT on this core; and
-        `-k 1` puts the MTE clock ASLEEP — a state no earlier session recorded.**
-        Two results from the session-86 continuation (module `604b1c5b…`).
-
-        **(a) The context-store registers are excluded, and the A/B is what
-        excludes them.**  They carry a state record's own
-        `BASEADDR`/`SD`/`USEPIPE`/`MTE_EMIT`/`DATASIZE`, so they were the natural
-        next read for "which record is the VDM parked in".  Measured with the
-        fault cleared (full 2 s window), mid-hang:
-
-        | configuration | `STATUS` 0x33c | `STATE0` 0x340 | `STATE1` 0x344 |
-        |---|---|---|---|
-        | idle, fresh boot | 0 | 0 | 0 |
-        | baseline, 0.5 s and 1.2 s | 0 | 0 | 0 |
-        | **`NO_STATE`** (stream completes, VDM idles, TE wakes) | 0 | 0 | 0 |
-
-        **Zero in every configuration including the one where the stream
-        completes** — so these are static/inert here, not a per-record trace.  The
-        A/B was the point of the exercise (trap 447's `PDS_PC_BASE` lesson): an
-        identical baseline and `NO_STATE` reading means no per-record write.  The
-        vendor only writes them inside `SGX_FEATURE_VDM_CONTEXT_SWITCH`
-        (`ta.asm:3064-3116`, `sgx_utils.asm:3786-3802`), which this core does not
-        define.  **Read-path negative control passed in the same dump**:
-        `TE_SCREEN 0x0000f007` and `MTE_CTRL 0x000000a2` read correctly beside the
-        three zeros, so the zeros are real rather than a failed read.
-        **Do not re-read 0x340/0x344 expecting a per-record trace on this core.**
-
-        **(b) `-k 1` STARVES THE MTE CLOCK — reproducible, and new.**  Every
-        session since 79 recorded `CLKGATESTATUS 0x001800f0` as *the* mid-hang
-        signature.  Timestamped on-device series (0.1 s, `/proc/uptime`), two
-        independent clean boots per arm:
-
-        | arm | in-flight `CLKGATESTATUS` | units awake |
-        |---|---|---|
-        | `-k 2` (baseline) | `0x001800f0` | MTE, DPM, VDM, PDS0, IDXFIFO, b20 |
-        | `-k 1` | **`0x001800e0`** | DPM, VDM, PDS0, IDXFIFO, b20 — **no MTE** |
-
-        `0xf0 ^ 0xe0 = 0x10` = **bit 4, the MTE clock**.  TE (b3) is asleep in
-        both, and the VDM is still parked in the stream (b0 = 0 throughout) in
-        both, with the same `job timed out (… events 0x20000000/0x00000010)` and
-        `0/1 frames right`.  So it is a difference in **which units are clocked**,
-        not in the outcome, and it does not move the wall.
-
-        **What it does not say.**  Whether b4 asleep is the *cause* (the VDM waits
-        on an MTE-side acknowledge that an unclocked MTE cannot give) or a
-        *consequence* (nothing left to do, so the clock gated off) is **not
-        established** — and the correlation runs the other way from what a causal
-        reading needs: the baseline has the MTE awake and still stalls.  Record it
-        as a new, unexplained state on the same wall, worth one focused session.
-        **Instrument note that cost two bad readings:** the reset also gates MTE,
-        so a late sample reads `0x001000a0` and looks like "the VDM finished" —
-        every sample here is timestamped and compared against the dmesg timeout
-        for that run.  (Session 86 continuation; module `604b1c5b…` kept on the
-         unit as `powervr_sgx.ko.s86ctx`, live reverted to `96368b07…` and proven;
-         DECISIONS §133.)
+416. **The VDM control stream's record encodings ARE per-core in the…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+417. **SETTLED — `EVENT_STATUS2 = 0x10` is NON-DISCRIMINATING: it reads 0x10 on…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+418. **The 540's `0x200` and `0x428` ARE named — in the 540 header, not…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+419. **`IDXFIFO` — the index FIFO — wakes mid-hang, and it EXISTS ONLY ON…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+420. **Our µkernel never tests `SGXMKIF_TAFLAGS_LASTKICK` — and the vendor's…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+421. **The vendor `ukernel.bin`'s `limm` sites are NOT interchangeable…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+422. **A control-block word shared by TWO instruments is not free —…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+423. **A render submission storms IRQ 147 to the kernel's 100 000 limit and…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+424. **A render submission CAN wedge the DMM/TILER and take the…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+425. **The VDM stalls inside the STATE_LOAD records — the draw/index path…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+426. **The render stall is the MTE state EMIT — `MTE_EMIT` (b17) is the field…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+427. **The VDM stream's PDS addresses are `PDSExecBase`-relative on the…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+428. **Two real SGX540 init/config bugs, both fixed to the vendor's value,…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+429. **SETTLED (session 83): the `cmd+0x14 → 0xa74` RMW DOES land — but…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+430. **A GPU-side marker is only evidence once its store path is validated on…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+431. **`EUR_CR_DMS_CTRL`'s `MAX_NUM_VERTEX_PARTITIONS` is per-core and the port…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+432. **The post-DMS_CTRL page fault is a SIDE EFFECT, not the render wall — a…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+433. **The page fault's writer is BOUNDED: it writes a fixed 5 pages (20 KiB)…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+434. **The page fault ENDS the job in ~0.07 s — it has been masking the 2 s…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+435. **The faulting walk is STRUCTURALLY SOUND: the GPU walks to a VALID…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+436. **The 4 MiB the fault walks to is NOT in the TA command, the client sizes,…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+437. **The TA command's addresses are ALL well-formed; the faulting value is…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+438. **MMU bypass is EXCLUDED by measurement — the walk really is a walk — and…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+439. **`bg_block`'s provenance is CORRECT (and a parse error of mine is…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+440. **The `ldad`-site diff over the TA/3D path finds NO mixed-up field: the three…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+441. **0x400000 is a STRUCTURAL constant of this core's heap layout, so…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+442. **A ctlblk store instrument whose POSITIVE CONTROL also reads 0 has not…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+443. **`st.a.d r17, #N` addresses control-block word N (0-based) — the offset…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+444. **`UK_STAGELOG` is clobbered by `kick` re-entry — "last wins" on word…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+445. **Confirmed on a full 2 s fault-cleared window with a validated instrument:** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+446. **The SGX540 rev-120 defines `FIX_HW_BRN_27330`, which forces a…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+447. **A dispatch the architecture attributes to HARDWARE cannot be instrumented…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
+
+448. **`VDM_CONTEXT_STORE_STATE0/1` (0x340/0x344) are INERT on this core;…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
 
 449. **"Upstream has X" must be preceded by a check that WE DO NOT ALREADY HAVE X —
          the cost is one `md5sum`, and omitting it produced a whole wrong report.**
@@ -5774,62 +4539,8 @@ report 121 §3/§11/§12.
          result, in the same output.**  (Session 87; report 285;
          `tools/bench/gpu/{build-libdbm.sh,dbmcheck.c}`.)
 
-451. **`EVENT_PDS_*` and `OTHER_PDS_*` are the SAME three registers — and one of
-         them has a different ENCODING in each name, so "we already write it" and
-         "we never write it" are both half-true.**  Session 87 nearly reported that
-         we never program the vendor's `OTHER_PDS` launch-stub triple.  The offsets
-         resolve to what our driver already drives:
-
-         | offset | vendor name (`sgx540defs.h`) | our name (`pvrsgx_hw.h`) |
-         |---|---|---|
-         | `0x0a68` | `EUR_CR_EVENT_OTHER_PDS_EXEC` | `SGX545_CR_EVENT_PDS_BASE` |
-         | `0x0a6c` | `EUR_CR_EVENT_OTHER_PDS_DATA` | `SGX545_CR_EVENT_PDS_DATA0` |
-         | `0x0a70` | `EUR_CR_EVENT_OTHER_PDS_INFO` | `SGX545_CR_EVENT_PDS_DATA1` |
-
-         Our `status` dump labels them `EVENT_PDS_EXEC/DATA/INFO`, which is the
-         vendor's name for a *different* register pair (`0x0a5c/0x0a60/0x0a64` is
-         `EVENT_PIXEL_PDS_*`; the `EVENT_PDS_*`/`OTHER_PDS_*` split in the vendor
-         headers distinguishes the pixel path from the microkernel path, and both
-         spellings appear).  **The encoding is the real difference:**
-         `EUR_CR_EVENT_OTHER_PDS_EXEC_ADDR_MASK 0x03FFFFF0`, `ADDR_SHIFT 4` — the
-         address lives in bits 4..25 and is **PDSExecBase-relative**, so the
-         vendor's value for the init program, whose base *is* `PDSExecBase`, is
-         **`0`**.  We write `0x00803930`, a raw device address.  Both can "work" as
-         a base pointer and they are not interchangeable.  **Rule: before claiming
-         a register is unwritten, resolve its OFFSET against both header sets, and
-         check the field's MASK/SHIFT, not just the register name.**  Live values
-         and the vendor's computed values:
-
-         | reg | ours | vendor | note |
-         |---|---|---|---|
-         | `0x0a68` EXEC | `0x00803930` | `0` | raw devaddr vs `PDSExecBase`-relative |
-         | `0x0a6c` DATA | `1` | `2` | 16-byte units |
-         | `0x0a70` INFO | `0x00013c01` | `0x00003c01` | **ours lacks `DM_EVENT 0x1800`; ours sets b16 and `ATTRIBUTE_SIZE 9`** |
-
-         **Second half of the lesson: `DATA` and `INFO` are not constants to
-         match.**  They describe whichever PDS program is installed, so the
-         vendor's `2`/`0x3c01` would be *wrong* for our program (its
-         `ATTRIBUTE_SIZE` decodes to 36 words where the vendor's is 4).  A
-         difference in them is not evidence of a defect.  The only field that is an
-         unexplained difference is **`DM_EVENT` (0x1800)** — "raise a data-manager
-         event when this task completes" — and the MTE state emit *is* a
-         data-manager event, so that one bit is the experiment.  (Session 87;
-         report 286.)
-
-         **WITHDRAWN by report 287 — the experiment was empty and the comparison
-         invalid.**  `DM_EVENT` (`0x1800`) is **already set in ours**:
-         `0x00013c01 & 0x00001800 = 0x00001800`.  Setting it would have been a
-         no-op, and the "it did not move the wall" result would have been true and
-         meaningless.  The real difference is **b16 alone**
-         (`ours ^ vendor = 0x00010000`), which is not a flag but bit 3 of
-         `ATTRIBUTE_SIZE` — so the values differ in a **per-program** field.  And
-         ours cannot be read in the vendor's terms at all: our `INFO` decodes to
-         an `ATTRIBUTE_SIZE` of 9 units = **144 bytes** against a segment our own
-         `DATA` gives as 1 unit = **16 bytes** — attributes larger than their
-         containing segment, which is impossible.  A register holding an impossible
-         value under a field layout does not carry that layout.  **So the
-         `OTHER_PDS` triple is closed as a lead: `EXEC` we already write, and
-         `DATA`/`INFO` are per-program and coherent for ours.**
+451. **`EVENT_PDS_*` and `OTHER_PDS_*` are the SAME three registers — and one…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
 
 452. **Never read a bit out of a hex constant by eye — print `& MASK`, `| MASK`
          and `ours ^ theirs`, and decode every field.**  Session 87 asserted that
@@ -5872,48 +4583,11 @@ report 121 §3/§11/§12.
          experiment module `e68307ec…` kept as `.s87attr`, working `a0a2ad3f…`
          restored and proven.)
 
-454. **A register can be written with the RIGHT encoding by a path you did not
-         look at — check the whole driver before declaring a write missing.**
-         Reports 286 and 288 both concluded that our port did not program the
-         `OTHER_PDS_EXEC` register with the vendor's `PDSExecBase`-relative encoding.
-         **It does, at `pvrsgx_fw.c:680`, and it always did:**
-         `sgx_wr(sdev, cr->event_pds_base, event_pds_addr(sdev))`, where
-         `event_pds_addr()` (`:577-585`) subtracts `pds_pixel.base` under exactly
-         the vendor's `!SGX_FEATURE_EDM_VERTEX_PDSADDR_FULL_RANGE` condition.  Two
-         greps — one for the register name, one for the header constant — missed it
-         because the driver reaches the register through a **per-core table field**
-         (`cr->event_pds_base`), not a literal.  My own report 286 even quoted the
-         line and read it as "a raw device address".  **Rule: to decide whether a
-         register is written, grep for the per-core field name AND the helper that
-         computes its value, not just the offset or the literal.**  Live proof the
-         encoding is right: the debugfs `pds` node reports `offsets match: yes` and
-         `resolved target ... is exactly the PDS0 stub`.  This is the fifth
-         plausible-value-without-a-check in three sessions.  (Session 87; report 290.)
+454. **A register can be written with the RIGHT encoding by a path you did…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
 
-455. **A USSE-side `emitpds.tasks.taske` does NOT re-fetch the PDS program, at ANY
-         cadence — measured with the one-shot guard removed.**  Session 76 measured
-         that one emit did not re-fetch (`rearm9`: `entry = 2`), but the one-shot flag
-         was consumed by the **first** task end at boot, so the emit fired once, early,
-         and never on a pass a fetch could follow — leaving "the emit does not work"
-         and "the emit never ran when it mattered" indistinguishable.  Session 87
-         closed that with `UK_REARM_EVERY=1` (emit at every task end, no flag) against
-         a one-shot control from the same tree:
-
-         | arm | emits in image | flag loads | entry | tick |
-         |---|---|---|---|---|
-         | control `s87ctl` `d25a6f50…` | 7 | 7 | **2** | `0x101` |
-         | experiment `s87every` `6ea3abef…` | 7 | **0** | **2** | `0x101` |
-
-         `tick = 0x101` (~257 passes) proves the timer path ran, so the emit executed
-         hundreds of times and the program was still fetched exactly twice.  Both arms
-         verified in the binary (`sgx-disasm`, 7 `emit.t2` sites each) and both carry
-         the `pds_size`/`pds_addr` loader patches — the omission that invalidated the
-         earlier `rearm5` attempt.  **Consequence:** the PDS-side re-fetch cannot be
-         chained from the USSE task end, so the vendor's three-task launch structure
-         cannot be reproduced that way.  Combined with the emit at `init_set`'s end
-         faulting the launch (`BIF int 0xe000 fault 0xfef4000`) and the `phas`-at-every-
-         end regression, the launch-stub/dispatcher axis is closed.  (Session 87;
-         report 291; firmwares kept as `.e_ctl` / `.e_every`.)
+455. **A USSE-side `emitpds.tasks.taske` does NOT re-fetch the PDS program, at…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
 
 456. **A size match is not a content match, and a hash mismatch may be YOUR ordering,
          not their code.**  Building the vendor µkernel from source (report 292), the
@@ -5929,36 +4603,8 @@ report 121 §3/§11/§12.
          upstream makefile before concluding the code differs.**  (Session 87;
          report 292.)
 
-457. **A vendor µkernel IMAGE is editable source, not a binary to patch — but its
-         LOADER PATCH SITES are already filled, so an edit there measures nothing.**
-         Two facts, both measured (session 87), that together decide how vendor
-         µkernel work should be done:
-
-         * **The round-trip is exact.** `sgx-disasm <image>` produces readable USE
-           assembly and `sgx-asm -c sgx540 -b` reassembles it **byte-identically** —
-           verified on both the extracted 1.17 image (`fb27ce82…`) and the 1.8
-           vendor build (`ff69e400…`), 4996/4996 words.  A one-line `nop`→`idf` edit
-           round-trips to exactly one changed word at the same size.  So these
-           images are editable at instruction level, and "patchable only as a
-           binary" is wrong.
-         * **The patch sites ARE present in both — but the sentinel is `0x000DBEEF`,
-           not `0xDEADBEEF`.**  The `.asm` source writes `#0xDEADBEEF`; `uselink`
-           resolves the relocation to `0x000DBEEF`, `0x004DBEEF`, `0x008DBEEF`,
-           `0x024DBEEF`, `0x028DBEEF` as the immediate of a `limm` (`fc237150`).
-           **Searching for the source constant in either byte order finds NOTHING —
-           even in the image we build ourselves, which is the control that should
-           have caught it.**  Nine sites exist in each image; report 295 maps them
-           (1.17: `+0x1ab0, +0x1ac0, +0x1ac8, +0x1b00, +0x1b10, +0x1bb0, +0x1bc0,
-           +0x4608, +0x4620`).  The 1.8→1.17 delta is **not** constant, so they
-           cannot be found by offset — find them by sentinel
-           (`tools/bench/gpu/uk117-patchpoints.py`).  **An edit at one of those
-           words is silently overwritten at load time and measures nothing** — the
-           trap-452 class.
-
-         **Also: `sgx-asm`'s default output is TEXT HEX, not binary.** Without `-b`
-         the result is ~2.25× larger and reads as a mismatch — that cost a wrong
-         first conclusion this session.  (Session 87; reports 293/294;
-         `tools/bench/gpu/ukernel-roundtrip.sh`.)
+457. **A vendor µkernel IMAGE is editable source, not a binary to patch — but…** — *archived (session 88); full text in*
+   `local/open_powervr_sgx/canonical/KNOWN-ISSUES-traps-416-460.md`.
 
 458. **A scripted text edit can silently DELETE whole sections — verify section
          COUNTS after any programmatic edit to a canonical doc.**  During the
@@ -5984,6 +4630,134 @@ report 121 §3/§11/§12.
          a canonical doc.**  A replace whose anchor is a heading will happily take
          everything up to the next occurrence with it.  (Session 87; REPORT 295's
          correction edit.)
+
+459. **A handoff that prescribes an experiment must be checked against the record
+         that already documents its blocker — the check is one grep and it saves the
+         whole session.**  Session 88 was handed "boot A: deploy the vendor 1.17
+         µkernel unmodified, wrapped by `mkukfw`" (HANDOFF-87 §0d, ROADMAP 7a-uk117).
+         It cannot be built, and **both reasons were already written down**:
+
+         * **DECISIONS §118 says our loader rejects all nine of the vendor image's
+           patch sites** — verbatim: *"our `fw_limm()` guard `!(i[1] & 0x0003f1f0)`
+           therefore rejects all 9 vendor sites"*.  Replayed here: vendor 1.17 **0/9**
+           pass, our own 1.8 build **0/9**, our `kick18ccb` **2/2** (control).  The
+           vendor ships its sites **resolved** (`w1 = 0xfc237150` at every one), and
+           the guard requires exactly those value bits clear.  So no manifest can name
+           a legal patch there, and a single-context wrap *must* carry a `pdtable`
+           patch — there is no smaller legal wrap either.
+         * **DECISIONS §115 records that we do no PDS-input routing** and calls it *"the
+           largest single structural difference from the vendor's design"*.  Measured
+           as the reason boot A is a project: the vendor µkernel reads its host/TA3D/
+           CCB control blocks out of the **SA secondary-attribute register file**
+           (`usedefs.h:70-72`; 240 `sa<n>` refs in 1.17, 230 in 1.8, **0** in ours),
+           which only a **DOUTD** fills, and our driver emits **no DOUTD or DOUTA at
+           all** (`pvrsgx_pds.h` defines `PDS_DOUTU` only).
+
+         Both facts were in the canonical docs, one of them in the decision that
+         *named the blocker a session earlier*.  The failure was not ignorance; it was
+         scoping a plan from the handoff's summary without re-reading the decision it
+         cited.  **Before starting a prescribed experiment, grep the record for the
+         artefact it is supposed to deploy and for its stated preconditions** —
+         §0d even said "it must be wrapped for our loader (`mkukfw --manifest`)
+         exactly as our own firmware is", which presumes a shared patch format that
+         §118 had already disproved.
+
+         **Corollary, and the second half of the lesson: "wrap the vendor image"
+         and "run the vendor's µkernel" are different claims.**  The vendor 1.17 is
+         **non-monolithic** (`Linux.mk:56-79`): `ukernel.bin` is
+         eventhandler+init+timer+utils only, and the **VDM kick is a separate USE
+         program** (`ta.asm`; the image has **zero** writes to 0x238/0x200 where ours
+         has both).  So the vendor µkernel cannot serve as "its own control" for the
+         state-emit wall even if it started — in that architecture the kick is another
+         program the host must load and start.  (Session 88; report 296.)
+
+460. **"Logged in the errata" is not "owed by us" — check whether the vendor's OWN
+         implementation of a workaround is even reachable before proposing it as
+         work.**  `FIX_HW_BRN_33181` stood on every open-work list for nine sessions
+         as "a code change with a stated prediction, in the 540's rev-120 errata, the
+         one item that is implementation rather than measurement".  Reading it cost
+         nothing and it is a **dead end on this core**:
+
+         * It **is** defined for rev 120 and **is** marked "workaround in uKernel"
+           (`sgxerrata.h:900`), so the first half of the premise held.
+         * Its µkernel hook is `IDLETA()` (`usedefs.h:687-695`), and **`IDLETA()` is
+           never called** — zero call sites across every `.asm` under
+           `services4/srvinit/devices/sgx/`, and zero `RESUME_TA(` either.
+         * The only idle calls in the source are **`IDLE3D()`** (`ta.asm:449`,
+           `:3870`), and that macro is gated on **`FIX_HW_BRN_23378`**, which is
+           **not** in the SGX540 rev-120 block — so it expands to nothing here too.
+
+         **So the vendor's own 540 µkernel does not idle the TA for BRN_33181.**
+         Implementing it in ours would make our µkernel *differ* from the vendor's at
+         the one layer the wall investigation is trying to hold constant, and its
+         prediction has no vendor precedent to test against.  Move it off the open
+         lists.
+
+         **The general rule:** an errata entry marked "workaround in uKernel" tells you
+         the *silicon* needs something; it does not tell you the vendor's µkernel
+         *does* it on your core.  Grep for the macro's call sites and resolve every
+         gate on the core's own errata block before pricing it as work.
+
+         **A second reading from the same pass, recorded because it converts a
+         "blocker" into a specified task (report 297):** the vendor µkernel's whole
+         register view is the SA secondary-attribute file (`usedefs.h:57-72`), and the
+         contract for our core derives exactly — `SECATTR` = 3 pointers + 29 words of
+         `SGXMK_STATE` = **32 words = 128 B = one chunk**, fed by one `DOUTD` whose
+         operands are `SBASE = sTA3DCtl` and `0x01E0001F`, with sideband
+         `0x01800800` (48-byte segment, 128-byte attribute space).  Both halves agree
+         with the vendor's shipped `PDS_UKERNEL_INIT_SEC_DATA_SEGMENT_SIZE (48)` and
+         `SGX_LOOPBACK_ATTRIB_SPACE(32)`.  **Nothing on our side is defective**: our
+         `MOVS→DOUTU`-only assembler is complete for our design, which takes one
+         pointer by a patched `limm`.  (Session 88; report 297.)
+
+461. **To decide whether a BLOCKED thing would work, diff it against something
+         already working — do not reason from a config value.**  Session 88
+         archived the open-stack work and tried to state what unparking the
+         **closed** stack needs.  It got the answer wrong **twice**:
+
+         * **First reading:** `/proc/config.gz` shows `# CONFIG_SGX is not set`,
+           so the modprobe line must be "the second lock, not the first".
+         * **Second reading**, after the operator pointed out that three sessions
+           had recorded the modprobe line as the cause: "two locks, both needed —
+           the modprobe line *and* a region-0 flash".
+         * **Correct, and neither of the above:** the closed module is
+           **ABI-identical to the kernel running right now**, so there is nothing
+           to flash.
+
+         **The check that settles it costs one command and should be the first
+         one:** take the blocked artifact's modversions and diff them against a
+         module that **loads today** —
+
+         ```
+         module_layout: installed pvrsrvkm_omap4_sgx540_120 = 0x4b198d2a
+                        live      powervr_sgx.ko            = 0x4b198d2a
+         shared versioned symbols: 77, CRC-identical: 77
+         ```
+
+         With that in hand the rest falls out: the closed module is
+         self-contained (`readelf` shows **0** `pvr*`/`pvrsgx` imports and its own
+         `init_module`), and **`CONFIG_SGX` is only the Makefile switch that
+         *builds* `pvrsrvkm_*.ko`** (`always-y += pvr` in
+         `drivers/gpu/drm/pvrsgx/Makefile`) — not a built-in core it links
+         against.  So `# CONFIG_SGX is not set` is irrelevant, and `System.map`
+         having no `pvrsrv` symbol is *correct* for a module-only design, not
+         evidence of a missing core.  The only block is
+         `install … /bin/false` in `/etc/modprobe.d/powervr-open.conf`.
+
+         **Two rules, both of which I violated:**
+         1. **A config value is a fact about the build; a load path is a fact
+            about the boot.**  "The symbol is not set" does not answer "will this
+            module load" — modversions and self-containment do.
+         2. **When the record disagrees with you, re-measure; do not overrule
+            it.**  Three sessions said "the modprobe line".  They were right.
+            My "correction" replaced a correct simple answer with a wrong
+            complicated one, and the complication would have cost a flash.
+
+         A shape worth recognising: this is trap 449's rule ("check what we
+         already have") applied to our own documentation, and trap 456's ("a size
+         match is not a content match") cousin — **compare against the working
+         artifact, never against your model of it.**  (Session 88; operator
+         challenge, twice; STATE/HANDOFF/DECISIONS §140 corrected.)
 
 ## 3. Corrections to older reports
 

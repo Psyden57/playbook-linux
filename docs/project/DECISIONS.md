@@ -3964,205 +3964,33 @@ sources `AcceleratedSurface.cpp:306`, `DMABufBuffer.cpp:78`,
 
 ## 108. The long-term graphics route is the open `powervr_sgx` SGX540 port; keep the closed stack meanwhile (session 72)
 
-**Decision.**  Treat the fully open `powervr_sgx` stack (DRM driver + open
-microkernel + Mesa gallium, Mesa 26.x) with an **SGX540 port** as the durable
-graphics route, and keep the closed pvr DDK 1.17 stack in service meanwhile (the
-desktop and apps work; only WebKit is blocked).  Start with the two zero-risk
-steps: (1) write `docs/porting/cores/sgx540.md` in the upstream project's format
-from our vendored GPL DDK headers and mainline OMAP4 sources, and (2) open a
-"New SGX core" issue with our hardware and what we can already run.  Do **not**
-switch the stack now.
-
-**Why.**  The closed DDK's GBM cannot export the buffers WebKit needs (report
-275); a Mesa-only or WebKit-only fix cannot invent the GEM handle the DDK does
-not provide (report 275 §2.2).  `powervr_sgx` already runs a 32-bit SGX545 with
-EGL/GBM/GLX/DRI3 on Mesa 26.2.5, i.e. a real Mesa GBM that exports dmabufs and a
-dmabuf-feedback Wayland path — the structural fix.  Our SGX540 is **USSE**, the
-same ISA family as the SGX545, so it is "data, not code" per the project's own
-guide — but the vendored DDK shows it is **28-bit, single-memory-context, no
-`USE_CODE_BASE`**, so it fails the open driver's core check and needs the
-28-bit/single-context/code-base work the SGX530 bring-up needs, plus OMAP4
-platform glue.  Switching today would lose hardware 3D (SGX540 is "Wanted", not
-supported; `Garnet` is tooling; `pvrports`/`phoc` are the same blobs; `zsavajji`
-is SGX530).  [report 276]
-
-**Constraint.**  Multi-session: the biggest unknown is the DPM/TA/ISP/TSP/PBE/PDS
-state (not in the GPL headers), and the 28-bit heap and code-base windows are
-driver code, not a table row.  Hardware time costs `BOOTCTR_FCTRY` per boot and a
-wedged GPU may need a cold boot; boot test kernels from RAM (our chainloader
-already does).  **Cleanroom**: no proprietary source/binary/disassembly in the
-open tree — our DDK headers are GPL (usable), the closed userspace/blobs and the
-QNX vendor material are black-box evidence only.  Keep the closed stack until the
-open one draws a frame and passes dEQP-GLES2.
-
-**Evidence.**  Report 276 (the scoping, with the `sgx540defs.h`/`sgxfeaturedefs.h`
-facts and the upstream guide); the vendored DDK
-`kernel/vendor/pvrsgx-1.17.4948957-101c687a.tar.xz`; upstream
-`docs/porting/{README,kernel}.md` and `cores/{sgx530,clovertrail}.md` and
-`CONTRIBUTING.md`; report 275; DECISIONS §107.
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
 ## 109. The SGX540 identity is measured, and the open tree already carries the 28-bit core class (session 73)
 
-**Decision.**  Treat the SGX540 port's first stage as **done** and its remaining
-work as **data plus a captured init script**, not new driver architecture.  The
-zero-risk reads are complete and match the sources, so:
-
-1. Record the measured identity in `docs/reference/sgx540-factsheet.md` as **C**
-   facts: `CORE_ID` id **0x0114**, `CORE_REVISION` **0x00010200** (Rev 120),
-   `DESIGNER_REV_FIELD1/2` **0**, module `rev` **0x40000000**, module `sysc`
-   **0x0000003c**, `BIF_INT_STAT` at idle **0x00008000** (`FLUSH_COMPLETE`).
-2. Stop treating report 276's "≥32 bits, multiple contexts, ≥2 dir lists" core
-   check as a blocker: the upstream check accepts **28 bits** and **one directory
-   list** for a core without `MULTIPLE_MEM_CONTEXTS`, and the SGX530 is already a
-   complete 28-bit family entry.  An SGX540 entry is `sgx540_regs` + a 28-bit heap
-   layout + `sgx540_init_regs` + `pvrsgx_cmd_core_sgx540` + the `of_device_id`
-   row, run with `powervr_sgx.allow_unisolated=1`.
-3. Carry the `USE_CODE_BASE` finding into the port: the 540 header's layout is
-   **24-bit address / DM at bit 24**, unlike the 535/545's 25-bit / bit 25 — so a
-   540 entry must not copy the 545 shifts, and whether the registers exist on rev
-   120 remains a measured gap (contradictions file open).
-
-**Why.**  The upstream tree moved between report 276 and now: `pvrsgx_core.c` has
-the SGX530 as a full family (`sgx530_heaps`, `va_bits = 28`,
-`PVRSGX_QUIRK_BRN_28889`), `pvrsgx_of.c` already supports a `ti-sysc` parent
-platform device, and `allow_unisolated` gates the single-context case on exactly
-the flag the SGX540 lacks.  Our own silicon reads the expected identity, so the
-"is this really a rev-120 SGX540?" question is closed and an upstream issue can
-carry measured evidence.  The remaining unknowns (DPM/TA/ISP/TSP/PBE/PDS state,
-the heap layout, `USE_CODE_BASE` presence, the microkernel tables) are the same
-ones report 276 §5 lists — the port is **smaller**, not solved.
-
-**Constraint.**  Still multi-session and still hardware-costed (`BOOTCTR_FCTRY`
-per boot; boot test kernels from RAM).  The cleanroom is unchanged: the
-Imagination GPL headers are already in the upstream tree, so quoting them is the
-project's own K evidence; closed userspace and QNX material stay black-box only.
-Keep the closed pvr stack for the desktop until the open one draws a frame.
-
-**Evidence.**  `docs/captures/sgx540-identity-2026-11-26.txt` and
-`tools/bench/gpu/sgxcoreid.py` (the reads); `docs/reference/sgx540-factsheet.md`
-(now with C facts); upstream `drm/powervr_sgx/pvrsgx_core.c`
-(`pvrsgx_core_family_usable`, the `sgx530_*` family and heaps),
-`pvrsgx_of.c`, `pvrsgx_cmd_defs.c`; `kernel/src/services4/srvkm/hwdefs/
-{sgx540defs,sgxfeaturedefs,sgxerrata}.h`; report 276 (and its session-73
-addendum); `docs/contradictions/sgx540-use-code-base.md`.  **No media write, no
-RPMB write, no kernel/DTS change.**
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
 ## 110. Nothing goes upstream until it runs on the hardware (operator, session 73)
 
-**Decision.**  Do **not** open the upstream `powervr_sgx` "New SGX core" issue
-(or any upstream issue/PR) until the SGX540 actually runs on the unit.  The port
-is developed and reviewed in our own `local/work/powervr_sgx` clone first; the
-public artefact (issue, then PR against `dev`) is written **only** once there is
-a hardware result to attach.
-
-**Why.**  The project's own rule is that hardware facts come with evidence and a
-core is "accepted in the kernel before it draws anything, **as long as what it
-claims is tested**" (`docs/porting/README.md`, `CONTRIBUTING.md`).  An issue
-filed on inferred facts would be exactly the kind of claim the guide warns
-against, and would burn the maintainers' attention on something we have not yet
-shown works.  The operator's standing preference is to publish proven work, not
-plans.
-
-**What replaces it as the next step.**  Build the port locally and prove what can
-be proven without publishing:
-
-1. The entry compiles against the real 7.3.3 tree (done: all 23 objects, no
-   warnings) and its table passes the driver's own KUnit suite on x86_64
-   (`powervr_sgx_core`; the SGX540 case is `core_test_sgx540`).
-2. The heap layout satisfies `heaps_fit()`/`pds_reach()`
-   (`tools/bench/gpu/sgx540-heaps-check.py`).
-3. Only then does the hardware read-back test on the unit begin (the driver
-   binding and logging the core ID, from RAM), and the issue follows a frame.
-
-**Constraint.**  This gates *publication*, not work: reading the upstream tree,
-building against it, and running its tests locally are all fine and are how the
-entry is validated.  Keep the clone at `local/work/powervr_sgx` (gitignored) and
-record results here and in the fact sheet; do not push, do not open an issue.
-
-**Evidence.** `CONTRIBUTING.md` ("Before you start": open an issue first, for a
-core use the template; "Test on hardware and say what you ran");
-`docs/porting/README.md` ("Adding a core"; "as long as what it claims is
-tested"); operator instruction, session 73.
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
 ## 111. Test the open SGX540 driver in a COPY of the tree with the closed DDK off (session 73)
 
-**Decision.**  Build the open-driver kernel from **`local/kernel-tree-sgx`**, a
-copy of `local/kernel-tree` with `CONFIG_SGX` (the vendored closed DDK) **off** and
-`CONFIG_DRM_POWERVR_SGX=y` + `_OF=y` **on**.  Keep `local/kernel-tree` untouched
-as the known-good tree that builds the current working image.  Do not try to run
-the two drivers side by side.
-
-**Why.**  The operator suggested the copy instead of a module-beside-the-DDK
-attempt, and it is the better experiment:
-
-1. **It is one variable.**  The closed DDK binds `56000000.gpu` at boot, so an
-   `insmod` of `powervr_sgx` next to it can only get `-EBUSY`; making it bind would
-   mean `rmmod pvrsrvkm`, which tears down the desktop's GPU path first.  A copy
-   with the DDK off has nothing else claiming the device.
-2. **It cannot regress the working image.**  `local/kernel-tree` stays the tree
-   that produces `0x3547D613`; the experiment lives in a copy that can be deleted.
-3. **It fixes the `O=` problem honestly.**  `local/kernel-tree` is dirty so `O=`
-   refuses it, and `local/pristine/linux-7.3.3` has no PlayBook support at all
-   (trap 378, the failed flash).  A copy of the *patched* tree builds in-tree and
-   keeps every board file.
-4. **`mrproper` first**, or the copy carries the old closed-DDK objects and
-   `drivers/gpu/drm/Makefile` still says `obj-$(CONFIG_SGX) += pvrsgx/`.
-
-**Verification of the plan, not the result.**  `local/kernel-tree-sgx` (after
-`cp -a` + `make mrproper`) configures as `CONFIG_DRM_POWERVR_SGX=y`,
-`CONFIG_DRM_POWERVR_SGX_OF=y`, **no `CONFIG_SGX`**, with
-`omap4-winchester.dts` and `drivers/misc/pbmon.c` present.  Whether the kernel
-boots and the driver binds is the next measurement — it costs one region-0 flash
-and one `BOOTCTR_FCTRY` boot, and the way back is re-flashing the `0x3547D613`
-image.
-
-**Constraint.**  With the closed DDK off, the SGX540 has **no working driver** on
-that boot: the desktop will not come up on the GPU.  Expect a degraded boot and
-read the panel; the point of this boot is the driver's `dmesg` line
-(`SGX core id 0x01140000 revision 0x00010200: TI OMAP4430 (SGX540 1.2.0)`), not a
-usable desktop.  Revert by re-flashing region 0.
-
-**Evidence.**  `local/kernel-tree/drivers/gpu/drm/{Kconfig:367,Makefile:241}`
-(the vendored DDK); `powervr_sgx/Kconfig` ("Not compatible with the out-of-tree
-PowerVR services driver … bind one or the other"); `KNOWN-ISSUES.md` traps
-375/378; operator suggestion, session 73.
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
 ## 112. The SGX540 port's per-core values are ours and gated on `SINGLE_CONTEXT`; the DDK 1.8 drop is K (session 74)
 
-**Decision.**  Keep every SGX540 difference from the SGX545 **inside the
-per-core configuration** (`drm/powervr_sgx/pvrsgx_core.c`'s `sgx540` entry and
-`ukernel/cores/sgx540.py`), gated on a `SINGLE_CONTEXT` flag, and hold the SGX545
-serial image **byte-identical** (`ukernel/golden/sgx545.sha256`) as the gate on
-every such change.  Take SGX540 register and structure facts from the
-operator-supplied **GPL-2 DDK 1.8 drop** as **K** evidence; treat the same drop's
-microkernel specification PDFs as **unusable**, because they are marked "Strictly
-Confidential".
-
-**Why.**  Four SGX545-shaped assumptions had to be corrected before the driver
-would run the microkernel, and each is the same shape: a value that is *right for
-the core the image was developed on* and wrong here.  Three of the four came from
-a GPL-2 header or the DDK's own source; the decisive one
-(`EUR_CR_PDS_CACHE_STATUS` 0x138 having **one** completion group, not two) was
-invisible in our vendored 1.17 drop, which omits the microkernel-side registers
-entirely.  Keeping the changes in the per-core table is what makes them safe: the
-SGX545 image has stayed byte-identical through all of them, so a regression
-there is impossible, and the diff is reviewable as data rather than as logic.
-
-**Constraint.**  Nothing goes upstream until the core draws (DECISIONS §110).
-The DDK drop lives **outside the repository**
-(`/home/psyden/Pdrive/GFX_Linux_DDK-master`) and no copy is kept — cite it by
-path and line, as with the QNX material.  The closed-material boundary is
-recorded in `docs/reference/sgx540-ddk18-facts.md` §9 so it is not re-litigated.
-The acceptance criterion for a "port" is still *runs and draws*, and what is
-reached so far is a started microkernel whose event program is entered once;
-session 75 measured that it is never re-dispatched (§113), so "completes a NULL
-job" is withdrawn — that job was the driver's timeout.
-
-**Evidence.**  Report 277; `docs/reference/sgx540-ddk18-facts.md` (the K facts
-with citations); `docs/captures/sgx540-ukernel-{list0,start,first-job}-2026-11-26.txt`;
-`rootfs/powervr-sgx/0002-sgx540-one-context-list0.patch`;
-`ukernel/golden/check.py` green after every change; traps 384-387;
-`docs/contradictions/sgx540-ukernel-srvinit-vs-powervr_sgx.md` (resolved).
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
 ## 113. An instrument counts entries, not state; and a uAPI "pass" is not evidence until its fence is understood (session 75)
 
@@ -4300,46 +4128,9 @@ at the input path.  The hd3 flasher image still carries neither llvmpipe nor
 
 ## 115. The vendor's microkernel is REFERENCE, never a deployment target — the open driver compiles its own (operator, session 76)
 
-The DDK 1.8 drop contains the SGX540 microkernel as **source and as a prebuilt
-binary** (`services4/srvinit/devices/sgx/eventhandler.pds.asm`, and
-`eurasiacon/binary2_540_omap4430_android_{debug,release}/…/ukernel.bin`, 22 192 B
-`cfc577aa…` / 19 984 B `ff69e400…`).  That makes "just run the vendor's image" a
-tempting shortcut, and I proposed an adapter for it.  The operator's direction:
-
-> "if you mean to just use the vendor's compiled microkernel, i don't think that's
-> right, the open driver should compile it's own microkernel too, because we could
-> write it cleaner and perhaps better, and the vendor might not be written to
-> support or implement modern things mesa might need.  It's fine to read the
-> vendor driver and microkernel source and to write our own, of course."
-
-**Decision: the microkernel this port runs is always ours.  The vendor's binary is
-evidence, never a deployment target.**  The reasons are the operator's and they
-stand on their own: a 2014 blob built by a closed toolchain cannot be maintained
-here and cannot be assumed to implement what a current Mesa needs.  (The drop also
-carries its microkernel's spec PDFs marked **"Strictly Confidential"**, so the
-*vendor's own* documentation of the binary is not usable evidence either — another
-reason the source we can read is the better foundation.)
-
-**What the vendor source is therefore for**, and all of it was used this session:
-
-* it pins shipped behaviour — the entry table (`ukernel_labels.h`: `EVENTHANDLER
-  0x50`, `TIMER 0x2AD0`, `GETMISCINFO 0xEE0`), and the fact that the event program
-  is a **PDS dispatcher over `ir0`/`ir1`** (`EURASIA_PDS_IR0_EDM_EVENT_TIMER` is
-  **bit 1** there, versus b29 in the `EUR_CR_EVENT_STATUS` our entry polls), with
-  its `INPUT_*` constants host-patched at load (`sgxinit.c:2507-2510`; word
-  indices in the generated `eventhandler_pds.h`);
-* it cross-checks our assembler — the vendor's own instruction
-  `emit.t2 r0, r2, r4 [f12 f13 imm=3138]` assembles to `00800104 fb20b188`
-  byte-for-byte, and round-trips;
-* it cleared a suspicion without a boot: **rev 120 defines no
-  `FIX_HW_BRN_29104`**, so the vendor also ends a task with a bare `mov.end` and
-  no `phas`, exactly as our `a.end()` does.  Not a difference; do not "fix" it.
-
-**Consequence for the port, recorded so it is not re-litigated:** our loader
-patches only `ctlblk` and `pdtable`, and does **no** PDS-input routing at all —
-that is the largest single structural difference from the vendor's design, and it
-is ours to close in our own code.  (Session 76; capture
-`docs/captures/sgx540-vendor-ukernel-source-2026-11-26.txt`.)
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
 ## 116. Parse every control-block dump by word index, verify a new instrument by disassembling it, and give a self-clearing register a landing control (session 77)
 
@@ -4381,115 +4172,15 @@ measurement, the doorbell control, the dispatch-register dump); traps 406–408.
 
 ## 117. The sgx540 entry takes the sgx545 command tables verbatim; every per-core register constant is settled against the 540 header or the vendor binary's write set (session 79)
 
-**Decision.**  Wire the render job type by giving `sgx540_render`/
-`sgx540_ta_kick`/`sgx540_transfer` the **sgx545 command tables verbatim**
-(`.supported = true`, the shared `fields`/`exts`, and
-`pvrsgx_cmd_core_sgx540.pds_row_bytes = 16`), and settle every µkernel
-per-core register constant by the 540 header **or** the vendor 540 binary's
-register-write set — never by carrying an SGX545 value.  The SGX545 serial
-image stays byte-identical through every change (DECISIONS §112's rule).
-
-**Why.**  The base and extension structs are shared uAPI and the render path
-(`pvrsgx_render_job_build`) reads the `sgx545_render`/`sgx545_ta_kick` union
-members unconditionally, so the tables are the only way to advertise the
-render type; Mesa sizes PDS programs in 16-byte rows on every core of this
-family.  The campaign that followed found **five** SGX545-shaped µkernel
-constants, each fixed against a primary source: the 0x138 invalidate-done
-masks (per-request 0x03/0x05 — the vendor's own ack is `0x140 ← 2`, the
-BRN_31474 shape), the OTPM OP write (the 540's `MTE_OTPM_OP` has no bit 3),
-the STATUS2 mem-clear wait (545-only), the DPM PDS-page threshold (0x614,
-not 0x668), and the free-list mode selector (absent on the 540).  The
-measured result: the first render job is consumed end to end and its failure
-point is localized to the VDM's control-stream execution — the host-kick
-path and TA register programming are exhausted as suspects.
-
-**Constraint.**  Nothing goes upstream until the core draws (DECISIONS
-§110); the session-77/79 driver+firmware changes are still not in a patch
-file — export before any upstream move.  The vendor binary is reference
-evidence only, never a deployment target (DECISIONS §115).  The known-open
-µkernel defects from the same diff (the `TA_TE` tail's 0x230 mapping and the
-SGX545-only register tail) are trap 415.
-
-**Evidence.**  Report 282; `docs/captures/sgx540-first-render-2026-11-27.txt`
-(boots 1-7); traps 413-415; `pvrsgx_cmd_defs.c` (the sgx540 entry);
-`ukernel/cores/sgx540.py` (the fixed constants); the vendor write-set diff
-method (§0b of HANDOFF-80).
-
-**Added at the session-80 close, from the same day's evidence — two rules, each
-earned by an experiment.**
-
-1. **A per-core field in the vendor's source is not the fix until the failure
-   moves.**  The whole spec of this item is "settle every per-core constant
-   against a primary source", and session 80 did that for three more fields of
-   the VDM control stream (the index-list header's `IDXPRES45` b24, the state
-   record's `PARTITIONS`, and the draw's word 5 — `sgxdefs.h:1124-1155` plus
-   every `#if defined(SGX545)` in `eurasiacon/opengles2/`).  All three are
-   genuinely wrong in our generator, and emitting the SGX540 values changed
-   **nothing**: identical timeout, identical mid-hang state, twice, with the
-   word-level diff stated in advance (4 of 28 words; then 2 of 28).  So a
-   citation establishes *what is right*, never *what is blocking* — the second
-   still needs the render.  Keep the measurement in the capture and the
-   citation at the code site rather than deploying an untested "fix".
-2. **A `git checkout` of an uncommitted work tree loses more than the change
-   you meant to revert.**  Session 79's VDM-stream dump lived in the same file
-   and was never committed; reverting the session-80 encoding experiment took
-   it too.  It was restored verbatim from the capture and re-proved by dumping
-   the stream again (the 28 words match), but the rule is the project's own:
-   **commit the instrument before you experiment on the file that holds it.**
-
-**Evidence for both.**  `docs/captures/sgx540-first-render-2026-11-27.txt`,
-"SESSION 80 CONTINUATION" (the two experiments' word diffs and the identical
-timeout lines; the commit note for the restored dump); traps 416/417;
-`docs/sessions/session-80.md`.
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
 ## 118. The whole DDK 1.8 drop is usable evidence — its microkernel source and its specification PDFs included (operator, session 80)
 
-**Decision.**  Read **anything** in the GPL-2 DDK 1.8 drop, and cite it: the
-headers, the host-side `srvinit` C, the **microkernel assembly**
-(`services4/srvinit/devices/sgx/*.asm`), **and the specification PDFs** in that
-drop's `docs/`.  Search the PDFs directly — `pdftotext -layout <pdf> <txt>` works
-on all of them.  The earlier "the specs are Strictly Confidential, so they are
-not usable evidence" reading is **withdrawn by the operator**:
-
-> "Don't worry about that, feel free to read them and grep them for anything we
-> need."
-
-**Why this changes the method.**  The specs describe the *behaviour* this port
-has been reconstructing from binaries and inference.  Session 80's best find
-came from one paragraph of `SGX Services Microkernel.Overview.1.1.5` §6.2.3 —
-the scene becomes renderable **only** on a kick carrying
-`SGXMKIF_TAFLAGS_LASTKICK` — which our µkernel never tests (trap 420).  Read the
-spec *first* for a behavioural question (kick semantics, run lists, completion,
-power), and the binary/source for what a specific instruction does.  The 30 PDFs
-in that drop cover the services architecture, the microkernel overview and
-scheduling, the Platform Guide for **OMAP4 Blaze** (our platform), the EGL/GLES
-reference drivers and the test specifications.
-
-**What this does NOT change.**  DECISIONS §115 stands unchanged and is not in
-tension with this: the microkernel this port *runs* is still **ours**, and the
-vendor's binary is still evidence, never a deployment target.  Reading their
-spec does not make their 2014 blob maintainable or modern-Mesa-capable.  (It
-does make "load the vendor image once as a control" a question worth answering —
-and session 80 answered that it is a driver port, not a file swap: the vendor
-image exports 54 per-command entry points where our driver registers programs
-0-4 only, and needs a three-program `emitpds` launch where ours is one `kick`
-with `ctlblk`/`pdtable`.  Even the `limm` patch sites do not line up: the vendor
-image has **9** sites matching our magic `(w0 & 0x1fffff) == 0xdbeef`, but all 9
-carry word 1 = `0xfc237150` — the sentinel `0xdeadbeef` *fully encoded* — where
-our own image's 2 placeholders carry `0xfc200000` (value bits clear).  Our
-`fw_limm()` guard `!(i[1] & 0x0003f1f0)` therefore **rejects all 9 vendor
-sites**; see `drm/powervr_sgx/pvrsgx_fw.c:170-182`.)
-
-**Provenance.**  `/home/psyden/Pdrive/GFX_Linux_DDK-master/` (operator-supplied,
-outside the repository).  The repository keeps **no copy**; cite path and
-line/page as with the QNX material.  The files are `docs/*.pdf` (30 files), the
-microkernel asm under `services4/srvinit/devices/sgx/`, the release binary under
-`eurasia/eurasiacon/binary2_540_omap4430_android_release/target/intermediates/ukernel/`
-(note the `eurasia/` segment the older notes omit).
-
-**Evidence.**  `docs/sessions/session-80.md` (the `LASTKICK` finding and the
-vendor-image analysis); trap 420; `docs/reference/sgx540-ddk18-facts.md` §9,
-whose "not usable as evidence" paragraph is superseded by this decision.
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
 ## 119. The desktop is on llvmpipe because the closed pvr stack is blocked at modprobe — measure the renderer, never `map_files` (session 80)
 
@@ -4521,340 +4212,39 @@ is what makes `map_files`/`maps` alone misleading.
 
 ## 120. `LASTKICK` is excluded — a flag is only a suspect on the kick that carries it; and one control-block word, one instrument (session 81)
 
-**Decision.**  Retire `SGXMKIF_TAFLAGS_LASTKICK` as the render stall's cause and
-**do not** add last-kick work to `ta_finished` as a fix attempt.  The next
-discriminators are the `IDXFIFO` clock gate, the launch stub, and kick 1's TA
-execution itself.  Separately: an instrument may not share a control-block word
-with another instrument — check every `UK_*` block, not only the live-state
-constants, before enabling one.
-
-**Why.**  HANDOFF-81 §0b's step 1 was a measurement, and it answered the
-question in the opposite direction to the hypothesis.  With `UK_CCBTRACE=1`
-(and no `UK_WAITLOG`) the µkernel recorded the command's `ta_flags` word at
-ctlblk 0x38: the default `-k 2` render gives **`0x71`** (`FLAGS_BASE 0x60 |
-FIRSTKICK 1 | INVAL_USE 0x10`) and a `-k 1` render **`0x73`** (adds
-`LASTKICK 2`), with `cmd+0x58` ready = 1.  So delivery is clean and the
-µkernel sees LASTKICK when a kick carries it.  But `last = (k == nkicks - 1)`
-puts LASTKICK on **kick 2**, and the µkernel never services kick 2 because kick
-1's TA never finishes (`do_ta` count stays 1).  **The flag is downstream of the
-stall**: a `ta_finished` branch cannot run for a TA that never finishes, which
-is why the "missing branch" shape (a plausible structural suspect) predicts the
-symptom but cannot explain it.  The handoff's premise that the default two-kick
-render puts LAST on kick 1 was an arithmetic slip.
-
-The instrument rule is the trap-403 lesson applied one level out: the build the
-handoff documented set `UK_WAITLOG` (0x38 = `EVENT_STATUS2`, every timer tick)
-and `UK_CCBTRACE` (0x38 = `cmd+0x04`, once per `do_ta`) at the same time, so the
-first boot's read was the trap-417 constant `0x10` and looked like a result.
-`UK_TICKLOG` also writes 0x37 (`0x22222222`) and `UK_TMRLOG` 0x38.  The
-production of a value is not evidence until the word has exactly one writer.
-
-**Constraint.**  The clean build is `kick18ccb` (`d4087521…`,
-`UK_CCBTRACE` without `UK_WAITLOG`); its SGX545 golden is byte-identical
-(`83b5b0a7…`) and the offline tests pass.  The earlier invalid build is kept as
-`.kick17ccbtrace` (`79bffc34…`) and must not be cited.  The µkernel we run is
-still ours (DECISIONS §115); nothing here changes that.  A render submission
-also storms IRQ 147 to the kernel's 100 000 limit and gets the SGX interrupt
-disabled for the rest of that boot (trap 423), so reboot before any measurement
-that depends on SGX interrupts — a timeout in a post-storm boot is not pure GPU
-evidence.
-
-**Evidence.**  `docs/captures/sgx540-first-render-2026-11-27.txt`, "SESSION 81"
-(the two builds, the word dumps, the `-k 1` control); traps 419, 420, 422, 423;
-`drm/powervr_sgx/pvrsgx_render.c:806,874-876`; `ukernel/ukernel.py:53,1612-1618`.
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
 ## 121. The render stall is in the STATE_LOAD records; bisect the stream with env-gated knobs, and batch variants per boot (session 81)
 
-**Decision.**  Keep the generator's environment-gated stream knobs
-(`SGXGEN_NO_STATE`, `SGXGEN_NO_PRIM`, `SGXGEN_NO_CLEAR`, `SGXGEN_NO_DRAW`,
-`SGXGEN_STATE_STUB`, `SGXGEN_STATE_540`, `SGXGEN_STATE_DEP`) as the tool for
-this class of question, and — because a render submission can wedge the DMM and
-the panel (trap 424; intermittent) — submit several variants **per boot** and
-read the GPU's own
-state mid-hang (`CLKGATESTATUS`, `TE_SCREEN`, `EVENT_STATUS`, `BIF_FAULT`,
-`DPM_PAGE_STATUS`) instead of treating the panel or the driver's verdict as the
-instrument.  The next unit of work is the state-copy **program and segment**,
-not the record's field layout.
-
-**Why.**  One boot's bisection settled what four sessions of argument had not:
-removing the PRIM records changes nothing, while removing the STATE_LOAD
-records lets the **TE clock wake** (`CLKGATESTATUS` `0x001800f8`, b3).  So the
-VDM stops inside the state loads, before the draw, and the b19 `IDXFIFO` latch
-is not the draw's index fetch (it latches with no PRIM in the stream).  The
-field-level suspects were then tested in the same boot and all excluded: the
-vendor's own 540 builder (`validate.c:3055-3072`) says `USEPIPE =
-(USEPIPE_1+pipe)<<13` with the pipe rotating 0..3 and `PARTITIONS = 1` (b9),
-and its copy task sets `PDSDMADEPENDENCY` (b21); our record differs in all
-three, and correcting them one at a time and together still stalls identically.
-A HALT-only state program also stalls, which points at the record waiting for
-the copy task to *complete*.
-
-**Constraint.**  The knobs default off, so the production stream is unchanged;
-the SGX545 golden and the offline microkernel tests are untouched by a
-client-tool change.  The panel/desktop is not a witness after a render (trap
-424); a reboot restores it.  Nothing goes upstream (DECISIONS §110).
-
-**Evidence.**  Trap 425; `docs/captures/sgx540-first-render-2026-11-27.txt`,
-"VDM-STREAM BISECTION"; the vendor's
-`opengles2/validate.c:3033-3090` (state record) and
-`…/pds_mte_state_copy/pds_mte_state_copy.h` (the 23-word program and
-`PDS_MTESTATECOPY_DATA_SEGMENT_SIZE = 64`).
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
 ## 122. The render stall is the MTE state EMIT (`MTE_EMIT` b17); diffing the DDK's own reference builder is the way to find a structural suspect (session 82)
 
-**Decision.**  Treat the render stall as **the VDM waiting for the MTE state
-emit** from the state-copy task: `MTE_EMIT` (b17) is the load-bearing field of
-the primary state record, and the next work is to make the state-copy task
-deliver that emit (or prove it never runs), not to vary the record's other
-fields.  Keep the word-level diff against the DDK's own reference frame builder
-as the instrument for "a record/ordering/structure we lack", and keep the
-generator's structural variants behind env knobs (`SGXGEN_REL_PDS`,
-`SGXGEN_STATE_NO_MTEEMIT/NO_SD/PIPE_ALL`, `MKUSSE_VENDOR_STATE`) so they never
-change the production stream.
-
-**Why.**  HANDOFF-82 §0b asked for the diff.  It found exactly one structural
-difference not previously varied — every PDS address in the VDM stream is
-`PDSExecBase`-relative on a core without `EDM_VERTEX_PDSADDR_FULL_RANGE`, and
-ours were absolute — and emitting the relative form changed the stream
-byte-for-byte but left the stall field-for-field identical.  That is a real
-divergence and a clean negative (per §117's rule, cited and measured, not
-deployed).  The diff then pointed at the record *type*: the primary MTE record
-stalls, the vertex-secondary one does not, and they differ in `MTE_EMIT`.  A
-one-variable bisection confirmed it — clearing b17 wakes the TE
-(`CLKGATESTATUS 0x001800f8`), clearing `SD` or setting `USEPIPE_ALL` does not.
-The vendor's exact 540 state-emit USE program form (`usegen.c:592-700`: no
-`phas`, no prologue, no VCB, `EMITMTE` flags `END` only, `src1 = numWrites`)
-still stalls, which moves the suspicion from the emit instruction to the task's
-launch (the PDS program's `DOUTD`/`DOUTU`).
-
-**Constraint.**  Production stream unchanged: the absolute PDS address and the
-plain state-emit program stay the defaults (all knobs default off), and the
-SGX545 golden is untouched (a client-tool change).  Nothing goes upstream
-(§110).  The vendor's compiled state-copy program and the GPU-side marker are
-the two experiments this hands on; do not re-run the excluded record-field
-variants (traps 416/425).
-
-**Evidence.**  Report 283; `docs/captures/sgx540-first-render-2026-11-27.txt`,
-"SESSION 82"; traps 426/427; `eurasia/unittests/sgx_render_flip_test/
-sgx_render_flip_test.c` (`srft_WriteMTEStateToVDM:2488`,
-`srft_WriteMTETerminateCode:3142`, `srft_WriteIndexListToVDM:3017/3064`) and
-`eurasiacon/opengles2/validate.c:387-388,3062-3067`; the tools
-`/tmp/powervr_sgx_frame.loc` `68bc15af…`, `.relpds` `ebf463f3…`, `.vend`
-`a0d48593…`.
-
-**Added at the session-82 close (after the operator resumed it) — the client is
-PROVEN, the wall is the SGX540 µkernel, and two config bugs were fixed.**
-
-* **The client stream is proven against the DDK's own 540 capture.**
-  `docs/STATE.md` §2 (24 on-disk captures) gives the clear's record as
-  `43040e00 0e022403` — info word `0e022403`, byte-identical to ours — with the
-  program `tst;bra;doutd ds0[0..1]; tst;bra;doutd ds0[2..3]; doutu ds0[4..5]`,
-  exactly our `state_block()`; our `emit.t1` (`a0200600 fb2f4000`) equals the
-  vendor's `BuildEMITMTE`, and `f3_20` IS `EMIT_FREEP`.  The kernel builds the
-  same TA command (`pvrsgx_render.c`), and the upstream frame tool renders on
-  CE5310.  So the stream, the command and every client-side encoding are
-  correct.
-* **Therefore the wall is the µkernel's dispatch of the VDM state-copy USSE
-  task, not the client.**  Excluded by measurement: the state-copy `DOUTD`, the
-  USE pipe (0/1/all), the residual record fields, and the per-pipe service
-  counters (which do not track VDM TA tasks).
-* **Two config bugs fixed to the vendor's value, neither moving the stall**
-  (traps 428): `EUR_CR_USE_CTRL` (0x0a00) was unset on the 540 (must be
-  `0x7c000`, `srvinit.c:4124`); `DMS_CTRL`'s EDM count was 63 (trap 401 wrongly
-  assumed rev 120 has BRN-23632 — `sgxerrata.h` puts it only in the SGX530/
-  SGX531 blocks) and is 32 (`0x00208200`).
-* **The next experiment is µkernel-side:** `FIX_HW_BRN_33181`
-  (`IDLETA`/`RESUME_TA`, idle the TA USE core), a firmware trace of the `do_ta`
-  `cmd+0x14`/`a74` path (trap 429), and the frame tool's two-kick layout.  The
-  KEEP rule stands: match the DDK capture/encoder before probing the µkernel.
-
-**Evidence.**  Traps 426/428/429; report 283 §7/§8; the capture's "SESSION 82
-CONTINUATION"; driver modules `6ca3b4bf…` (USE_CTRL) and `92e14ad4…` (EDM 32).
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
 ## 123. A GPU-side instrument must have a positive control on the same core path — and on this stack the client task classes are all downstream of the stall (session 83)
 
-**Decision.**  Do not read a GPU-side marker's zero as "the task did not run" until
-a store from a task of the **same class, on the same pipe, in the same frame** has
-been observed to land.  Keep the session-83 marker (`SGXGEN_STATE_MARK` in
-`tools/gen/{mkusse.py,sgxgen.c}`, `drm/tests/powervr_sgx_frame.c`'s readback) as
-the instrument, but treat its output as **unvalidated** until one of the routes in
-the trap-430 list is taken.  The session-82 question stays open.
-
-**Why.**  HANDOFF-83 §0b step 1 was the cheapest experiment on the list, and it
-was built and run (four marker programs; one client-only tool; no reboot).  Every
-marker read 0, and so did every control that could be devised: the state-emit task,
-the clear's vertex task, the pixel-event ptoff task, and a `sa0`-base store in the
-vertex-secondary task.  Per §113 a zero from an uncontrolled instrument is not
-evidence.  The reason is measured, not inferred: **the vertex pipe services
-nothing** (`USE0/1_SERV_VERTEX` and `USE0_SERV_PIXEL` are EMPTY at idle, mid-hang
-and after), the state-copy task runs on the vertex heap, and the one pipe that
-services tasks (`USE0_SERV_EVENT`) is the microkernel's own event handler — the
-client's pixel-event program is dispatched per 3D tile, which never starts while
-the VDM stalls.  So in a stalling frame there is **no client task class that can
-serve as a positive control**, and the marker as handed over cannot answer its
-question.  This is the §113 rule applied to the GPU side: an instrument must be
-proven where it is used, not where the hardware is healthy.
-
-**What the session settled as instrument rules** (each cost a real defect and was
-fixed): `st.a.d base, #0` writes `base + 4`, not `base` (ISA.md:1485); patching an
-assembled `limm` must be a read-modify-write (the naive rewrite drops `skipinv`,
-`fc200000` → `fca00000`); a shmem BO mapped by `drm_gem_shmem_object_mmap` is
-**cacheable** (`map_wc` is not set), so a GPU store is invisible to a plain load
-after a `memset` — clean and invalidate first; a marker placed before the `phas`
-may not execute, so it goes after; and a program that uses `r` registers needs a
-nonzero DOUTU word-0 temp count (PDS.md:301-305).  The `limm` patch matches
-`sgx-asm` word-for-word for nine addresses including `0` and `0xffffffff`.
-
-**Constraint.**  Production is unchanged: every `usse_*_w[]` the production path
-uses is byte-identical to the pre-session header, the marker is behind
-`SGXGEN_STATE_MARK`, and the default render reproduces the baseline stall.  The
-device tool is `/tmp/powervr_sgx_frame.s83` `3da50fab…`; the pre-session tools are
-untouched.  No media write, no flash, no module or firmware change, no RPMB write.
-Nothing goes upstream (§110).
-
-**Evidence.**  Trap 430; `docs/captures/sgx540-first-render-2026-11-27.txt`,
-"SESSION 83"; `docs/sessions/session-83.md`; the live `status` USE service
-counters; `tools/gen/mkusse.py` (`state_mark`, the four marker programs) and
-`tools/gen/sgxgen.c` (`SGXGEN_STATE_MARK`, `limm_patch`, `usse_load_patched`).
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
 ## 124. A register field's POSITION is part of the per-core contract — derive it from the core's header, never share one constant (session 83)
 
-**Decision.**  Treat a register *field's bit position* exactly like the register
-address: per-core, taken from that core's own `sgx####defs.h`, and gated in the
-core table.  The specific case is `EUR_CR_DMS_CTRL`'s
-`MAX_NUM_VERTEX_PARTITIONS` / `_PIXEL_PARTITIONS`, but the rule is general and
-applies to every value the port has carried as a single `#define`.
-
-**Why.**  The port sent `TA_CTL = 0x50000000` for every core.  That is
-`10 << 27`, the **SGX545's** default vertex-partition count at its shift 27 in a
-5-bit field.  `sgx540defs.h` puts the same field at shift **25** in **3** bits
-(MASK `0x0E000000`), so on the SGX540 the value evaluates to **zero vertex
-partitions** — and the microkernel copies the TA command's control words into
-that field at every kick (`ta.asm:3507-3548`).  The pixel half had the mirror
-problem: the µkernel ORs `HWRENDERDETAILS.ui32NumPixelPartitions` (+0x6c) into
-the same register at the 3D and in SPM, and our render-details struct kept +0x6c
-inside a private pad, so the 3D got zero pixel partitions too.  The vendor
-derives both per core from `SGX_DEFAULT_MAX_NUM_{VERTEX,PIXEL}_PARTITIONS`
-(`sgxkick_client.c:896-913,1024`; `sgxinfo_client.h`), which is exactly the
-per-core discipline this project already applies to register *addresses*
-(DECISIONS §112, §117) — the shift had simply been overlooked because the value
-was a bare constant that looked plausible.
-
-**The measured consequence is the useful part.**  Fixing it changed the failure
-from a silent, 2-second `job timed out` (the signature sessions 79-82 chased)
-into a **specific, reproducible page fault**: `job page fault at 0x00401000
-(BIF status 0x0000e000, requestor 0x2000, write)`, 3/3 renders.  `0xe000` is
-FAULT | `PF_N_RW` (**a write**) | `FLUSH_COMPLETE`, and `0x00401000` is 4 MiB +
-4 KiB — the shape of an address used relative to a heap when it should be
-absolute — mapping in no heap the VM has.  So the job now reaches a memory access
-it never reached before.  **A stall that moves is progress even when the frame
-still fails**; it converts an unbounded "the VDM waits" into a bounded "this
-pointer is wrong".
-
-**Constraint.**  The SGX545's serial image and its command bytes are unchanged
-(`.ta_ctl = 10 << 27`, `.pixel_partitions = 31 << 22` reproduce the old
-constants exactly).  The values live on `struct pvrsgx_cmd_core` with the field
-mask and the citation, `pvrsgx_fw_render_details.num_pixel_partitions` carries a
-`static_assert(offsetof(...) == 0x6c)` so the pad cannot swallow it again, and
-KUnit's `core_test_sgx540` asserts each core's values and that each fits its own
-core's mask.  Nothing goes upstream (§110).
-
-**Evidence.**  Trap 431; `docs/captures/sgx540-first-render-2026-11-27.txt`,
-"SESSION 83 CONTINUATION"; the live TA command reading cmd+0x14/+0x18 =
-`08000000`; the DDK 1.8 headers `sgx{540,545,535,543}defs.h`, `ta.asm`,
-`3d.asm`, `spm.asm`, `sgxkick_client.c`, `sgxinfo_client.h`; modules
-`92e14ad4…` (before) and `21833840…` (after).
-
-**Added at the session-83 close — three consequences of the fix, recorded so they
-are not misread later.**
-
-1. **The fix's measured effect is a *change of failure*, not a render.**  The job
-   went from `job timed out (… events 0x0/0x10)` to
-   `job page fault at 0x00401000 (… write)`, 3/3.  That fault is now diagnosed as
-   a **side effect**: it runs with the client PD loaded, `0x00401000` is inside
-   the general heap but unallocated, and **mapping 1 MiB at `0x400000` removes it
-   and restores the timeout** (trap 432).  So the render wall is unchanged, and a
-   "the stall moved" result is progress in *diagnosability*, not in rendering.
-   Say so; do not report the fault as the wall.
-2. **The per-core rule now needs a companion: a field's offset in a reconstructed
-   struct is ours, not the vendor's.**  Our `struct pvrsgx_fw_render_details` is a
-   flat reconstruction (0x1ec bytes) of a struct the vendor defines nested
-   (`SGXMKIF_HWRENDERDETAILS` = `SGXMKIF_3DREGISTERS` prologue + sync-object
-   arrays, `sizeof` 0x90), so **no 1.8 offset may be copied into it**.  Trap 431's
-   values are correct *for our layout* (the live dump proves `rd+0x6c =
-   0x01800000`); a future field must be justified against our reconstruction and
-   the µkernel's own read site, not against the vendor's byte offsets.
-3. **The kernel-module source is part of the drop.**  `eurasia_km/services4/
-   srvkm/devices/sgx/` sits beside `eurasia/` and was missed by earlier sessions
-   and by this session's first pass.  Read both trees before concluding a
-   behaviour is "not in the source" (§118).
-
-**Evidence for all three.**  Traps 431/432; the capture's eighth and ninth
-parts; the driver's own fault message (`DIR_LIST_BASE0` vs kernel PD,
-`*_REQ_BASE`, `MEM_REQ_STAT`); `eurasia_km/` directory listing.
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
 ## 125. An instrument that changes the layout it is supposed to probe is not an instrument — and a bounded writer is a named defect (session 84)
 
-**Decision.**  Before a measurement whose meaning depends on a *layout*, check
-what the knob actually does to that layout, and make it change one thing.  When a
-sweep's answer is "the fault stops at size S", report S as the writer's footprint
-**only** after showing that the unprobed layout was unchanged — and then try to
-move S with the client, because a footprint that does not respond to the client is
-not a client field.
-
-**Why.**  HANDOFF-84 §0b's sweep could not answer its own question, and finding
-that cost nothing because it was measured with `-n 0` (setup only, no render, so
-no GPU reset).  `SGXGEN_MAP_AT` did not add coverage: it **relocated the tool's
-own next general-heap allocation** to the chosen address.  So every point both
-mapped the target *and* unmapped the baseline region — two variables — and because
-`bo_alloc` only grows a size, the three smallest prescribed sizes were the same
-configuration.  Reworked as `map_extra_range()` (a separate bound range the bump
-allocator steps over), the layout is byte-for-byte the baseline's and the tool
-announces what it mapped.
-
-The measurement then said something §0b had not anticipated.  The writer covers
-**`[heap_base+0x400000, +0x6000)` — 5 pages, 20 KiB** — and **does not move** when
-the surface size (64/256/512), the kick count (1/2), the draw or the primitives
-change; every client size §0b listed scales with exactly those.  So the base is
-not a client field.  `SGXGEN_NO_STATE` moves the write to `0x0dc00000` =
-`PDS_EXEC_BASE` to the byte, which says the base is picked from two field classes
-and the defect is the **offset**.  And the VDM ring happening to be `0x5000` —
-the same 20 KiB — is a coincidence: doubling it does not move the boundary.
-
-Two instrument lessons, both of the §113/§116 family and both earned here:
-
-1. **A knob that relocates is not a knob that covers.**  The session-83 tool's
-   readings were still useful ("mapping *a* range clears the fault"), but the
-   *size* sweep built on it could not be extrapolated, and its second fault
-   (`0x0001f000`, requestor `0x0002`) was that tool's unmapped baseline ring —
-   which had been read as a second writer.  With the corrected knob the fault is
-   `0x40xxx`/`0x2000` in every configuration, so the "two writers" reading is
-   withdrawn.
-2. **An instruction's encoding is part of reading a binary.**  The live
-   microkernel contains the word `0x00400000` three times, and pairing it with the
-   following `0xfc200000` suggested three `limm` sites computing the fault's base.
-   A `limm` carries its immediate *inside one instruction word*
-   (`ISA.md:1604`), so those are data; decoding every instruction for
-   `imm == 0x400000` finds none.  The 4 MiB is computed at run time.  Corrected
-   before it was used as a claim — the trap-403/406/410 class applied to a
-   disassembly reading rather than to a store.
-
-**Constraint.**  Client-side only: no module, no firmware, no flash, no media
-write, and the production stream is unchanged.  The corrected tool is
-`/tmp/frame-mapto2` `f6b5c81a…`; session 83's `/tmp/frame-mapto` `775889e7…`
-relocates and its layouts must not be cited.  Every number is from a boot with
-`resets 0` — a swept GPU is not a witness (traps 423/424).
-
-**What this does NOT decide.**  Whether the out-of-allocation write is in scope
-before the render wall: it is a real memory-safety defect (20 KiB at a fixed 4 MiB
-offset into a heap the client never allocated) but it is not the blocker, and
-session 83's ninth part already showed the wall underneath it is unchanged.  That
-is the operator's call.  Nothing goes upstream (§110).
-
-**Evidence.**  Trap 433; `docs/captures/sgx540-first-render-2026-11-27.txt`,
-"SESSION 84"; `docs/sessions/session-84.md`;
-`local/work/powervr_sgx/tools/gen/{sgxgen.c,sgxgen.h}` (`map_extra_range`);
-`local/work/powervr_sgx/docs/ISA.md:1604` (the `limm` encoding).
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
 ## 126. Time a failure with a real clock; a fault that ends the job early is masking what is underneath; and a readback must be able to see a write (session 84)
 
@@ -4917,379 +4307,45 @@ rev-120 block); `sgx540defs.h:2828` (the `SB` field).
 
 ## 127. Read the driver's own coredump before building an instrument — and a valid PDE with an empty PTE is a different bug from a missing table (session 84)
 
-**Decision.**  Before adding an instrument for a memory fault, read the one the
-driver already has.  `pvrsgx_dump.c`'s `dump_bif()` translates the faulting
-address in the **client directory** and prints PDE and PTE, and it rides the
-**devcoredump** (`CONFIG_DEV_COREDUMP=y` is in the image) — so
-`/sys/class/devcoredump/devcdN/data` already answers "is the walk sound?", and it
-had never been read in ten sessions of work on this fault.
-
-**What it said, and why it changes the diagnosis.**  Two one-variable boots:
-
-| configuration | `job's` directory |
-|---|---|
-| baseline (nothing mapped at `0x401000`; PDE index 1 never created) | `pde 0x00000000 pte 0x00000000` |
-| `0x400000` covered (table at PDE 1, one page at PTE 0) | **`pde 0x8ae68001`** `pte 0x00000000` |
-
-* **Baseline: no page table exists at all** for that 4 MiB block, in the client
-  *or* the firmware directory.  This corrects session 83: "inside the general
-  heap, merely unallocated" was too generous.  The heap's *range* is declared
-  (`general = [0x1000, 0x04400000)`) but **no table exists inside it**, so the GPU
-  faults on the *walk*.
-* **With a table present the PDE is valid and the PTE is still empty.**  So the
-  walk is **structurally sound** — a correct table lookup that finds an unmapped
-  page, not a corrupt directory and not a wild pointer.
-
-That distinction decides the search.  "Missing table" would point at the MMU
-driver or at heap setup; **"valid table, empty entry"** says the client GPU state
-is asking for a page the client never allocated, and the address's exact shape —
-`heap_base + 4 MiB + 1 page`, where 4 MiB is *one whole page table* — names the
-two candidate mechanisms: a **page-table range shift (22) used as an address
-shift**, or **a ~4 MiB size used as an address**.  Both are the §124/trap-431
-class (a value used with the wrong meaning) one level down, in the addressing
-rather than in a register field.
-
-**Constraint.**  Read-only: no code change, no module build, no flash.  The
-coredump interface is fussy and cost a boot to learn — this kernel has **no
-`dismiss` node**, the node is **consumed by the read**, and
-`/sys/class/devcoredump/disabled` is a **one-way global kill switch** (do not
-write it; reboot to restore).  So: one fault per fresh boot, read the dump in the
-same pass.
-
-**What it does NOT decide.**  Which of the two mechanisms it is, and where the
-value comes from.  The next split is a µkernel-side trace of what feeds the walk,
-or `BIF_CTRL`'s `MMU_BYPASS_*` bits mid-hang (does the writing block go through
-the MMU at all).  Whether the out-of-allocation access is in scope before the
-render wall is still the operator's call.
-
-**Evidence.**  Trap 435; capture "SESSION 84 THIRD PART";
-`drm/powervr_sgx/pvrsgx_dump.c` (`dump_bif`, `dump_lookup`),
-`pvrsgx_mmu.c` (`pvrsgx_mmu_lookup`, `pte_get`);
-`CONFIG_DEV_COREDUMP=y`; `sgx540defs.h:2815-2829` (no separate fault-type field —
-`type` is the read/write bit).
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
 ## 128. A measurement tool needs its own positive control before its zeros count — and in this address map, a number that matches is not a mechanism (session 84)
 
-**Decision.**  Three rules, all earned by this session's failures.
-
-1. **A new measurement instrument gets a positive control in the same build, and
-   the control must be something already known to work.**  The ctlblk trace
-   (`UK_ADDRLOG`/`UK_STAGELOG`) was built, statically verified, its production
-   image proved byte-identical (`d4087521…`) and its golden and emulator gates
-   passed — and it read 0 six times.  The positive control (a stamp of 100 at the
-   `kick` entry, an entry that demonstrably executes) **also read 0**, while word
-   0x37 `0x22222222` proved ctlblk stores from that image do land.  So the
-   instrument was the failure, and every zero it produced is worth nothing.  This
-   is trap 430's rule turned on my own tool: **an instrument whose positive
-   control also reads zero has not been validated, and its zeros are not
-   evidence.**
-2. **Change one thing at a time, even when the hypothesis is obvious.**  Three
-   hypotheses each changed the store *form* and — in the same edit — the word it
-   targeted, so none of them isolated the variable: (a) narrow offset field → rebase
-   via `imae`; (b) `st.a.d base,#i` 1-based per `ISA.md:1484` → `#(W−1)`; (c) live
-   register clobber → move to r4.  The experiment that would have settled it was
-   the cheap one and never ran: **copy the proven TICKLOG store verbatim to a
-   different word and read both.**
-3. **In this address map a matching number is not a mechanism.**  `0x400000` is a
-   *structural* constant: three heaps are exactly 4 MiB (`sync`, `kernel_code`,
-   `kernel_data`) and several base pairs differ by exactly 4 MiB, so any
-   `(a−b) >> 4` or `size << 12` over these heaps yields it for many choices.  This
-   session produced four numbers that "matched" something — the fault address, the
-   20 KiB extent, the VDM ring's `0x5000`, and `ta_data_base − pb_base` — and three
-   dissolved on contact.  A numerical fit is a **hypothesis generator**; it becomes
-   evidence only when it predicts something falsifiable and the prediction is then
-   tested (e.g. "the fault moves if `pb_base` moves").  The same caution applies to
-   `tailptr_bytes`, which does yield `0x400000` at 256×256 (`0x400 × 4096`) but is
-   excluded by the size invariance.
-
-**Why it matters beyond this session.**  The render wall has now survived ten
-sessions of *inference* — stack traces, field encodings, arithmetic coincidences —
-and the two things that actually moved it were measurements (the DMS_CTRL fix in
-traps 431, and the bounded-writer / structural-walk results here).  The lesson is
-not "measure more"; it is that **an unvalidated measurement is worse than no
-measurement**, because it produces a confident wrong answer that costs a session
-to unwind.
-
-**Constraint.**  The instrument stays in the tree (`ukernel/ukernel.py`, both
-flags default off) because it is nearly right and the fix is one experiment away;
-but it must not be cited until the offset question is settled by the
-TICKLOG-store-copy test.  The unvalidated firmware images are kept on the unit as
-`sgx540_ukernel.bin.stagetrace-unvalidated`; the live firmware is reverted and
-proven (`kick18ccb` `d4087521…`).  Nothing goes upstream (§110).
-
-**Evidence.**  Trap 442 (the instrument) and trap 441 (the layout constants);
-`docs/sessions/session-84.md` (the twelfth part and Dead ends);
-`docs/captures/sgx540-first-render-2026-11-27.txt` (eleventh/twelfth parts);
-`local/work/powervr_sgx/docs/ISA.md:1484` and the UK_TICKLOG site in `ukernel/ukernel.py` (the
-contradiction that blocks it).
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
 ## 130. An instrument that a later path re-writes cannot measure the earlier path — and the wall is confirmed unchanged on a validator-clean 2 s window (session 85)
 
-**Decision.**  Two rules for GPU-side timing instruments, plus the confirmation
-the session bought.
-
-1. **A "last stamp wins" word cannot name the furthest point when a later path
-   writes it.**  `UK_STAGELOG`'s `stage(n)` puts n in control-block word 0x3e and
-   claimed "last stamp wins, so the word names the FURTHEST point".  It does not:
-   `ta_finished` ends with `ba kick` (the deferred-kick relaunch) and `kick` runs
-   `stage(100)` first, so after any TA that finishes word 0x3e reads **100**
-   whatever `do_ta` stamped.  This session read 0x3e = `0x64` mid-hang and almost
-   concluded "do_ta never ran" — but `SC_TAFLIGHT`, `SC_INFLIGHT` and
-   `SC_RTENTRY` were all set, i.e. `do_ta` had run and the 100 was a later `kick`.
-   **Use a monotonic counter with one writer** (`UK_CCBTRACE`, word 0x35) for
-   "how far did the path get".  Trap 444.
-2. **Confirm the sign of a counter before trusting it, and read the fault-cleared
-   window.**  With the page fault cleared (`SGXGEN_MAP_AT=0x400000
-   MAP_SIZE=0x6000`) the job runs its full ~2 s (measured `23.888 → 25.929`, 2.04 s
-   in dmesg), which is the window a `do_ta`/TA measurement needs — the 0.07 s
-   fault window only ever shows the pre-kick zeros and the post-reset wipe.
-
-**What the clean measurement says (the wall, unchanged).**  `UK_CCBTRACE=1`,
-fresh boot, fault cleared, read mid-hang with `gen 0` (live, not post-reset):
-`do_ta` count **1** (entered once, never re-entered), `cmd+0x04 = 0x71` (`BASE |
-FIRST_KICK | INVAL_USE`, i.e. kick 1 and no LASTKICK), `cmd+0x58` ready **1** (the
-µkernel read the command after the host wrote it).  So the host-kick path and the
-TA programming are clean and the TA is kicked once, and no `ta_finished` follows.
-That is session 81 reproduced on a validator-clean window with the stage artefact
-removed — **the render wall is unchanged: the VDM waits for the MTE state emit and
-the state-copy USSE task never delivers it.**  (`USE0/1_SERV_VERTEX` stay EMPTY
-through the hang but read EMPTY under `NO_STATE` too, so they are not a valid
-observable and prove nothing — trap 430.)
-
-**The concrete untested lead this session found (trap 446).**  The SGX540 rev-120
-defines `FIX_HW_BRN_27330` (`sgxerrata.h`, the `#if defined(SGX540)` block's
-rev-120 branch), which forces a **different compiled PDS program** — the 540's
-`pds_mte_state_copy` is `{07030203 87040000 90000004 07070203 17000CE0 070B0305
-AF000000}` (unconditional `doutd`, `mov32 temp_USE2, USE2`, `doutu USE0, USE1,
-temp_USE2`), not our 545-derived `tst;bra;doutd;tst;bra;doutd;doutu`.  The
-`mov32` is there because BRN 27330 says **PDS bank 1 cannot be a source**.  The
-"client stream is byte-identical to the DDK capture" proof (session 82) is against
-a **CE5300 = SGX545** capture, so our state program is 545-shaped.  It is
-client-only and never submitted; it is a long shot (session 82 showed no-DOUTD and
-bare-HALT both stall) but it is the one program-content difference left.
-
-**Constraint.**  Static analysis plus instrument builds only this session; production
-is byte-identical (`d4087521…`), the SGX545 golden and `test_emu.py` pass, and the
-firmware is reverted to `kick18ccb` and proven.  `stage()`'s docstring and the
-false 1-based note in it are corrected in place (trap 443 supersedes that note).
-No media write, no flash, no RPMB write.  Nothing goes upstream (§110).
-
-**Evidence.**  Traps 444/445/446; `docs/sessions/session-85.md`;
-`eurasia/hwdefs/sgxerrata.h:851/951/969` and
-`eurasiacon/binary2_540_omap4430_android_release/…/pds_mte_state_copy/pds_mte_state_copy.h`;
-`codegen/pdsasm/main.c:1177-1199`; firmware `stage85` `3a203bfa…`, `ccb85`
-`a9996b82…`; dmesg's `job timed out … 23.888 → 25.929`.
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
 ## 131. The state-copy PROGRAM BODY is excluded too — the vendor's own 540-compiled program does not wake the TE, so the remaining class is the task's ADMISSION to the USE pipe (session 85)
 
-**Decision.**  Stop varying the state-copy PDS program.  The vendor's own
-SGX540-compiled `pds_mte_state_copy` — the last unsubmitted program-content
-difference — was built verbatim and measured, and it stalls identically.  The
-next work is the **PDS→USE task admission** (whether the VDM's state record ever
-gets a USE task started on the vertex pipe), not the program the task would run.
-
-**Why.**  Trap 446 found that rev-120 defines `FIX_HW_BRN_27330`, forcing the
-`#else` branch of `pds_mte_state_copy.asm`; its compiled 540 form is
-`{07030203 87040000 90000004 07070203 17000CE0 070B0305 AF000000}` (unconditional
-`doutd` sourcing DS1 row 0x18, `mov32 ds1[0x30]=ds0[6]` to avoid reading the
-bank-1 USE2 directly, `doutu DS0[4..5], DS1[0x18]`) — different from our
-545-derived `tst;bra;doutd;tst;bra;doutd;doutu`.  `SGXGEN_STATE_VEND540` emits
-those 7 words verbatim, keeps the state block DMA'd into ds0[0..5], and grows the
-segment to the vendor's 4 rows (64 B) so the `mov32`'s ds0[6] read is in-segment.
-One render on a clean boot (`resets 0`, page fault cleared): `CLKGATESTATUS
-0x001800f0` (**TE asleep**), `DPM_PAGE_STATUS 0`, `EVENT_STATUS 0x20000000`, and
-`job timed out (… events 0x20000000/0x00000010)` — field-for-field the baseline.
-The submission is proven by the record's info word changing to `0x12022403`
-(rows 4, the grown segment) from the baseline `0x0e022403`.  So the program body
-is not the wall.
-
-**A static check that came out clean, recorded so it is not re-derived.**  The
-clear record's info word is `0x0e022403`, byte-identical to the DDK capture, and
-`SEC_EXEC` (b16) is legitimately 0: the SGX540 defines
-`SGX_FEATURE_SECONDARY_REQUIRES_USE_KICK` (`sgxfeaturedefs.h:263`), and the
-hardware infers the secondary exec from the USE kick.  So neither the record
-encoding nor the `SEC_EXEC` bit is missing.
-
-**What this narrows to.**  Together with trap 445 (`do_ta` runs once, kicks the
-TA, no `ta_finished`), the excluded program body, the clean record encoding, and
-`USE0/1_SERV_VERTEX` reading EMPTY through the hang, the remaining question is a
-single one: **is a USE (vertex-pipe) task ever admitted for the VDM's state
-record at all?**  Settling that needs a µkernel-side or driver-side observable of
-task admission — not another client program.  (The `USE*_SERV_VERTEX` counter is
-not it: it reads EMPTY under `NO_STATE` too, where the TE wakes — trap 430.)
-
-**Constraint.**  Client-side only; firmware and module unchanged and proven
-(`kick18ccb` `d4087521…`, `96368b07…`).  Tool `/tmp/frame-vend540` `eed54ce1…`.
-Nothing went to media, the bootrom, or RPMB, and nothing goes upstream (§110).
-
-**Evidence.**  Trap 446 (the exclusion appended in place); `docs/sessions/
-session-85.md` (the continuation); `tools/gen/sgxgen.c` (`SGXGEN_STATE_VEND540`);
-the on-device dump's `12022403` info word and `job timed out` line.
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
 ## 129. A GPU reset wipes the control block — read a ctlblk instrument MID-HANG, or it reads the wipe; and `st.a.d r17,#N` is word N (session 85)
 
-**Decision.**  Three rules, each earned by a measurement that would otherwise have
-been read wrong.
-
-1. **A control-block instrument must be sampled mid-hang, before the reset that
-   ends the job.**  This kernel's restart path — the one every render takes, since
-   `resets` climbs one per render — does `memset(fw.data.cpu, 0)` and rebuilds the
-   image (`pvrsgx_fw.c:766`), and the ta3dctl block lives in that arena.  So a
-   stored word survives only until the next reset: session 84's `UK_ADDRLOG`/
-   `UK_STAGELOG` deploys were read *after* the render, i.e. after the reset, and
-   read a freshly zeroed arena.  The instrument was not broken; the read was
-   mistimed.  (The `event`-entry stores survive a reset only because the event
-   entry re-runs on the post-reset init pass — a `do_ta` store does not, and is
-   gone.)
-2. **`st.a.d r17, #N` addresses word N (0-based).**  Settled directly, one boot:
-   the proven TICKLOG store at `#0x37` and the same form at `#0x3e` and `#0x3d`
-   each landed at their immediate's word and left the neighbours 0.  The offline
-   emulator's `[moe]` model agrees.  `ISA.md:1484-1486`'s "base + 4·(i+1)" is the
-   **non-`moe`, repeated** form; every store in this µkernel carries `[moe]`, so
-   the 1-based rule does not apply.  **Do not write `#(W−1)`** (session 84's
-   hypothesis (2) — it targets the wrong word).
-
-**Why.**  HANDOFF-84 §0b ended with "do not build another ctlblk instrument until
-the offset is settled"; the offset was never the blocker, and the misread cost
-session 84 its trace.  The one-boot experiment the handoff prescribed — copy the
-proven TICKLOG store to a different word and read both — settles it and, done at
-the `event` entry as well as `do_ta`, shows exactly which stamps survive a reset.
-The trap is general: any future GPU-side ctlblk store read in the wrong phase
-reads a zero that means nothing.
-
-**Consequence — the trace instrument is recovered.**  `UK_ADDRLOG=1
-UK_ADDRLOG_REG=0x21c`, read mid-hang with the fault cleared, gives word 0x3d =
-`0x21c` (the register) and 0x3e = `0x0c805000` (the value written to
-`TE_PSGREGION_BASE`), and that value equals the live `cmd[0x258]` parsed by word
-index — so the TA_TE write is faithful to the command, no defect there.  Session
-84's "the trace instrument could not be validated" is **withdrawn as an instrument
-failure**.
-
-**Constraint.**  Firmware-side only, all default off and production
-byte-identical: rebuilding `kick18ccb`'s recipe reproduces `d4087521…` bit for
-bit; the SGX545 golden `83b5b0a7…` and `test_emu.py` pass with the flags on.  The
-probe/trace images are kept on the unit (`storeprobe*`, `addr21c85`), the live
-firmware reverted to `kick18ccb` and proven by dmesg.  No media write, no flash,
-no RPMB write.  Nothing goes upstream (§110).
-
-**Evidence.**  Trap 443; `docs/sessions/session-85.md`; capture "SESSION 85";
-`drm/powervr_sgx/pvrsgx_fw.c:766` (the restart memset);
-`tools/ukernel/emu.py` (`addrs`, the `[moe]` model); `docs/ISA.md:1484-1486`;
-`ukernel/ukernel.py` (`UK_STORE_PROBE`, the event-entry and `do_ta` stamps).
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
 ## 132. When the hardware owns a dispatch, the µkernel has nothing to instrument — read the hardware's own status register (session 86)
 
-**Decision.**  Before building a GPU-side instrument for "did X get dispatched",
-settle *who dispatches X*.  If the architecture attributes it to hardware (the
-PDS/VDM in this port), there is no µkernel store to place, and the instrument is
-a hardware status register read through the driver.  The concrete case: the
-render stall's remaining question was `MTE_EMIT`'s state-copy USE task, and the
-register that answers it is `EUR_CR_VDM_WAIT_FOR_KICK` (0x0348) STATUS b0.
-
-**Why.**  §131 and trap 446 handed over "does the VDM's state record ever get its
-USE (vertex-pipe) task **admitted**?" as a µkernel-instrument question, and
-HANDOFF-86 §0b prescribed "a store where the µkernel issues the state-record task
-start".  There is no such site, and four independent sources said so before a
-boot was spent:
-
-1. **Our image**: `str #142` (VDM_CTRL_STREAM_BASE) from `cmd+0x250`, then
-   `str #128` (VDM_START), then `lapc`.  It never reads the stream base back.
-2. **The vendor ukernel**: `KickTA` writes the same two registers
-   unconditionally (`ta.asm:3450`, `:4630`); the guarded copies are inside
-   `SGX_FEATURE_VDM_CONTEXT_SWITCH`, which the SGX540 does not define.
-3. **The spec**: `SGX Services Microkernel.Overview.1.1.5` §5 — USSE micro-code
-   execution "is triggered by the SGX PDS hardware component".
-4. **The project's own docs**: `docs/PDS.md`/`docs/STATE.md` describe the
-   state-emit programs as USSE `emit` programs the PDS runs.
-
-So an admission counter would have been a store at a nonexistent site: trap 430's
-cost with no possibility of a nonzero reading.  The register read cost one module
-build and four boots.
-
-**What it measured.**  b0 = "the VDM has finished the control stream and idled".
-Validated on this silicon as an instrument, with the transition observed in real
-time: idle **1**; the stalling frame **0** at every sample through the full 2 s,
-in two clean boots; `SGXGEN_NO_STATE` (stream completes) **1** throughout; and
-`SGXGEN_STATE_NO_MTEEMIT` going **1 → 0** as the stream starts, TE awake
-(`0x001800f8`), then **→ 1** as it finishes.  So session 82's inference is now a
-register fact: **`MTE_EMIT` b17 is what holds the VDM inside the control
-stream.**  The concept "task admission" dissolves: there is no separate admission
-step to observe, only whether the VDM returns from the stream.
-
-**Constraint — what it does not say.**  b0 = 1 is not "the render works": the
-`NO_MTEEMIT` run idles the VDM and still times out, `0/1 frames right`.  And
-b0 = 0 does not separate "still decoding the record" from "blocked on the task
-that record dispatched"; it says the stall is on the VDM's side of the stream,
-not downstream of it.  Two negatives came out of the same build and are worth
-keeping: `PDS_PC_BASE` (0x0b2c) is **not** a live program counter on this core
-(constant while `USE0_SERV_EVENT` climbed), and USE2/USE3 service counters are
-EMPTY, excluding "the task ran on an unwatched pipe".  Because 0x0b2c is
-`USE_FILTER2_EXTRA` on the SGX545, the dump reads it through a per-core field
-that is 0 on the 545 (trap 369).  Driver-side only; firmware unchanged.
-
-**Evidence.**  Trap 447; `docs/sessions/session-86.md`; module `27d6fedf…` (kept
-on the unit as `powervr_sgx.ko.s86vdmwait`, reverted to `96368b07…` and proven);
-`drm/powervr_sgx/pvrsgx_{dump,core}.c` and `pvrsgx_core.h` (the new per-core
-fields); `sgx540defs.h:1150,2600`; `ta.asm:3134-3148,3450,4630`;
-`eurasia_km/services4/srvkm/devices/sgx/sgxinit.c:1073`.
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
 ## 133. Validate a status register with an A/B before reading it as a trace — and a clock bit that goes the wrong way is a question, not a cause (session 86 continuation)
 
-**Decision.**  Two rules, each bought with a bad reading in the same session.
-
-1. **A status register is a trace only if it changes between two configurations
-   whose behaviour differs.**  `VDM_CONTEXT_STORE_STATE0/1` (0x340/0x344) carry
-   a state record's own fields, which made them look like the right read for
-   "which record is the VDM parked in".  They read **zero in idle, in the
-   stalling baseline, and under `NO_STATE`** — the last being the configuration
-   where the stream completes, the VDM idles and the TE wakes.  An identical
-   reading across that A/B means no per-record write, so the line is closed.  The
-   read path was controlled in the same dump (`TE_SCREEN 0xf007`,
-   `MTE_CTRL 0xa2` read correctly beside the zeros).  This is trap 447's
-   `PDS_PC_BASE` lesson generalised: **the A/B is not optional**, and it is far
-   cheaper than the mistake it prevents.
-
-2. **A difference that runs against the causal direction is a question, not a
-   mechanism.**  `-k 1` puts the **MTE clock asleep** (`CLKGATESTATUS
-   0x001800e0`) where the baseline has it awake (`0x001800f0`) — bit 4, nothing
-   else different — while both stall identically and the VDM stays in the stream.
-   The tempting story ("the VDM waits on an MTE acknowledge and an unclocked MTE
-   cannot give one") predicts the *opposite* arm should be fine: the baseline has
-   the MTE awake and still stalls.  So the correlation cannot be the cause as
-   stated.  Record it as a new, unexplained state — worth a focused session —
-   and do not build on it.
-
-**Why.**  Both readings were one sample away from being reported as results, and
-both were caught by a check rather than by luck: the A/B in (1), and the
-direction test in (2).  The project's own history is full of the other case — the
-DMS_CTRL field, the PDS address, `CACHE_CTRL` — where a plausible-looking value
-in the right neighbourhood was read as the answer and cost sessions.
-
-**What was measured, for the record.**  `-k 1` vs `-k 2`, timestamped on-device
-series at 0.1 s with `/proc/uptime`, two independent clean boots per arm:
-baseline `0x001800f0` (MTE, DPM, VDM, PDS0, IDXFIFO, b20) against `-k 1`
-`0x001800e0` (the same set without MTE), both for the full ~1.9 s window, both
-ending `job timed out (… events 0x20000000/0x00000010)`, `0/1 frames right`.
-`0xf0 ^ 0xe0 = 0x10` = `EUR_CR_CLKGATESTATUS` bit 4.
-
-**Two method flaws recorded so they are not repeated.**  (a) Fixed-interval
-sampling that starts before the frame tool has submitted (it needs ~2 s of setup)
-misses the job window entirely; a run sampled at t≈2.0-4.0 s read all-idle and
-very nearly produced "the VDM finishes under `-k 1`".  Sample only once the VDM
-is provably not idle, and stamp each sample against the dmesg timeout.  (b) One
-`-k 1` run was taken **without** `SGXGEN_MAP_AT`/`MAP_SIZE`, so it page-faulted
-and ended in 0.07 s (trap 434); every sample then read post-reset values.  The
-fault must be cleared for any mid-hang sample.
-
-**Constraint.**  Driver-side only; firmware unchanged (`kick18ccb`
-`d4087521…`).  Module `604b1c5b…` adds the three registers, is kept on the unit
-as `powervr_sgx.ko.s86ctx`, and the live module is reverted to `96368b07…` and
-proven (`pre-session copy .pre-s86b`).  No flash, no media write, no RPMB write.
-Nothing goes upstream (§110).
-
-**Evidence.**  Trap 448; `docs/sessions/session-86.md` (the continuation);
-`drm/powervr_sgx/pvrsgx_dump.c`; `sgx540defs.h:1097-1147`;
-`ta.asm:3064-3116`; `sgx_utils.asm:3786-3802`.
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
 ## 134. Check whether we ALREADY HAVE a thing before reporting that upstream has it — and pin packaging, not prose (session 86; §134's first version was wrong and is corrected here in place)
 
@@ -5463,173 +4519,102 @@ register value as ground truth without saying whose write produced it.
 (`EVENT_HOST_ENABLE 0x0130 0x00004000`, `hostctl init 0x1`);
 `sgxinit.c:3904,3917`; `sgx540defs.h:2043`; `ukernel.py:1070-1080`.
 
-
-
-**Decision.**  When a defect is inside a third-party library whose source is
-available under a usable licence, patch the library.  Keep the `LD_PRELOAD`/shim
-only as the revert and the control arm, and validate the source patch as an
-**A/B against the unpatched build**, not against the shim.
-
-**Why.**  The 8× dumb-buffer waste (`libdbm` asks for `width=1, height=<bytes>,
-bpp=8`; omapdrm aligns the scanline pitch to 8, so a 1-pixel pitch becomes 8 and
-every buffer is 8× too large) has been worked around since session 70 with
-`tools/bench/gpu/dbmfix.c`, an `LD_PRELOAD` on `ioctl`.  That was the right call
-*then* — report 271 had the diagnosis and no source, and the shim was validated
-at 8.00× → 1.00× on a live client.  Report 284 found the source (maemo-leste
-publishes `dbm/` under LGPL-2.1) **and this session confirmed it is the library
-we ship**: the unit's `libdbm.so.1.17.4948957` exports exactly its 17 `dbm_*`
-symbols, carries its `dbm_helpers.c` string, and `configure.ac` pins the same
-`ddk_version 1.17.4948957`.  So the defect can be fixed where it is, and the
-shim's job reduces to being the control arm.
-
-**What the A/B measured.**  Both arms built by
-`tools/bench/gpu/build-libdbm.sh` from committed sources — `dbm.c` patched,
-`dbm_stock.c` **byte-identical to upstream `94ea3944` (`8270fdf1…`)** — each
-pushed with its md5 printed and each run with its own library in place, through
-the library's own `dbm_buffer_create()` against omapdrm, reading the kernel's
-own GEM total delta:
-
-| requested | stock | patched |
-|---|---|---|
-| 2 457 600 B | 19 660 800 B (8.00×) | 2 457 600 B (1.00×) |
-| 4 096 000 B | 32 768 000 B (8.00×) | 4 096 000 B (1.00×) |
-| 1 048 576 B | 8 388 608 B (8.00×) | 1 048 576 B (1.00×) |
-
-**The first attempt at this A/B was invalid and is recorded as trap 450:** the
-shell copied the patched library *before* the first run, so both arms read
-1.00×.  The tell was a null difference where a difference was predicted, and
-printing each arm's md5 beside its result is what caught it.  **An A/B is two
-runs with the arms actually in place; copy, verify the hash, then run.**
-
-**Constraints.**  (a) **Toolchain:** `local/toolchains/armv7-eabihf` is glibc
-(`ld-linux-armhf.so.3`) and its output **will not load** on the unit's musl
-(`ld-musl-armhf.so.1`) — build with `MUSL_CC`, and check `NEEDED` is `libc.so`.
-(b) **Not deployed:** the desktop is llvmpipe, so this replaces a workaround that
-is currently carrying it rather than fixing a live regression; the deploy touches
-the live compositor and is the operator's call.  (c) **Read sizes from the
-kernel's own record**, and note the per-object debugfs lines key on the GEM
-object *name*, not the caller's handle — a before/after total is the sound read.
-(d) Nothing here bears on the render wall; omapdrm is scan-out.
-
-**Evidence.**  Report 285; trap 450; `kernel/vendor/dbm-1.17.4948957/`
-(`dbm.c`, `dbm_stock.c`, `include/`, `config.h`);
-`tools/bench/gpu/{build-libdbm.sh,dbmcheck.c}`; §104 and report 271 for the
-original diagnosis and the shim.
-
-
-
-**Decision.**  Two rules, both learned by getting them wrong in the first version of
-report 284 the same evening.
-
-**(a) A claim that an upstream "has X" must be preceded by a check that we do not
-already have X.**  The cost of that check is one `md5sum`.
-
-**(b) Read the packaging (APKBUILD / `configure.ac`), not the prose (README
-TODO lists).**  Packaging records what is actually built and from which commit;
-prose records intentions and is easy to over-read.
-
-**What the first version claimed, and why both were wrong.**
-
-*It claimed letux `letux/pvrsrvkm-1.8.869593` "contains the OMAP4 glue our port had
-to hand-roll" and offered it as a find.*  It does contain it — and **so does our own
-drop, byte for byte.**  Our `/home/psyden/Pdrive/GFX_Linux_DDK-master` reads
-`PVRVERSION_BUILD 869593` / `"… sgxddk 18 1.8@869593"`, i.e. *the same build as the
-letux branch name*.  Measured by git-blob SHA-1 over all 201 blobs in
-`drivers/gpu/drm/pvrsgx/1.8.869593/eurasia_km`: **199 identical, 0 differing, 2
-missing**, the two being `Makefile` and `build_KM.sh`.  `services4/system/omap4/
-sysconfig.c` hashes `25eb83a3cf8c3eabc8feaecaf4b8e05f` on both sides.  And
-`Makefile` is not an addition: it is an *older* variant of the one our 1.17 tree
-already carries (`local/kernel-tree/drivers/gpu/drm/pvrsgx/1.17.4948957/eurasia_km/
-Makefile`), which is the superset — it adds the `CONFIG_PVRSGX_*_ABI` selectors,
-`pvr_linux_fence.o`, the `CONFIG_SGX_PB_*` modes and the
-perf/recovery/profiling/pdump switches.  The branch also has **no `eurasia/` tree**,
-so it does not build a microkernel; and its prebuilt `ukernel.bin` is the vendor
-one already ruled out by trap 399 (operator direction, session 76).  I had also
-written that `sysconfig.c` "independently confirms" our session-76 OCP gate — it is
-the *same file*, so it confirms nothing independently.  **Net: nothing to import,
-and `SYS_SGX_PDS_TIMER_FREQ` is local too — `omap4/sysconfig.h` defines it as
-`(1000)`.**
-
-*It claimed `maemo-leste/sgx-ddk-um` was "the same stack" on the strength of
-`configure.ac`.*  Right conclusion, wrong evidence and wrong framing.  The operator
-pointed at pvrports' TODO — "use latest pvr blobs, need to create shims for" — and
-read it as "we are on old 1.8 blobs".  **Both readings were wrong, and the packaging
-settles it:** pvrports' `sgx-ddk-um` APKBUILD is `pkgver=1.17.4948957` on `master`
-(`_commit=94ea3944`) and on `edge` (`_commit=c7dbb0a0`), and §77 records that we
-deploy **exactly the `edge` source** (`MightyM17/sgx-ddk-um c7dbb0a0…`, `ti443x`).
-We are not "the same as maemo-leste" — we are the same as **pvrports edge**, because
-that is the tarball we vendor.  **And the TODO means 1.17 is the practical ceiling
-for the closed UM**, with newer blobs blocked on shims of the same class as the
-`gcompat` shims §78 needed on our musl root.  So there is **no newer-blob stack to
-adopt** — which is a stronger and more useful fact than the one the first version
-asserted.
-
-**The one find that survives, and it is worth having.**  `maemo-leste/sgx-ddk-um`
-carries **`dbm/` as source** — the proprietary ~15 KB `libdbm` we could only fix
-through `LD_PRELOAD` (`tools/bench/gpu/dbmfix.c`, report 271).  It still carries the
-defect verbatim: `create_dumb_req.height = size; create_dumb_req.width = 1;
-create_dumb_req.bpp = 8`, which `omap_gem_dumb_create()` rounds to an 8-byte pitch —
-the 8× waste.  Patch it at source and **retire `dbmfix.so`, its exec wrapper and the
-repointed `.desktop`.**
-
-**Constraint.**  Host-side reading only: nothing built, deployed or booted; no bench
-time.  Neither repository is copied into the tree — cite by path and line, as with
-the QNX material and the local DDK drop (§112/§118).  Both are GPL-2/LGPL or
-otherwise public, so no provenance problem.
-
-**Why this is a DECISION and not just a report.**  It is the third instance in two
-sessions of the same failure mode — a plausible-looking datum reported confidently
-without a control: report 283's `PDS_PC_BASE` constant, session 86's
-`VDM_CONTEXT_STORE_STATE` zeros, and now an in-repo file reported as a remote
-discovery.  The control is cheap in every case (a read-back, an A/B arm, an
-`md5sum`) and its absence is the error.
-
-**Evidence.**  Report 284, revised; the SHA-1 blob comparison (199/0/2) and the
-`Makefile` diff; `pvrports` `master` and `edge` `non-free/sgx-ddk-um/APKBUILD`;
-`maemo-leste/sgx-ddk-um` @ `94ea3944` `dbm/dbm.c` and `ti443x/usr/lib` listing;
-`local/kernel-tree/drivers/gpu/drm/pvrsgx/1.17.4948957/eurasia_km/Makefile`.
-
 ## 137. §115's "never a deployment target" was about the BLOB — the vendor µkernel builds from source (session 87, operator)
 
-**Decision.**  Retire the reasoning of §115.  The vendor's SGX540 microkernel is
-**buildable from the DDK's own source**, and this session built it: the result is
-**byte-for-byte identical** to the shipped `ukernel.bin`
-(`ff69e400d5fd57c1e8afb3a58d1b8c5d`, 19 984 B).  Deploying a µkernel we compiled
-from readable source is a different proposition from deploying a 2014 blob, and
-the earlier rule cannot be cited to forbid it.
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
-**Why §115's reason does not survive.**  It rested on a format mismatch: our loader
-needs a `mkukfw` manifest (`struct ukfw_header`, magic + entry-program list) and
-the blob has none.  But the DDK ships the *assembler* — `eurasia/tools/intern/
-useasm`, ~60 000 lines including the flex and bison grammars — plus the µkernel's
-USE assembly (`eventhandler.use.asm`, `sgx_init.use.asm`, `sgx_timer.use.asm`,
-`sgx_utils.asm`) and the documented link order
-(`services4/srvinit/env/linux/Linux.mk:74-79`).  So the blob is not the only
-artefact: we can produce the same code in any format we like, and modify it.
+## 138. "Deploy the vendor µkernel" is a LAUNCH-CONTRACT project, not a file swap — and it is gated on PDS-input routing (session 88)
 
-**What it took** (all captured in `tools/bench/gpu/build-vendor-ukernel.sh`,
-which reproduces the image from a clean directory and self-checks against the
-shipped hash): an `<io.h>` shim (the one Windows call is already `#if !defined
-(LINUX)`); two gawk-generated headers; `-DSGX540 -DSGX_CORE_REV=120`; and
-**`-DSUPPORT_SGX540`**, without which the tool builds cleanly and then fails *at
-the end of the run* with "No default target for this build of useasm".  Also a
-bison-3.x replacement for `cparser.y`'s `YYLLOC_DEFAULT` (the 2010 grammar assumed
-bison 2.x's array; 3.x passes a pointer), and the **`-O0`** build, because `-O2`
-segfaults in the post-assembly listing path — an upstream bug, not ours.
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
-**Two traps worth keeping.**  (a) **A size match is not a content match:** linking
-the modules in the wrong order gives the same 19 984 bytes with 374 different
-words — the branch displacements move with the module base.  (b) The same
-"plausible value without a check" class as traps 452-454: I first concluded the
-link output "differed" from the shipped image by comparing hashes without noticing
-the module order was mine, not the DDK's.
+## 139. An errata entry marked "workaround in uKernel" is not automatically ours to implement — read whether the vendor's own µkernel calls it (session 88)
 
-**What this does NOT establish.**  The vendor µkernel is DDK **1.8** and the driver
-we run is **1.17**, so their interfaces differ; a 1.8 µkernel would need a 1.8
-`libsrv_um` (the drop has `services4/srvclient` source — unverified).  And it says
-nothing about the render wall: our own µkernel's state-emit stall is untouched by
-the vendor's being buildable.  What changes is the *available option space*, and
-that choice is the operator's.
+**Archived (session 88).**  This section belongs to the open
+`powervr_sgx` stack, which is parked; the full text is in
+`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`.
 
-**Evidence.**  Report 292; `tools/bench/gpu/build-vendor-ukernel.sh` (reproduces
-`ff69e400…` with `--check`); §115 (premise retired).
+## 140. The open `powervr_sgx` stack is PARKED; the closed stack is the active route again, and its history is archived out of the repo (operator, session 88)
+
+**Decision.**  Stop work on the open `powervr_sgx` SGX540 port.  Return to the
+**closed** PowerVR stack as the active graphics route, and move the entire
+open-stack documentation run — **sessions 72/73–88, reports 276–297, the
+`sgx540-*` captures and contradiction files, and the two SGX540 reference
+factsheets** — out of the tracked tree into `local/open_powervr_sgx/`
+(gitignored), with a one-page pointer in each canonical document.  The **code**
+stays tracked (`rootfs/powervr-sgx/`, `tools/bench/gpu/`, the vendored DDK), so
+the work is reproducible if it is ever resumed.
+
+**Why.**  Two reasons, one measured and one about the project's shape.
+
+* **Measured: the open stack did not produce a frame in 16 sessions, and its
+  remaining path is a project with no guarantee.**  Nine explanation axes were
+  closed by measurement (traps 416–460).  The wall is a register fact — the VDM
+  never leaves the control stream in a stalling frame and `MTE_EMIT` b17 holds it
+  there — and session 88 showed that the one experiment that could have separated
+  "our µkernel is wrong" from "the design is wrong" is a **launch-contract
+  project**, because both designs need a PDS-level dispatch layer this port does
+  not have (reports 296/297).  The closed stack renders *today*: `pvrsrvkm`
+  binds, catacomb composites on the SGX, and the desktop is validated on the
+  panel (sessions 55/56).
+* **Shape: the archive was dominating the documents every session reads.**  The
+  open-stack material was ~1 MB of prose and supplied 37 of the last 45 traps,
+  24 of the last 33 decisions, and 960 of ROADMAP's 1,184 lines.  A session
+  opening this repo spent most of its reading budget on a parked axis.  The
+  operator's framing: it "just bloats our repo and documentation".
+
+**What was archived, and what was kept deliberately.**  Every removed section
+keeps its **number** and title in place as a two-line stub pointing at the
+archive, so `trap 447` or `§132` in an old note still resolves.  Sections and
+traps that are **not** open-stack-specific were left in the canonical docs:
+`§107` (the browser's GBM gap), `§119` (measure the renderer, never `map_files`),
+`§135` (fix a defect where it lives), `§134`/`§136` (check what we already have;
+a policy resting on our own instrument is unverified), `§113`/`§116`
+(instrument rules), `§114` (the catacomb gesture guard), `§126` (time a failure),
+and traps 449/450/452/453/456/458/459/460.
+
+**What this does not decide.**  That the open stack is wrong — it is the better
+long-term architecture (§107/§108 stand).  It decides what this project spends
+its sessions on *now*.
+
+**The first thing to measure on the closed route**, and it is the reason this is
+not a retreat: the browser.  Report 275 showed WPE's blocker is
+`gbm_bo_get_fd_for_plane` returning −1 — a **userspace GBM capability**, not the
+render wall.  The closed stack's own tree exports PRIME handles (which is why the
+desktop works), so the closed route is the one that can plausibly reach
+WebKit/Kumo.  **netsurf is explicitly not a substitute** (operator: modern pages
+do not load).
+
+**Constraint — one file, and NO flash.**  Verified against a module that loads
+today rather than inferred, which corrected an earlier draft of this section:
+
+* `/etc/modprobe.d/powervr-open.conf` is `install pvrsrvkm_omap4_sgx540_120
+  /bin/false`; `/etc/modules` already lists the module, and `modprobe -n -v`
+  prints exactly that override.  **That is the whole block.**
+* The installed `pvrsrvkm_omap4_sgx540_120.ko` is **ABI-identical to the running
+  kernel**: `module_layout` is `0x4b198d2a` on both it and the live
+  `powervr_sgx.ko`, and **77/77** shared versioned symbols are CRC-equal.  It is
+  self-contained (`readelf` shows 0 `pvr*`/`pvrsgx` imports and its own
+  `init_module`/`drm_dev_alloc`).
+* **`CONFIG_SGX` is not a built-in core the module links against.**  It is the
+  Makefile switch that *builds* `pvrsrvkm_*.ko` (`always-y += pvr` in
+  `drivers/gpu/drm/pvrsgx/Makefile`), so a kernel with `# CONFIG_SGX is not set`
+  runs the module perfectly well — and `System.map` having no `pvrsrv` symbol is
+  correct for a module-only design, not evidence of a missing core.
+
+**Therefore unpark = `rm /etc/modprobe.d/powervr-open.conf` and `reboot -f`;
+rollback = rewrite that one line.**  No bootrom session, no CRC change, no flash.
+Watch for the probe race: the open `powervr_sgx` also claims `56000000.gpu`, so a
+closed-stack boot may need it unloaded or blacklisted first, and the winner is
+visible in `dmesg`.  Everything else about writes is unchanged (SAFETY.md).
+
+**Evidence.**  `local/open_powervr_sgx/README.md` (the archive's own account);
+reports 296/297 (why the last path is a project); reports 275/276 (the browser
+gap and the closed-vs-open comparison); `docs/contradictions/
+sgx540-cache-ctrl-breaks-dispatch.md` (archived, the one unresolved open-stack
+contradiction); the live unit: `CONFIG_DRM_POWERVR_SGX=m`, no `CONFIG_SGX`,
+`/etc/modprobe.d/powervr-open.conf` = `install pvrsrvkm_omap4_sgx540_120
+/bin/false`.

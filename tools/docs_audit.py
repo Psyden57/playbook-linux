@@ -5,6 +5,13 @@ Checks, across ``docs/project/*.md`` plus ``docs/README.md`` and
 ``docs/sessions/{README,NUMBERING}.md``:
 
 * session totals and ranges whose number is older than the newest note;
+* (reports and sessions that were ARCHIVED out of the tracked tree: a
+  ``report NNN`` resolves under ``docs/reports/`` **or** the gitignored archive
+  at ``local/open_powervr_sgx/reports/``, so a canonical doc may cite an
+  archived report freely.  The archive is documentation of a parked axis
+  (DECISIONS §140); its absence from a fresh clone is expected, so a citation is
+  not an error in either tree.  The newest-session check is unaffected because
+  archived session notes are not under ``docs/sessions/``.)
 * a curated list of stale phrases (report 167 §4), unless the line carries
   ``<!-- audit-ok: reason -->``;
 * removed tool names (``bbinfo``, ``bbflash``, ``pbreset``; ``qcfm`` only as a
@@ -146,6 +153,21 @@ def check_contradiction_index() -> list[str]:
         name = match.group(1)
         if name == "README.md":
             continue
+        # A file archived out of the tracked tree (session 88, DECISIONS §140)
+        # is expected to be absent.  Two markers are honoured: a struck-through
+        # table row, and any line (or the paragraph it opens) that says
+        # ARCHIVED.  The archive is gitignored, so this must hold in a fresh
+        # clone as well as in the working tree.
+        line_start = text.rfind("\n", 0, match.start()) + 1
+        line_end = text.find("\n", line_start)
+        this_line = text[line_start:(line_end if line_end >= 0 else len(text))]
+        prev_start = text.rfind("\n", 0, max(line_start - 1, 0)) + 1
+        prev_line = text[prev_start:line_start]
+        if (text.startswith("| ~~`", line_start) or "ARCHIVED" in this_line
+                or "ARCHIVED" in prev_line):
+            continue
+        if ARCHIVE.is_dir() and (ARCHIVE / "contradictions" / name).is_file():
+            continue
         candidates = (
             DOCS / "contradictions" / name,
             DOCS / "project" / name,
@@ -156,15 +178,36 @@ def check_contradiction_index() -> list[str]:
     return findings
 
 
-def report_exists(number: int) -> bool:
-    if not REPORTS.is_dir():
+ARCHIVE = ROOT / "local" / "open_powervr_sgx"
+
+# Reports archived out of the tracked tree in session 88 (DECISIONS §140).  The
+# archive is gitignored, so a fresh clone cannot see them and `report_exists()`
+# must not depend on the directory: the range is recorded here instead.  If a
+# report is ever archived or restored, update this set with it.
+ARCHIVED_REPORTS = frozenset(range(276, 298))
+
+
+def _report_in(directory: Path, number: int) -> bool:
+    if not directory.is_dir():
         return False
     for name in (f"{number}", f"{number:03d}"):
-        if any(REPORTS.glob(f"{name}-*.md")):
+        if any(directory.glob(f"{name}-*.md")):
             return True
-        if (REPORTS / f"{name}.md").is_file():
+        if (directory / f"{name}.md").is_file():
             return True
     return False
+
+
+def report_exists(number: int) -> bool:
+    """A report resolves in the tracked tree or in the parked-axis archive.
+
+    Reports 276-297 were archived out of the repo in session 88 (DECISIONS
+    §140); the canonical docs cite them deliberately, and the archive is
+    gitignored, so this must accept either location.
+    """
+    return (number in ARCHIVED_REPORTS
+            or _report_in(REPORTS, number)
+            or _report_in(ARCHIVE / "reports", number))
 
 
 def check(path: Path, newest: int) -> list[str]:
@@ -229,14 +272,17 @@ def check(path: Path, newest: int) -> list[str]:
                     f"(containers are 'bbusb.py pack/unpack')"
                 )
 
-        # 5. report references
-        for match in REPORT_REF_RE.finditer(line):
-            number = int(match.group(1))
-            if not report_exists(number):
-                findings.append(
-                    f"{rel}:{lineno}: report {number} does not resolve "
-                    f"under docs/reports/"
-                )
+        # 5. report references.  `audit-ok` also exempts this check: a line that
+        # states why it cites an archived or absent report is not an error, and
+        # the exemption is visible in the document itself.
+        if not exempt:
+            for match in REPORT_REF_RE.finditer(line):
+                number = int(match.group(1))
+                if not report_exists(number):
+                    findings.append(
+                        f"{rel}:{lineno}: report {number} does not resolve "
+                        f"under docs/reports/"
+                    )
 
         # 6. impossible dates (a doc once carried a date a fortnight in the future)
         if not exempt:
