@@ -27,13 +27,14 @@ closing `reboot -f`.**
 **No restore is required.**  The unit is on the image the project wants; the
 factory counter is above threshold and self-replenishes.
 
-**THE pvr RENDER NODE NOW EXPORTS — the browser's driver-side wall is gone**
-(session 90).  `gbm_bo_create(GBM_BO_USE_RENDERING)` on `renderD129` returns
-`fd_for_plane0=6, gbm_bo_get_fd=7`, exactly 1.000× at 1024×600 (2 457 600 B) and
-1024×515 (2 109 440 B).  The full WebKit sequence —
+**THE pvr RENDER NODE NOW EXPORTS — the buffer wall is gone; the browser is not
+yet** (session 90).  `gbm_bo_create(GBM_BO_USE_RENDERING)` on `renderD129`
+returns `fd_for_plane0=6, gbm_bo_get_fd=7`, exactly 1.000× at 1024×600
+(2 457 600 B) and 1024×515 (2 109 440 B).  The full WebKit sequence —
 GBM BO → `gbm_bo_get_fd_for_plane` → `eglCreateImage(EGL_LINUX_DMA_BUF_EXT)` →
 `glEGLImageTargetTexture2DOES` → complete FBO → clear — passes 3/3 with the
-**installed** libraries (no `LD_LIBRARY_PATH`).
+**installed** libraries (no `LD_LIBRARY_PATH`).  **Kumo has since been run** and
+the page is still gray, on a different fault (§ NEXT, below).
 
 How it was done, and what each layer was:
 
@@ -77,9 +78,16 @@ PVR_K:(Error): GetHandleStructure: Handle type mismatch (6 != 4)
 
 Handle types (`handle.h`): **5 = `MEM_INFO`, 6 = `SYNC_INFO`**, 4 =
 `DEV_MEM_HEAP` — the KM is asked for a `SYNC_INFO` on a slot holding a
-`MEM_INFO`.  `(151)` is the *error code*, not a handle number.  The desktop is
-unaffected (6 clients on 129) and Kumo is alive (52 MiB, 12 threads): a failed
-first composite, not a crash or wedge.  Capture:
+`MEM_INFO`.  `(151)` is the *error code*, not a handle number.  The desktop was
+unaffected (the compositor sat on dev 129 alongside Kumo's clients) and Kumo was
+alive (52 MiB, 12 threads): a failed first composite, not a crash.  **Whether
+this is a DDK handle-ABI problem or a consequence of the new dumb/PRIME buffer
+path is unresolved** — `docs/contradictions/kumo-handle-type-mismatch.md`.
+
+**And closing Kumo wedges the GPU** (trap 472): the operator swiped the window
+away and `HWRecoveryResetSGX` looped with `SGXInitialise failed (24)` =
+`DEVICE_REGISTER_FAILED`, with no panic escape compiled in for omap4.  Only
+`reboot -f` clears it — which is how this snapshot was taken.  Capture:
 `docs/captures/kumo-render-node-2026-11-30.txt`; the next things to try are
 listed in `docs/sessions/session-90.md`.
 
