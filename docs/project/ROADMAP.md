@@ -5,9 +5,13 @@ Open work only; closed and parked item history is archived in
 item states the evidence that would close it.  Completed *steps* are kept inline
 only where an open item's sequence needs them (item 7a), marked "Done (session N)".
 
-Current focus: **item 7a — put the UI on the GPU.  DONE (sessions 68–70).**
-The clients run on the SGX and the desktop is responsive; the buffer waste that
-made it fragile is fixed.  Three defects were root-caused and fixed: the
+**Current focus: item 7a — the closed PowerVR route, and the browser.**  The GPU
+itself is **DONE** (sessions 68–70: the clients run on the SGX and the desktop is
+responsive; the buffer waste that made it fragile is fixed).  The open
+`powervr_sgx` port is parked (session 88, DECISIONS §140) and the closed stack is
+the active route; the one real gap is the **browser** (7a-browser).
+
+The GPU work's three root-caused defects: the
 compositor bound imported dma-bufs as incomplete GLES2 NPOT textures (catacomb
 `smithay-eglimage-clamp.patch`, r10003); the panel client hard-coded GL
 attribute/uniform indexes the PowerVR linker assigns differently (epitaph
@@ -25,10 +29,11 @@ the pitch shim, **the live ARMv7 module tree** (the base carried ARMv6 — trap
 reproduce it, as root (loop mount) or a normal user (debugfs).
 **The browser stack is built and installed on the live root (session 71):**
 WPE WebKit 2.54.3 from the fork (official WPE tarball + six patches) and Kumo
-1.10.0 (reports 273/274).  Next: the **Kumo GUI experiment on the panel** (RSS,
-first render, touch zoom, touch context menu), then include both packages in the
-next hd3 rebake.  After that: a heavy-redraw measurement, trap 350 (cosmetic
-glitches), and packaging the shim as a `pvr-dbmfix` APK.
+1.10.0 (reports 273/274).  **The Kumo GUI experiment was then run and is a
+negative** (session 72, report 275): the engine is on the SGX but the pvr GBM
+cannot export dmabufs.  Open now: the browser path itself (7a-browser), a
+heavy-redraw measurement, trap 350, and packaging the pitch fix as `pvr-dbmfix`
+(now `7a-pkg`).
 The SGX540 works (kernel driver + pvrports userspace; EGL/GLES 2.0 on
 `PowerVR SGX 540`), catacomb serves a **PRIME-only `wl_drm`**, and the clients
 run on the SGX.  The two presentation defects are fixed and installed on the
@@ -36,7 +41,10 @@ live root: the imported dma-buf is bound with `CLAMP_TO_EDGE`
 (`rootfs/catacomb/smithay-eglimage-clamp.patch`, catacomb `1.5.0-r10003`,
 trap 347, report 269 §4g) and epitaph binds its GL locations explicitly
 (`rootfs/epitaph/bind-attribs.patch`, r10008, trap 348, report 269 §4h).
-**Long-term route:** keep the fully open `powervr_sgx` stack in view.  The unit runs
+**Long-term route:** the fully open `powervr_sgx` stack is **parked, not rejected** —
+it is the better long-term architecture (DECISIONS §107/§108 stand) but its
+restart cost is a PDS dispatch layer (7a).  The **active** route is the closed
+stack.  The unit runs
 **dual-core ARMv7 at 1008 MHz** with `cpufreq-dt` bound (OPPs 300/600/800/1008
 MHz; the only gap is the unattached CPU supply), on region 0 `0x3547D613`; hd3
 holds the Nura root, **writable, grown to 62.5 G**, with **SSH working**
@@ -119,7 +127,6 @@ that *builds* the `.ko`, not a built-in core (session 88).
   openstack route would have needed a pvr GBM backend (upstream Mesa has none;
   pvrports wrote theirs and we do not hold that source).  The closed stack's own
   tree exports PRIME handles, which is why the desktop works on it.
-
 * **(7a-a2) a heavy-redraw / frame-latency measurement** (now meaningful — the
   TILER pressure is gone) and the cosmetic-glitch item (trap 350).
 * **(7a-cpu) attach the CPU supply, or confirm 1.35 V for all OPPs and settle the

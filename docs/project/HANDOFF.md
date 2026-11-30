@@ -32,7 +32,8 @@ media region 0 with an initramfs that hands PID 1 to a real root on **hd3**,
 with a GPU-accelerated desktop (compositor **and** clients), and a modern
 browser.  Linux, the root, the display, the peripherals, SSH and a GPU-composited
 desktop are **done**; the open item is the **browser**, and it is a userspace
-GBM capability gap, not a render wall (report 275 — now archived).
+GBM capability gap, not a render wall (report 275, which is still tracked
+precisely because it is the closed-stack browser evidence).
 
 ## 0a. Where the graphics work has got to — closed stack is active
 
@@ -162,14 +163,14 @@ explicit decision (§0b).
 | region 0 | **`0x02C1DDC2`** — no flash.  sha256 `70474c01…`, magic `0xD7C82D1F`, 10 450 520 B |
 | region 1 | sha256 **`20a5edd3a791a37ef5e6ab9a50d1c83f8967d8257ed76c9fe23a318d4b887422`** (live) |
 | hd3 | the session-71 rebake **`5d3eac8f…`** at `0x4915`, 62.5 G, `/dev/loop0` ext4 rw |
-| `BOOTCTR_FCTRY` | **`0x1f`** — *not re-read in session 88*: the boot's `pbrpmb` line had scrolled out of dmesg at 17.5 h uptime, so this is still the session-87 close value (`pbrpmb: topup: 0x1f >= threshold 0x1e, no write`; `record@196 = 1f000000`).  **Read it at the session-89 open** with `dmesg | grep pbrpmb`, and if the ring has wrapped, note the idle and do not infer a value |
+| `BOOTCTR_FCTRY` | **`0x1f`** — *not re-read in session 88*: the boot's `pbrpmb` line had scrolled out of dmesg at 21.9 h uptime, so this is still the session-87 close value (`pbrpmb: topup: 0x1f >= threshold 0x1e, no write`; `record@196 = 1f000000`).  **Read it at the session-89 open** with `dmesg | grep pbrpmb`, and if the ring has wrapped, note the idle and do not infer a value |
 | CPU | `nproc` 2; PID 1 affinity `0,1` |
 | GPU | `card1`/`renderD129` = `powervr_sgx`; `card0`/`renderD128` = `omapdrm`.  `resets` climbs **one per render** in a sweep, so start every measurement set from a fresh boot (`resets 0`) — a swept GPU returns empty messages (traps 423/424).  `BIF_FAULT 0` at idle |
 | firmware | `/lib/firmware/powervr_sgx/sgx540_ukernel.bin` = **`kick18ccb`** (`d4087521…`, 14 760 B) — **verified again at the session-88 close; it was never changed this session** (a host-side session).  Preserved for the next session: `.prod87` (same), `.e_ctl` `d25a6f50…`, `.e_every` `6ea3abef…` (the report-291 emit arms), plus the older `.kick17ccbtrace` `79bffc34…` (invalid), `.kick16tail` `744b072d…`, `.working` = kick10 `3fbbd11b…`.|
-| module | **`a0a2ad3f…`** live at the session-87 close (the production-shape rebuild; byte-neutral against `96368b07…` outside the gated `UK_REARM_EVERY` path, which is off).  Preserved on the unit: **`.s87clean` `96368b07…`** (the shipped module) and **`.s87attr` `e68307ec…`** (the report-289 `ATTR_SIZE=1` experiment, which **fails the probe** — do not deploy it by accident).  `a0a2ad3f…` carries per-core `DMS_CTRL` + fault diagnostics, the `VDM_WAIT_FOR_KICK`/`PDS_PC_BASE`/USE2/USE3 fields from session 86, and the fault message.  Older reverts: `.pre-dms540` `92e14ad4…`, `.pre-reqlog` `91729a08…`, `.pre-pdlog` `21833840…`, `.pre-reqbase` `2c191e1a…`, `.pre-edm32` `6ca3b4bf…`, `.pre-usectrl` `f54af284…`, `.pre-serv` `4a928e15…`, `.pre-render` = `.working` `10c6f435…` |
+| module | **`a0a2ad3f…`** live, **unchanged this session** (md5 re-read at the session-88 close); the production-shape rebuild; byte-neutral against `96368b07…` outside the gated `UK_REARM_EVERY` path, which is off).  Preserved on the unit: **`.s87clean` `96368b07…`** (the shipped module) and **`.s87attr` `e68307ec…`** (the report-289 `ATTR_SIZE=1` experiment, which **fails the probe** — do not deploy it by accident).  `a0a2ad3f…` carries per-core `DMS_CTRL` + fault diagnostics, the `VDM_WAIT_FOR_KICK`/`PDS_PC_BASE`/USE2/USE3 fields from session 86, and the fault message.  Older reverts: `.pre-dms540` `92e14ad4…`, `.pre-reqlog` `91729a08…`, `.pre-pdlog` `21833840…`, `.pre-reqbase` `2c191e1a…`, `.pre-edm32` `6ca3b4bf…`, `.pre-usectrl` `f54af284…`, `.pre-serv` `4a928e15…`, `.pre-render` = `.working` `10c6f435…` |
 | desktop | **llvmpipe** (DECISIONS §119).  Do **not** conclude "on the SGX" from `map_files` |
 | panel | LVDS `card0-LVDS-1`, `bl_power` 0, dpms On; gesture handle 0 height (temporary, DECISIONS §114) |
-| WLAN | **`wlan0` UP at the session-88 close on `10.195.132.240/13`** (a DHCP change; session 87 recorded `192.168.0.232/24`, and an earlier reading `10.194.186.131/13`).  Do not treat any single address as canonical — read it.  `usb0` `169.254.0.1/16` UP, dropbear running.  **`iw` is not installed.**  GPU resets take `wlan0` down — expect it to need a re-read after a render sweep |
+| WLAN | **`wlan0` UP, on `192.168.0.232/24` when re-checked at the very close** (it moved during the session: `10.195.132.240/13`, then `192.168.0.232/24`; session 87 also recorded `192.168.0.232/24`).  It is DHCP — **read it, do not treat any value as canonical**.  `usb0` `169.254.0.1/16` UP, dropbear running.  **`iw` is not installed.**  GPU resets take `wlan0` down — expect it to need a re-read after a render sweep |
 | device-side tools | **`/tmp/frame-cover` `756ffd30…`** — coverage + READBACK + pre-fill flush; **the kickoff prompt calls this the one to use** (re-verified on the unit at the session-87 close).  **`/tmp/frame-mapto2` `f6b5c81a…`** (session 84: `SGXGEN_MAP_AT`/`SGXGEN_MAP_SIZE` as a **coverage** map — layout unchanged, announces `sgxgen: cover …`; **this is the one to use**), `/tmp/frame-vdm8k` `56a55161…` (the VDM-ring negative), `/tmp/powervr_sgx_frame` `1177fafd…` (baseline), **`.loc` `68bc15af…`** (production default + the `SGXGEN_*` knobs), **`.s83` `3da50fab…`** (the marker build), `.relpds` `ebf463f3…`, `.vend` `a0d48593…` (**wrong form — do not cite**), `.doutd` `d285cd17…`, `.pipe` `c7ef9997…`, `.v540` `ef49eb03…`; `/tmp/powervr_sgx_test` `16545fd5…`.  **`/tmp/frame-mapto` `775889e7…` (session 83) RELOCATES the tool's own rings — its layouts must not be cited**; `/tmp` is on the ext4 (trap 354) |
 | host | clone `local/work/powervr_sgx` (upstream `95f78ca` + uncommitted patches; DECISIONS §110).  Session 84 touched `tools/gen/{sgxgen.c,sgxgen.h}` (`map_extra_range`) — **not in a patch**.  Session 83 touched `tools/gen/mkusse.py`, `drm/tests/powervr_sgx_frame.c`, and `tools/gen/usse_progs.h` carries the four added marker programs (production programs byte-identical).  Trees `local/kernel-tree-sgx` (compiles) and `local/kernel-tree`; DDK 1.8 at `/home/psyden/Pdrive/GFX_Linux_DDK-master` |
 
@@ -228,6 +229,13 @@ explicit decision (§0b).
 * **Do not trust the SGX545's init-register offsets for the 540** (trap 428).
 
 ## 3. The build and deploy recipe, exactly
+
+**This section is the OPEN stack's recipe and is retained for the archive only.**
+It is not the active loop: on the closed route nothing needs building to unpark
+(one file, §0d), and a *kernel* rebuild only matters if the next image has to
+change (e.g. to drop the modprobe shim from a shipped rootfs).  For that case the
+tree is `local/kernel-tree` (`CONFIG_SGX=y`, `CONFIG_PVRSGX_1_17_4948957=y`) and
+the loop is DEVELOPMENT.md §3, which builds region 0 and flashes block `0x825`.
 
 ```bash
 # ALL paths below are relative to the CLONE (local/work/powervr_sgx), which is
@@ -290,9 +298,9 @@ material was archived in session 88; `local/` and `local/work/` are gitignored.
   and `kernel/vendor/README.md` (source, licence, sha256, the copy step) — the
   closed DDK is vendored and `local/kernel-tree` is the tree that produced
   `0x3547D613`.
-* **The browser gap:** `docs/reports/` no longer holds report 275 — it is
-  `local/open_powervr_sgx/reports/275-*.md`.  The probes are still tracked:
-  `local/work/gbmplane.py` (gitignored) and `tools/bench/gpu/{gbmprime.c,gbmprime2.c}`.
+* **The browser gap:** `docs/reports/275-*.md` **is tracked** (kept on purpose —
+  it is the closed-stack evidence).  The probes are `local/work/gbmplane.py`
+  (gitignored) and `tools/bench/gpu/{gbmprime.c,gbmprime2.c}` (tracked).
 * **The DDK drop** (`/home/psyden/Pdrive/GFX_Linux_DDK-master`, **on NTFS**): read
   it for anything about the closed stack's own behaviour — it is the
   `srvinit`/`srvclient` source the closed userspace is built from, and
@@ -311,8 +319,8 @@ archive (`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`); what follows 
 what is still open **on the closed route**.
 
 * **Whether the closed stack renders on this kernel/root as built today.**  It did
-  at `0x3547D613` (sessions 55/56) and is parked by a modprobe line plus a missing
-  `CONFIG_SGX`.  *Settle with:* the §0d step-1 flash and one boot.
+  at `0x3547D613` (sessions 55/56); it is parked by **one file** and needs no
+  flash (§0a).  *Settle with:* the §0d step-1 reboot.
 * **Whether WPE can present on the closed stack — i.e. does the closed GBM export
   plane fds?**  Report 275 proved the −1 is in the pvr GBM on the *open* stack;
   the closed tree uses PRIME handles for libdbm.  *Settle with:* re-running
@@ -344,7 +352,8 @@ READ FIRST, in this order: docs/project/SAFETY.md, STATE.md, HANDOFF.md (this
 file, especially **section 0d**: run the closed stack, then attack the browser),
 ROADMAP.md item 7a, KNOWN-ISSUES.md §2 (traps) and §3, DEVELOPMENT.md
 §2/3/3a/4/5/7a, DECISIONS.md (107-140; §140 is the new direction),
-docs/reports/INDEX.md, docs/sessions/session-88.md and session-87.md.
+docs/reports/INDEX.md, docs/sessions/session-88.md (session-87.md is archived at
+local/open_powervr_sgx/sessions/).
 
 THE BIG CHANGE — read this before doing anything:
 
