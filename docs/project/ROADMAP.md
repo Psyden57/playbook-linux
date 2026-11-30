@@ -6,10 +6,12 @@ item states the evidence that would close it.  Completed *steps* are kept inline
 only where an open item's sequence needs them (item 7a), marked "Done (session N)".
 
 **Current focus: item 7a — the closed PowerVR route, and the browser.**  The GPU
-itself is **DONE** (sessions 68–70: the clients run on the SGX and the desktop is
-responsive; the buffer waste that made it fragile is fixed).  The open
-`powervr_sgx` port is parked (session 88, DECISIONS §140) and the closed stack is
-the active route; the one real gap is the **browser** (7a-browser).
+itself is **DONE**, and the desktop was **verified on the closed stack again in
+session 89** (clients on the SGX540, `GL renderer "PowerVR SGX 540"`, 0.4–1.4 ms
+per full frame).  The open `powervr_sgx` port is parked (session 88, DECISIONS
+§140); the one real gap is the **browser** (7a-browser), and session 89 measured
+that it is **not** closed by unparking — the closed DDK's GBM cannot export
+planes either.
 
 The GPU work's three root-caused defects: the
 compositor bound imported dma-bufs as incomplete GLES2 NPOT textures (catacomb
@@ -102,33 +104,76 @@ entry offset, and the vendor-contract secondary-attribute DMA that
 That is multi-session firmware work with no frame guarantee.
 
 **The closed stack, which is the active route again:** `pvrsrvkm_omap4_sgx540_120`
-binds and renders (session 56), the closed userspace is installed on the root, and
-it is parked by **one file**: `/etc/modprobe.d/powervr-open.conf`
-(`install … /bin/false`), while `/etc/modules` already asks for the module.
-**No flash is needed** — the installed module is ABI-identical to the running
-kernel (`module_layout` `0x4b198d2a` on both it and the live `powervr_sgx.ko`;
-77/77 shared symbol CRCs equal), and `CONFIG_SGX` is only the Makefile switch
-that *builds* the `.ko`, not a built-in core (session 88).
+binds and renders (session 56), the closed userspace is installed on the root.
+**Unparked and measured in session 89**: the desktop now runs on the SGX540 (all
+three clients map `pvr_dri`, `GL renderer "PowerVR SGX 540"`, 0.4–1.4 ms per
+1024×585 frame, `PVR_K` errors 0), and **no flash was needed**.  The block was
+**two** things, not one: `/etc/modprobe.d/powervr-open.conf`
+(`install … /bin/false`) **and** the DTB bootargs'
+`modprobe.blacklist=pvrsrvkm_omap4_sgx540_120`.  Blocking the *open* driver
+instead (`blacklist powervr_sgx` + `install powervr_sgx /bin/false` in
+`/etc/modprobe.d/powervr-closed.conf`) lets `/etc/modules` load `pvrsrvkm` first,
+and it binds.  DECISIONS §140; traps 462 and 381.
 
 **Open items under this route:**
 
-* **(7a-closed-boot) run the closed stack and see what it does** — delete that
-  one file and `reboot -f`; ~1 boot, rollback one line, no media write.  Both
-  outcomes pay: if it renders, the desktop and the browser path are live and the
-  µkernel project becomes optional; if it fails,
-  the vendor route closes with data instead of by assumption.  The known gaps to
-  measure are the browser's `gbm_bo_get_fd_for_plane` (report 275 — a userspace
-  GBM capability, not the wall) and whatever the closed stack does with the
-  panel.
+* **(7a-closed-boot) DONE (session 89)** — the closed stack renders on this
+  image, and it took two modprobe.d changes plus one reboot.  Details in
+  STATE.md and DECISIONS §140.  What it did **not** buy is the browser.
 * **(7a-netsurf) CLOSED — netsurf is not an answer.**  Operator, session 88:
   modern pages do not load.  The browser requirement means **WebKit/Kumo**; do
   not propose netsurf as a substitute.
-* **(7a-browser) the browser needs a GBM/PRIME path that exports planes.**  The
-  openstack route would have needed a pvr GBM backend (upstream Mesa has none;
-  pvrports wrote theirs and we do not hold that source).  The closed stack's own
-  tree exports PRIME handles, which is why the desktop works on it.
-* **(7a-a2) a heavy-redraw / frame-latency measurement** (now meaningful — the
-  TILER pressure is gone) and the cosmetic-glitch item (trap 350).
+* **(7a-browser) the browser needs a render target that works — and two of the
+  three are now excluded by measurement.**  Report 275's probes re-run on the
+  closed nodes reproduce the −1, so unparking did not move the browser.  Session
+  89 then removed the guesswork: WPE's `AcceleratedSurface` has exactly three
+  shippable targets, and two are measured shut.
+
+  | target | needs | state here |
+  |---|---|---|
+  | `RenderTargetEGLImage` (GBM display; Kumo's today) | `gbm_bo_get_fd_for_plane` | **closed** — −1 on `renderD129`; on a render node the DDK refuses every non-`RENDERING` usage (`PVRDRIPlaneCreate: Cannot create display buffer without a display device`) and `RENDERING` gives `fd=-1, handle=0xffffffff` |
+  | `RenderTargetTexture` (Surfaceless display) | `EGL_MESA_image_dma_buf_export` | advertised **YES** by the pvr GBM display, but `eglExportDMABUFImageMESA` **SIGSEGVs** (twice, 0 `PVR_K` errors) → unusable |
+  | `RenderTargetWPEBackend` (`PlatformDisplay::WPE`) | host fd, **no dmabuf** | **the only one left** |
+
+  Two sub-findings that constrain any fix: the DDK's `PVRDRIBufferCreate` takes
+  **7** arguments in this build (a `display`/`is_primary` pair absent from the
+  DDK 1.8 source), so its routing must be read from the binary; and the
+  by-plane export at `libpvr_dri_support.so` is a **thin forwarder to libdbm**
+  whose failure is "the buffer is not dbm-backed", not "the DDK cannot export".
+  **Kernel-side fix landed (session 89), app-wide but not sufficient for WPE.**
+  `kernel/vendor/patches/0001-pvrsgx-gem-dumb-prime.patch` gives the pvr DRM
+  driver `DRIVER_GEM`, a 32bpp linear `dumb_create` and PRIME export/import — it
+  had none, which is why `CREATE_DUMB` returned −1 with `errno` 0 and no buffer
+  was ever exportable (trap 464).  Measured: **`card1` went from
+  `gbm_bo_create FAILED` to `fd_for_plane0=5 gbm_bo_get_fd=6`** with a full
+  `CREATE_DUMB → PrimeHandleToFD → PrimeFDToHandle` round-trip, and the desktop
+  is unaffected.  **`renderD129` is still −1**, and **WPE's web process opens
+  `renderD129`** (`mainGBMDevice(NodeType::Render)`), so the page stays gray;
+  forcing Kumo onto `card1` via `WPE_DRM_DEVICE` fetched the page but left it
+  gray and **wedged the compositor** in `LinuxEventObjectWait` (0 DSI/`PVR_K`
+  errors), cleared by a reboot.
+
+  **Three routes remain, and all are now permitted** (operator, session 89: the
+  **1.17 pvrports userspace is a legitimate patch target** — what is out is the
+  decade-old DDK **1.8** drop, which is not the code we run):
+
+  1. **WPE-side:** make the web process allocate on the **primary** node
+     (`card1`), which now exports.  Smallest change; needs a WPE rebuild.
+  2. **DDK userspace (1.17, `MightyM17/sgx-ddk-um` `c7dbb0a0`):** make
+     `PVRDRIBufferCreate`/`PVRDRIPlaneCreate` produce an exportable buffer on a
+     render node (the by-plane getters already forward to libdbm; the wall is
+     that a render node gets device memory and libdbm's `CREATE_DUMB` is
+     primary-only).  App-wide, including `renderD129`; needs RE/patch of a
+     stripped blob or its source if pvrports publishes it.
+  3. **`PlatformDisplay::WPE` build** (`-DENABLE_WPE_PLATFORM=OFF`): no dmabuf
+     at all; needs a Kumo that can drive a libwpe `WPEDisplay`.
+
+  Do **not** re-run the `WPE_*` permutations (report 275 §1.2–§1.4).
+* **(7a-a2) a heavy-redraw / frame-latency measurement** — now meaningful twice
+  over: the TILER pressure is gone and the renderer is real hardware.  The
+  `epitaph` draw counters (`render=`/`swap=`) are already in the tinydm log and
+  are the cheap instrument.  Also the cosmetic-glitch item (trap 350).
+
 * **(7a-cpu) attach the CPU supply, or confirm 1.35 V for all OPPs and settle the
   `twl6030_uv_to_vsel` clamp** (report 266 §2/§3).
 * **(7a-affinity) a kernel-side PID-1 affinity fix** to replace the inittab line

@@ -17,6 +17,35 @@ own record (`/sys/kernel/debug/dri/omapdrm.0/gem`), not guessed.
 | `bpp.py` | `PVRDRIPixFmtGetBPP` returns **bits** |
 | `stride.py` | reported stride is right while the allocation is 8× |
 
+### Session 89 — can the pvr stack export/import a dma-buf at all?
+
+These answer WPE's `gbm_bo_get_fd_for_plane` question against the **closed** stack
+(report 275 re-run; traps 366/462).  Results in `docs/sessions/session-89.md`.
+
+| probe | question | answer |
+|---|---|---|
+| `gbmusage.py` | does any `gbm_bo_create` usage flag give an exportable pvr BO? | **no** — `RENDERING`/`LINEAR` create but `fd=-1`, `handle=0xffffffff`; every flag that would route to `create_dumb` (`WRITE`, `SCANOUT`) is rejected by `create_dumb`'s cursor/XRGB guard |
+| `pvr-dumb-validate.py` | is an omapdrm dumb buffer + its PRIME fd real? | **yes** — `fstat` on the fd reports exactly the dumb size (2,457,600 B) |
+| `dumbimport.py` | can the pvr node `gbm_bo_import` / EGL-import an omapdrm dma-buf? | **no** — `CREATE_DUMB` itself fails on `card1`/`renderD129`; imports fail |
+| `importrender.py` | can pvr EGL wrap a dma-buf and GL-render into it? | **no** — `eglCreateImage(DMA_BUF)` → `EGL_BAD_MATCH` (0x300c), with **0** `PVR_K` errors, i.e. rejected before the DDK |
+| `prime.py` | does the `wl_drm` path (`drmPrimeFDToHandle`) work on pvr? | **no** — `rc=-1` on both `renderD129` and `card1` (see the caveat in session 89: the compositor does import client buffers, so this probe's configuration is not yet the compositor's) |
+| `pvr-dmabuf-formats.py` | is it only a format mismatch? | **no** — XR24, AR24 and AB24 all rejected |
+| `pvr-usage-by-node.py` | per **node**, which usages create, and what they report | on `renderD129` only `RENDERING` creates (`fd=-1`, `handle=0xffffffff`); **every** other usage is refused by the DDK's own guard — `PVRDRIPlaneCreate: Cannot create display buffer without a display device` |
+| `pvr-egl-caps.py` | what does the **pvr GBM display** advertise/do? | `EGL_MESA_image_dma_buf_export` **YES**, `EXT_image_dma_buf_import` YES, `KHR_image_base` YES, `WL_bind_wayland_display` YES; a real config+context exists; `gbm_bo_get_fd_for_plane` still −1 |
+| `pvr-egl-export.py` | does `eglExportDMABUFImageMESA` work in that config/context? | **no — it SIGSEGVs in the driver** (reproduced twice: configless surfaceless, and a real pvr GBM config), leaving **0** `PVR_K` errors and the compositor intact; the query half succeeds (`fourcc=AB24`, 1 plane) |
+
+**What the table means for WebKit.**  WPE 2.54's `AcceleratedSurface::SwapChain`
+picks `RenderTargetEGLImage` for a GBM display (this is Kumo's route: needs
+`gbm_bo_get_fd_for_plane`, which is −1 here) and `RenderTargetTexture` only for a
+**Surfaceless** display, gated on `EGL_MESA_image_dma_buf_export` + transport-mode
+`Hardware`.  The pvr stack advertises that extension, but its export entry point
+crashes, so `RenderTargetTexture` is not available either — which makes the
+`PlatformDisplay::WPE` path (the legacy `WPEBackend` target, no dmabuf at all) the
+only one of the three left.  The DDK's `PVRDRIBufferCreate` gets 7 arguments in
+this build (a `display`/`is_primary` pair the 1.8 source did not have), so its
+`use`-flag routing cannot be read from the old source; it must be treated as a
+binary contract.
+
 **(2) `dbmfix.c` — the fix, built and WORKING.**  An `LD_PRELOAD` wrapper on
 `ioctl` that re-expresses the DDK's `width=1, height=<bytes>, bpp=8` request as
 `width=<bytes>, height=1`, so omapdrm's 8-byte pitch alignment stops inflating

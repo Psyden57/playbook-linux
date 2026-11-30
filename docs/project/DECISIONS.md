@@ -4207,8 +4207,18 @@ and fails because the kernel side is blocked; the compositor falls back to
 llvmpipe.  Both `pvr_dri.so` and `kms_swrast_dri.so` are mapped at once, which
 is what makes `map_files`/`maps` alone misleading.
 
+**Updated (session 89).**  The *mechanism* above stands unchanged — but the
+premise ("the desktop is on llvmpipe because the closed stack is blocked") no
+longer holds: the closed stack is unparked and the desktop is on the SGX540
+(DECISIONS §140).  Note also that `pb-gbmsample`, the tool this section cites, is
+**not installed on the current root**; the equivalent read today is
+`/proc/<pid>/maps` **plus** the `epitaph: GL renderer …` line in
+`/home/playbook/.local/state/tinydm.log`.  The rule the section exists for —
+never infer a renderer from `map_files` — is unaffected.
+
 **Evidence.**  `docs/sessions/session-80.md` (dead ends); the live
-`pb-gbmsample` output; `tools/bench/egl/`.
+`pb-gbmsample` output; `tools/bench/egl/`.  Session-89 re-check:
+`docs/sessions/session-89.md`.
 
 ## 120. `LASTKICK` is excluded — a flag is only a suspect on the kick that carries it; and one control-block word, one instrument (session 81)
 
@@ -4588,12 +4598,29 @@ desktop works), so the closed route is the one that can plausibly reach
 WebKit/Kumo.  **netsurf is explicitly not a substitute** (operator: modern pages
 do not load).
 
-**Constraint — one file, and NO flash.**  Verified against a module that loads
-today rather than inferred, which corrected an earlier draft of this section:
+**Constraint — NO flash, but TWO blocks (corrected in session 89).**  Verified
+against a module that loads today rather than inferred, which corrected an
+earlier draft of this section:
 
 * `/etc/modprobe.d/powervr-open.conf` is `install pvrsrvkm_omap4_sgx540_120
   /bin/false`; `/etc/modules` already lists the module, and `modprobe -n -v`
-  prints exactly that override.  **That is the whole block.**
+  prints exactly that override.  **This file is necessary but NOT sufficient.**
+* **The DTB bootargs also carry `modprobe.blacklist=pvrsrvkm_omap4_sgx540_120`**
+  (measured in session 89 on `/proc/cmdline`).  That suppresses the *alias*
+  autoload udev would otherwise do from the DT node's `ti,omap4430-gpu`
+  compatible, so with only the modprobe.d file removed the open `powervr_sgx`
+  still wins `56000000.gpu` at 6.9 s and `pvrsrvkm` — loaded later by OpenRC's
+  `/etc/init.d/modules` from `/etc/modules`, which bypasses the cmdline
+  blacklist (trap 381) — arrives at ~28 s to a device already taken and sits at
+  refcount 0.
+* **The no-flash fix is to block the OPEN driver instead**, which reorders the
+  race rather than the boot:
+  `printf 'blacklist powervr_sgx\ninstall powervr_sgx /bin/false\n' >
+  /etc/modprobe.d/powervr-closed.conf`, then `reboot -f`.  The device stays free
+  until `/etc/modules` loads `pvrsrvkm` by exact name, and it binds
+  (`pvrsrvkm 56000000.gpu: Enabling quirks 00000001`, `[drm] Initialized pvr
+  1.17.4948957 …`).  Rollback is deleting that file and restoring
+  `powervr-open.conf`.
 * The installed `pvrsrvkm_omap4_sgx540_120.ko` is **ABI-identical to the running
   kernel**: `module_layout` is `0x4b198d2a` on both it and the live
   `powervr_sgx.ko`, and **77/77** shared versioned symbols are CRC-equal.  It is
@@ -4605,12 +4632,29 @@ today rather than inferred, which corrected an earlier draft of this section:
   runs the module perfectly well — and `System.map` having no `pvrsrv` symbol is
   correct for a module-only design, not evidence of a missing core.
 
-**Therefore unpark = `rm /etc/modprobe.d/powervr-open.conf` and `reboot -f`;
-rollback = rewrite that one line.**  No bootrom session, no CRC change, no flash.
-Watch for the probe race: the open `powervr_sgx` also claims `56000000.gpu`, so a
-closed-stack boot may need it unloaded or blacklisted first, and the winner is
-visible in `dmesg`.  Everything else about writes is unchanged (SAFETY.md).
+**Therefore unpark = delete `/etc/modprobe.d/powervr-open.conf`, add
+`/etc/modprobe.d/powervr-closed.conf`, and `reboot -f`; rollback is the reverse.**
+No bootrom session, no CRC change, no flash.  Everything else about writes is
+unchanged (SAFETY.md).
 
+**Result (measured, session 89).**  The closed stack came up and **renders**: the
+three desktop clients map `pvr_dri.so` + `libGLESv2_PVR_MESA` with **no**
+`swrast`/`llvmpipe`/`softpipe`, `epitaph` reports `GL renderer "PowerVR SGX 540",
+version "OpenGL ES 2.0 build 1.17@4948957"`, a full 1024×585 frame draws in
+**0.4–1.4 ms** (`render=`), `PVR_K:(Error)` count is **0**, GEM is 15 objects /
+31.5 MiB with the largest object one frame (2 457 600 B, i.e. the dbm pitch fix
+holds), and the panel is `connected`/`On` with 0 DSI errors.  The desktop is off
+llvmpipe.
+
+**The browser is NOT fixed by this, and the gap is in the CLOSED stack too**
+(corrects §140's premise that the closed route "can plausibly reach WebKit"):
+re-running report 275's probes against the closed nodes reproduces its result
+exactly — `renderD129` `plane_count=1`, `gbm_bo_get_fd_for_plane=-1`,
+`gbm_bo_get_fd=-1`, `gbm_bo_get_handle_for_plane=0xFFFFFFFF`,
+`drmPrimeHandleToFD=-1`; `card1` cannot create a buffer at all
+(`PVRDRIPlaneCreate: Cannot create display buffer without a display device`).
+So the −1 is a property of the **closed DDK's** pvr GBM, not of the open port —
+the desktop works only because libdbm takes the dumb-buffer/PRIME path instead.
 **Evidence.**  `local/open_powervr_sgx/README.md` (the archive's own account);
 reports 296/297 (why the last path is a project); reports 275/276 (the browser
 gap and the closed-vs-open comparison); `docs/contradictions/
@@ -4618,3 +4662,37 @@ sgx540-cache-ctrl-breaks-dispatch.md` (archived, the one unresolved open-stack
 contradiction); the live unit: `CONFIG_DRM_POWERVR_SGX=m`, no `CONFIG_SGX`,
 `/etc/modprobe.d/powervr-open.conf` = `install pvrsrvkm_omap4_sgx540_120
 /bin/false`.
+
+## 141. The 1.17 pvrports userspace IS a legitimate patch target; the DDK 1.8 drop is not the code we run (operator, session 89)
+
+**Decision.**  Patching the **closed userspace we actually ship** —
+`sgx-ddk-um` 1.17.4948957 from `MightyM17/sgx-ddk-um` (`pvrports`), plus
+`mesa-pvr-dri-classic` 21.3.9 — is an allowed and preferred route, including
+binary-level work on the stripped `libpvr_dri_support.so`.  What is **not** a
+target is the decade-old **DDK 1.8** drop
+(`/home/psyden/Pdrive/GFX_Linux_DDK-master`): it is not the code the unit runs.
+
+**Why this needs recording.**  Session 89 wrote "do not patch the vendor blob"
+into HANDOFF/ROADMAP as though it were the operator's instruction.  It was not —
+it was the session's own inference, and the operator corrected it while asking
+for an app-wide fix in preference to a WebKit-only one ("it would be good if we
+could patch it (the 1.17 one from pvrports, not using the 1.8 DDK obviously)").
+A future session reading the old text would have discarded the most promising
+route.
+
+**What the route means concretely.**  Session 89 measured that the pvr DRM
+driver had **no** GEM/dumb/PRIME at all (trap 464) and added them, which made
+`card1` exportable but left `renderD129` unchanged: on a render node the DDK
+refuses every non-`RENDERING` usage
+(`PVRDRIPlaneCreate: Cannot create display buffer without a display device`) and
+`RENDERING` allocates device memory whose handle getters return −1.  Making the
+**render** node exportable is therefore a DDK-userspace change — allowed by this
+decision — not a WebKit change.
+
+**Constraint.**  Unchanged elsewhere: the NVRAM/MCT/RPMB rules (`SAFETY.md`)
+still apply, and the open `powervr_sgx` stack stays parked (§140).
+
+**Evidence.**  Operator statement, session 89 (quoted above); the shipped package
+pins `MightyM17/sgx-ddk-um` `c7dbb0a08424a4fb1c034444b00f10781c4e7108`
+(sha512 verified against `local/work/pvrports/non-free/sgx-ddk-um/APKBUILD`);
+`kernel/vendor/patches/0001-pvrsgx-gem-dumb-prime.patch`; trap 464.

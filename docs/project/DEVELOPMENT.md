@@ -576,6 +576,41 @@ measurable (session 57; evidence in
 
 ## 6. Bench state at the end of a session
 
+**GPU stack: the closed PowerVR driver, and how to check it in four commands.**
+The unit runs the **closed** `pvrsrvkm_omap4_sgx540_120`; the open
+`powervr_sgx` is blocked on purpose (DECISIONS §140, trap 462).  This is a
+*load-order* arrangement across four independent paths, so after any boot that
+touches modules, check all four — a config value does **not** answer it:
+
+```bash
+readlink /sys/bus/platform/devices/56000000.gpu/driver   # must be .../drivers/pvrsrvkm
+cat /proc/cmdline | tr ' ' '\n' | grep -i blacklist      # modprobe.blacklist=... (DTB bootargs)
+ls /etc/modprobe.d/ && cat /etc/modprobe.d/powervr-*.conf  # install/blacklist lines
+grep -E "GL renderer" /home/playbook/.local/state/tinydm.log | tail -1   # "PowerVR SGX 540"
+```
+
+* `modprobe -n -v <mod>` answers only "can this be loaded **by name**".  The boot
+  also has udev's **alias** autoload (from the DT node's `compatible` list),
+  OpenRC's `/etc/init.d/modules` reading `/etc/modules` (exact name, which
+  **bypasses** `modprobe.blacklist=`, trap 381), and the cmdline blacklist.
+  Which driver owns `56000000.gpu` is decided by **which of these runs first**.
+* Both compatibles are on the node —
+  `ti,omap4430-gpu` (closed) and `img,powervr-sgx540` (open) — so this is a real
+  race, not a missing alias.
+* **To run the closed stack:** `/etc/modprobe.d/powervr-open.conf` must be gone
+  and `/etc/modprobe.d/powervr-closed.conf` must hold `blacklist powervr_sgx` +
+  `install powervr_sgx /bin/false`; then `reboot -f`.  **To go back to the open
+  stack:** delete that file, recreate `powervr-open.conf` with
+  `install pvrsrvkm_omap4_sgx540_120 /bin/false`, `reboot -f`.
+* The closed userspace is started by `/etc/init.d/sgx-ddk-um` (`pvrsrvinit`) in
+  `runlevels/default`; a **manual** `pvrsrvinit` on a healthy boot prints
+  `PVRSRVInitSrvConnect failed (129)` because the server is already up — that is
+  not a fault.  The successful line is in dmesg:
+  `PVR_K: UM DDK-(4948957) and KM DDK-(4948957) match. [ OK ]`.
+* **Never** conclude the renderer from `/proc/<pid>/map_files` (§119); use
+  `/proc/<pid>/maps` **plus** a renderer string (the tinydm log, or the client's
+  own report).
+
 There is **no required restore**.  The Linux `/init` tops `BOOTCTR_FCTRY` up at
 boot (`pbrpmb topup 0x1E`), so leaving the unit on our image is a valid end
 state.  Record what the next session inherits:

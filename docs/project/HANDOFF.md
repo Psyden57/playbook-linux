@@ -1,28 +1,49 @@
-# Handoff — session 88 (absolute) → session 89
+# Handoff — session 89 (absolute) → session 90
 
 Self-contained.  **A paste-ready kickoff prompt is at the end (§6).**
 Numbering: the reports call the Linux-era sessions "session 1…N", i.e. absolute
-`N+6` — this handoff is for **absolute 89 = Linux-era 83**, written at the
-session-88 close.  See `docs/sessions/NUMBERING.md`.
+`N+6` — this handoff is for **absolute 90 = Linux-era 84**, written at the
+session-89 close.  See `docs/sessions/NUMBERING.md`.
 
-> **SESSION 88 RESULT, AND THE ONE THING THAT CHANGED THE PROJECT: the open
-> `powervr_sgx` stack is PARKED and its history is archived out of the repo; the
-> CLOSED PowerVR stack is the active graphics route again (DECISIONS §140).**
-> The open port ran sessions 72/73–88 and produced no frame.  Its wall is a
-> register fact (the VDM never leaves the control stream; `MTE_EMIT` b17 holds
-> it there), nine explanation axes are closed by measurement, and session 88
-> showed the last one — running the vendor's own µkernel — is a launch-contract
-> project, because **both designs need a PDS-level dispatch layer this port does
-> not have** (reports 296/297).
+> **SESSION 89 RESULT, AND IT IS THE ONE THING THE OPERATOR ASKED FOR: the CLOSED
+> PowerVR stack is UNPARKED and the desktop renders on the SGX540.**
+> All three clients (`catacomb`, `epitaph`, `tabula`) map `pvr_dri.so` +
+> `libGLESv2_PVR_MESA` with **no** `swrast`/`llvmpipe` in any of them, `epitaph`
+> reports `GL renderer "PowerVR SGX 540"`, a full 1024×585 frame draws in
+> **0.4–1.4 ms**, `PVR_K:(Error)` count 0, panel `connected`/`On`, 0 DSI errors.
+> **No flash was spent.**
 >
-> **What moved out of the tracked tree:** sessions 73–88, reports 276–297, the
-> `sgx540-*` captures and contradiction files, and the two SGX540 factsheets →
-> `local/open_powervr_sgx/` (gitignored, self-documenting README, with the
-> removed canonical sections in `canonical/`).  **Every removed section keeps its
-> number and title** as a two-line stub, so `trap 447` / `§132` still resolve.
-> The **code** stayed tracked.  ~1 MB of prose left the docs.
+> **The block was TWO things, not the "one file" three sessions had recorded**
+> (trap 462): the modprobe.d `install … /bin/false` **and** the DTB bootargs'
+> `modprobe.blacklist=pvrsrvkm_omap4_sgx540_120`.  The applied fix blocks the
+> **open** driver instead — `/etc/modprobe.d/powervr-closed.conf` = `blacklist
+> powervr_sgx` + `install powervr_sgx /bin/false` — so the device stays free
+> until `/etc/modules` loads `pvrsrvkm` by exact name.  Rollback is the reverse
+> plus `reboot -f`.
 >
-> **No boot was spent and nothing on the unit changed.**
+> **The browser did NOT move, and the docs' premise was wrong.**  Report 275's
+> probes re-run against the closed nodes give the same −1
+> (`gbm_bo_get_fd_for_plane`, `gbm_bo_get_fd`, `handle_for_plane =
+> 0xFFFFFFFF`, `drmPrimeHandleToFD = -1`).  Session 72's measurement was **itself
+> taken on the closed stack**; "the open stack's pvr GBM" was a bookkeeping error,
+> corrected in STATE/ROADMAP/KNOWN-ISSUES/DECISIONS §140.
+>
+> **AND THE APP-WIDE FIX LANDED: the pvr DRM driver had NO GEM AT ALL.**  It
+> advertised only `DRIVER_RENDER` — no `DRIVER_GEM`, no `.dumb_create`, no
+> `.gem_prime_*` — so DRM core returned `-EOPNOTSUPP` for `CREATE_DUMB` with
+> **errno untouched**, and no buffer was exportable (trap 464).  The patch
+> `kernel/vendor/patches/0001-pvrsgx-gem-dumb-prime.patch` adds GEM, a 32bpp
+> linear dumb allocator and PRIME export/import, and it is **deployed and
+> working**: `card1` now goes `CREATE_DUMB` ok → PRIME fd=4 → handle 1, and
+> `gbm_bo_create` yields `fd_for_plane0=5 gbm_bo_get_fd=6` (it FAILED before).
+> `renderD129` is unchanged.  The stock module is preserved as
+> `…ko.stock-0x56e`; rollback is a copy plus `reboot -f`.
+>
+> **The operator's position, corrected in the docs:** patching the **1.17
+> pvrports userspace** is a legitimate and preferred route (DECISIONS §141); what
+> is out is the decade-old DDK **1.8** drop, which is not the code we run.
+> Session 89 had wrongly recorded "do not patch the vendor blob" as if it were an
+> instruction.
 
 ## 0. The job, and where it stands
 
@@ -30,38 +51,43 @@ session-88 close.  See `docs/sessions/NUMBERING.md`.
 (OMAP4430 ES2.2 "winchester", secure device), booting our chainloader image in
 media region 0 with an initramfs that hands PID 1 to a real root on **hd3**,
 with a GPU-accelerated desktop (compositor **and** clients), and a modern
-browser.  Linux, the root, the display, the peripherals, SSH and a GPU-composited
-desktop are **done**; the open item is the **browser**, and it is a userspace
-GBM capability gap, not a render wall (report 275, which is still tracked
-precisely because it is the closed-stack browser evidence).
+browser.  Linux, the root, the display, the peripherals, SSH, and now a
+GPU-composited desktop **on the closed stack** are **done**; the one open item is
+the **browser**, and it is a GBM capability gap **in the closed DDK**, not a
+render wall.
 
-## 0a. Where the graphics work has got to — closed stack is active
+## 0a. Where the graphics work has got to — the closed stack is LIVE, patched, and renders
 
-* **The closed stack renders today.**  `pvrsrvkm_omap4_sgx540_120` binds,
-  `card1`/`renderD129` appear, and catacomb composites on the SGX540 with
-  smithay's GLES2 fallback (sessions 55/56, validated on the panel).  The closed
-  userspace is installed on the root.
-* **It is parked by ONE file, and NO flash is needed.**  Verified against a
-  module that loads today, not inferred:
-  * `/etc/modprobe.d/powervr-open.conf` = `install pvrsrvkm_omap4_sgx540_120
-    /bin/false`; `/etc/modules` already lists the module and `modprobe -n -v`
-    prints exactly that override.  **That is the whole block.**
-  * `pvrsrvkm_omap4_sgx540_120.ko` is **ABI-identical to the running kernel**:
-    `module_layout` `0x4b198d2a` on both, and **77/77** shared versioned symbols
-    CRC-equal to the live `powervr_sgx.ko`.  It is self-contained (0 `pvr*`
-    imports, own `init_module`), and `CONFIG_SGX` is only the Makefile switch
-    that *builds* the `.ko` (`always-y += pvr`) — **not** a built-in core, so
-    `# CONFIG_SGX is not set` does not stop it loading.
-  * **Unpark = `rm /etc/modprobe.d/powervr-open.conf`, then `reboot -f`.**
-    Rollback is rewriting that one line.  No bootrom, no CRC change.
-  * Watch for the probe race: the open `powervr_sgx` is bound to
-    `56000000.gpu` too; if the closed one loses, that shows in `dmesg`.
-* **The browser is the gap.**  WPE 2.54 requires the GBM plane API and the pvr
-  GBM backend returns −1 for `gbm_bo_get_fd_for_plane` (report 275).  The closed
-  stack's own tree exports **PRIME handles**, which is why libdbm/catacomb work.
-  Upstream Mesa has no pvr GBM backend; **pvrports' GBM source is not held**.
+* **Measured state at the session-89 close:** `56000000.gpu` bound to
+  `/sys/bus/platform/drivers/pvrsrvkm`; `card1` `DRIVER=pvrsrvkm`; module
+  `pvrsrvkm_omap4_sgx540_120` md5 **`1b56156591cf0d10a54b4cced306b94c`**
+  (the **patched** GEM build, 349 288 B) plus `drm_dma_helper`, refcount 7;
+  `PVR_K: UM DDK-(4948957) and KM DDK-(4948957) match. [ OK ]`; desktop on the
+  SGX540 (`epitaph: GL renderer "PowerVR SGX 540"`); 0 `PVR_K:(Error)`, 0 DSI
+  errors; GEM 15 objects / 31.5 MiB, largest 2 457 600 B (1.00× a frame).
+* **The stock module is on the unit** as
+  `…/eurasia_km/pvrsrvkm_omap4_sgx540_120.ko.stock-0x56e` (`56eac1ba…`).
+  **Rollback of the kernel patch = copy it back, `depmod -a 7.3.3`, `reboot -f`.**
+* **The two unpark blocks and the fix** — read `STATE.md`.
+  In short: `/etc/modprobe.d/powervr-open.conf` removed, and
+  `/etc/modprobe.d/powervr-closed.conf` added
+  (`blacklist powervr_sgx`, `install powervr_sgx /bin/false`).
+  **Rollback:** delete `powervr-closed.conf`, recreate `powervr-open.conf` with
+  `install pvrsrvkm_omap4_sgx540_120 /bin/false`, `reboot -f`.
+* **Why a load path and not a config value** (trap 461, still worth honouring):
+  the module is ABI-identical to the kernel (`module_layout` `0x4b198d2a`,
+  77/77 shared CRCs), so nothing about the build was ever the problem.
+* **What the kernel patch changed:** the driver had no GEM/dumb/PRIME at all
+  (trap 464).  With `0001-pvrsgx-gem-dumb-prime.patch`, **`card1`** exports a
+  GBM buffer (`fd_for_plane0=5`, `gbm_bo_get_fd=6`) and `CREATE_DUMB`/PRIME
+  round-trip; **`renderD129` does not** (the DDK refuses non-`RENDERING` usage
+  there and gives no handle to `RENDERING`).
+* **The browser is the gap, and it is now a DDK-userspace or WPE-side question**
+  — the driver side is fixed.  **Patching the 1.17 pvrports userspace is
+  ALLOWED** (DECISIONS §141); only the decade-old DDK 1.8 drop is out of scope.
 * **netsurf is not an answer** (operator: modern pages do not load).  WebKit/Kumo
   is the requirement.
+
 
 ## 0b. What the open stack established — do NOT re-derive, and do not restart it casually
 
@@ -103,76 +129,88 @@ not drift into this; it is a decision.**
   --dest-block 0x825 --from-bootrom --password 0000 --apply`; **start the
   flasher, then reset with `reboot -f`**.
 
-## 0d. WHERE SESSION 89 STARTS — run the closed stack, then attack the browser
+## 0d. WHERE SESSION 90 STARTS — one experiment: make the render node export, or use the primary
 
-**The one experiment that decides everything else: does the closed stack render
-on this image, and what does the browser do on it?**
+**The desktop is done and verified; do not re-do the unpark or the kernel module
+swap.**  Verify in two commands: `readlink /sys/bus/platform/devices/
+56000000.gpu/driver` (expect `…/drivers/pvrsrvkm`) and
+`md5sum /lib/modules/7.3.3/kernel/drivers/gpu/drm/pvrsgx/1.17.4948957/
+eurasia_km/pvrsrvkm_omap4_sgx540_120.ko` (expect **`1b561565…`**, the GEM build;
+the stock one is `.stock-0x56e`).
 
-**Step 1 — unpark.  ONE FILE AND A REBOOT; NO FLASH** (verified: the installed
-closed module is ABI-identical to the running kernel — `module_layout`
-`0x4b198d2a` on both it and the live `powervr_sgx.ko`, 77/77 shared symbol CRCs
-equal; `CONFIG_SGX` is only the Makefile switch that builds the `.ko`).
-**This step has NOT been run** — those are static checks; the boot is the
-measurement.
+**Where the browser actually stands, measured.**  WPE 2.54.3 picks a render
+target from the display type, and the web process's display is chosen by
+`mainGBMDevice(NodeType::Render)` — the **render node of the main device**,
+i.e. `renderD129`.  Two of the three targets are shut there:
 
-```sh
-rm /etc/modprobe.d/powervr-open.conf     # the /bin/false override; /etc/modules already asks for it
-reboot -f
-```
+1. `RenderTargetEGLImage` — needs `gbm_bo_get_fd_for_plane`; on `renderD129` the
+   DDK refuses every non-`RENDERING` usage
+   (`PVRDRIPlaneCreate: Cannot create display buffer without a display device`)
+   and `RENDERING` gives `fd=-1, handle=0xffffffff`.  **On `card1` this is now
+   FIXED** by the kernel patch (`fd_for_plane0=5`, `gbm_bo_get_fd=6`).
+2. `RenderTargetTexture` — the pvr GBM display advertises
+   `EGL_MESA_image_dma_buf_export` and `eglCreateImage(GL_TEXTURE_2D)` +
+   `eglExportDMABUFImageQueryMESA` succeed (`fourcc=AB24`, 1 plane), but
+   `eglExportDMABUFImageMESA` **SIGSEGVs** (0 `PVR_K` errors).
+3. `RenderTargetWPEBackend` — no dma-buf at all; a build change.
 
-**Rollback is one line** (no bootrom, no CRC change):
-```sh
-printf 'install pvrsrvkm_omap4_sgx540_120 /bin/false\n' > /etc/modprobe.d/powervr-open.conf
-```
+**THE ONE EXPERIMENT — pick the route with a measurement, not a rebuild.**
+Session 89 proved that a GBM buffer on the **primary** node now exports.  The
+question is whether the SGX will **render into** such a buffer and whether a
+second process can **import** it — i.e. is `card1` a usable whole path, or only
+an exportable allocation?
 
-* **Read on the boot, in this order:** `lsmod | grep pvrsrvkm` → `ls /dev/dri/`
-  → `dmesg | grep -iE "pvrsrv|sgx"` → **ask GL** (`pb-gbmsample /dev/dri/card1`)
-  — **never** `/proc/PID/map_files` (§119) → panel `dpms` (ask the operator).
-* **Two failure signatures, and they mean different things:**
-  * **module does not load** → a modprobe/dependency problem; read `dmesg` for
-    `unknown symbol` or the `install` override still firing.
-  * **module loads but does not bind** → a *kernel probe* fault (clocks, power
-    domain, DT); the signature is in `dmesg` before anything userspace runs.
-* **Watch the probe race:** the open `powervr_sgx` also claims `56000000.gpu`.
-  Do not pre-empt it; read `dmesg` for which driver won, and only then decide
-  whether a `blacklist powervr_sgx` is needed.
-* **If it renders:** the desktop is on the GPU; go to step 2.
-* **If it does not:** capture `kmsg` and the exact failure before theorising;
-  that closes the vendor route with data rather than assumption.
+Inputs (all already on the unit, `ctypes`, no compiler, no reboot):
+`/tmp/gbmplane.py`, `/tmp/gbmprime`, `/tmp/scanout.py`,
+`/tmp/pvr-usage-by-node.py`; host copies in `tools/bench/gpu/`.
 
-**Step 2 — the browser.**  Report 275's probe (`local/work/gbmplane.py`, and
-`tools/bench/gpu/gbmprime.c`) reproduces the −1 in one command.  The question is
-whether the **closed** stack's GBM/PRIME path satisfies WPE's
-`AcceleratedSurface`:
+1. On `card1`: `gbm_bo_create(AR24, 1024×600, RENDERING|SCANOUT)` → confirm
+   `fd_for_plane0 >= 0` (measured `5`).
+2. Import that fd into the pvr EGL (`EGL_LINUX_DMA_BUF_EXT`) and **render a
+   clear into it through an FBO**, then read back one texel.  The compositor
+   already renders into imported dumb buffers, so this should pass — it is the
+   gate that decides whether option 1 above is viable at all.
+3. If it passes, the browser work is a **WPE patch**: make the web process's GBM
+   device the primary node (`DRMDeviceManager`/`WebProcessGLib`), then rebuild
+   with the existing fork recipe (`local/work/nura/run-build-wpewebkit.sh`).
+4. If it fails (render-into-imported is broken on the SGX), the route is the
+   **DDK userspace** instead — `PVRDRIPlaneCreate`/`PVRDRIBufferCreate` on a
+   render node — which is **allowed** (DECISIONS §141) and app-wide, or the
+   `PlatformDisplay::WPE` build.
 
-* if `gbm_bo_get_fd_for_plane` works on the closed stack's `libgbm`, WPE may
-  present with no code change — try it first, it is free;
-* if not, the gap is pvrports' GBM backend, whose source we do **not** hold —
-  then the options are to obtain it, or to reach WebKit through a
-  PRIME-handle path (which the desktop already proves works).
+**What each outcome means.**  Step 2 pass → do the WPE primary-node patch (one
+rebuild, no driver work).  Step 2 fail → go to the 1.17 userspace, and expect
+disassembly work on `libpvr_dri_support.so` (the by-plane getters are thin
+forwarders to libdbm — trap 463 — so the change is about which allocator the
+render node takes).  Either way, **do not** touch the DDK 1.8 drop and **do not**
+re-run the `WPE_*` permutations (report 275 §1.2–§1.4).
 
-**Do NOT** propose netsurf, and **do not** re-open the open stack without an
-explicit decision (§0b).
+**Do not leave Kumo running or kill it** (trap 367 — a kill wedges the pvr driver
+and freezes the panel with 0 DSI errors; reboot instead), and it can drive GEM
+toward the 128 MiB TILER aperture.  A wedged compositor shows as `catacomb` in
+`LinuxEventObjectWait` with 0 DSI and 0 `PVR_K` errors.
 
-
-## 1. Bench state at the session-88 close (read on the unit)
+## 1. Bench state at the session-89 close (read on the unit)
 
 | item | value |
 |---|---|
 | OS | **Linux `7.3.3`**, `Nura edge` — not TabletOS.  **No restore required** |
-| region 0 | **`0x02C1DDC2`** — no flash.  sha256 `70474c01…`, magic `0xD7C82D1F`, 10 450 520 B |
-| region 1 | sha256 **`20a5edd3a791a37ef5e6ab9a50d1c83f8967d8257ed76c9fe23a318d4b887422`** (live) |
+| region 0 | **`0x02C1DDC2`** — no flash this session; recomputed from `boot/chainloader/kernel.img` (10 450 520 B, sha256 `70474c01…`, magic `0xD7C82D1F`) |
+| region 1 | sha256 **`20a5edd3a791a37ef5e6ab9a50d1c83f8967d8257ed76c9fe23a318d4b887422`** — re-read from media this session (`dd … skip=656 count=64`) |
 | hd3 | the session-71 rebake **`5d3eac8f…`** at `0x4915`, 62.5 G, `/dev/loop0` ext4 rw |
-| `BOOTCTR_FCTRY` | **`0x1f`** — *not re-read in session 88*: the boot's `pbrpmb` line had scrolled out of dmesg at 21.9 h uptime, so this is still the session-87 close value (`pbrpmb: topup: 0x1f >= threshold 0x1e, no write`; `record@196 = 1f000000`).  **Read it at the session-89 open** by filtering dmesg on `pbrpmb`, and if the ring has wrapped, note the idle and do not infer a value |
-| CPU | `nproc` 2; PID 1 affinity `0,1` |
-| GPU | `card1`/`renderD129` = `powervr_sgx`; `card0`/`renderD128` = `omapdrm`.  `resets` climbs **one per render** in a sweep, so start every measurement set from a fresh boot (`resets 0`) — a swept GPU returns empty messages (traps 423/424).  `BIF_FAULT 0` at idle |
-| firmware | `/lib/firmware/powervr_sgx/sgx540_ukernel.bin` = **`kick18ccb`** (`d4087521…`, 14 760 B) — **verified again at the session-88 close; it was never changed this session** (a host-side session).  Preserved for the next session: `.prod87` (same), `.e_ctl` `d25a6f50…`, `.e_every` `6ea3abef…` (the report-291 emit arms), plus the older `.kick17ccbtrace` `79bffc34…` (invalid), `.kick16tail` `744b072d…`, `.working` = kick10 `3fbbd11b…`.|
-| module | **`a0a2ad3f…`** live, **unchanged this session** (md5 re-read at the session-88 close); the production-shape rebuild; byte-neutral against `96368b07…` outside the gated `UK_REARM_EVERY` path, which is off).  Preserved on the unit: **`.s87clean` `96368b07…`** (the shipped module) and **`.s87attr` `e68307ec…`** (the report-289 `ATTR_SIZE=1` experiment, which **fails the probe** — do not deploy it by accident).  `a0a2ad3f…` carries per-core `DMS_CTRL` + fault diagnostics, the `VDM_WAIT_FOR_KICK`/`PDS_PC_BASE`/USE2/USE3 fields from session 86, and the fault message.  Older reverts: `.pre-dms540` `92e14ad4…`, `.pre-reqlog` `91729a08…`, `.pre-pdlog` `21833840…`, `.pre-reqbase` `2c191e1a…`, `.pre-edm32` `6ca3b4bf…`, `.pre-usectrl` `f54af284…`, `.pre-serv` `4a928e15…`, `.pre-render` = `.working` `10c6f435…` |
-| desktop | **llvmpipe** (DECISIONS §119).  Do **not** conclude "on the SGX" from `map_files` |
-| panel | LVDS `card0-LVDS-1`, `bl_power` 0, dpms On; gesture handle 0 height (temporary, DECISIONS §114) |
-| WLAN | **`wlan0` UP, on `192.168.0.232/24` when re-checked at the very close** (it moved during the session: `10.195.132.240/13`, then `192.168.0.232/24`; session 87 also recorded `192.168.0.232/24`).  It is DHCP — **read it, do not treat any value as canonical**.  `usb0` `169.254.0.1/16` UP, dropbear running.  **`iw` is not installed.**  GPU resets take `wlan0` down — expect it to need a re-read after a render sweep |
-| device-side tools | **`/tmp/frame-cover` `756ffd30…`** — coverage + READBACK + pre-fill flush; **the kickoff prompt calls this the one to use** (re-verified on the unit at the session-87 close).  **`/tmp/frame-mapto2` `f6b5c81a…`** (session 84: `SGXGEN_MAP_AT`/`SGXGEN_MAP_SIZE` as a **coverage** map — layout unchanged, announces `sgxgen: cover …`; **this is the one to use**), `/tmp/frame-vdm8k` `56a55161…` (the VDM-ring negative), `/tmp/powervr_sgx_frame` `1177fafd…` (baseline), **`.loc` `68bc15af…`** (production default + the `SGXGEN_*` knobs), **`.s83` `3da50fab…`** (the marker build), `.relpds` `ebf463f3…`, `.vend` `a0d48593…` (**wrong form — do not cite**), `.doutd` `d285cd17…`, `.pipe` `c7ef9997…`, `.v540` `ef49eb03…`; `/tmp/powervr_sgx_test` `16545fd5…`.  **`/tmp/frame-mapto` `775889e7…` (session 83) RELOCATES the tool's own rings — its layouts must not be cited**; `/tmp` is on the ext4 (trap 354) |
-| host | clone `local/work/powervr_sgx` (upstream `95f78ca` + uncommitted patches; DECISIONS §110).  Session 84 touched `tools/gen/{sgxgen.c,sgxgen.h}` (`map_extra_range`) — **not in a patch**.  Session 83 touched `tools/gen/mkusse.py`, `drm/tests/powervr_sgx_frame.c`, and `tools/gen/usse_progs.h` carries the four added marker programs (production programs byte-identical).  Trees `local/kernel-tree-sgx` (compiles) and `local/kernel-tree`; DDK 1.8 at `/home/psyden/Pdrive/GFX_Linux_DDK-master` |
+| `BOOTCTR_FCTRY` | **`0x2c`** (`pbrpmb: topup: 0x2c >= threshold 0x1e, no write`).  Health check, not a budget; read it fresh (`dmesg \| grep pbrpmb`), and if the ring has wrapped note the idle rather than inferring |
+| CPU | `nproc` 2; PID 1 affinity mask `3` (`0,1`) |
+| GPU | **`card1`/`renderD129` = the CLOSED `pvrsrvkm`**, `card0`/`renderD128` = `omapdrm`.  `56000000.gpu` → `/sys/bus/platform/drivers/pvrsrvkm`.  `/sys/kernel/debug/dri/1/clients` lists `elogind`, `catacomb`, `tabula`, `epitaph` |
+| desktop | **SGX540** — `pvr_dri.so` + `libEGL_amber` + `libGLESv2_PVR_MESA` in all three clients, **no** `swrast`/`llvmpipe`; `epitaph: GL renderer "PowerVR SGX 540", version "OpenGL ES 2.0 build 1.17@4948957"`; `render=` 0.4–1.4 ms per 1024×585 frame, `swap=` 0.1–3 ms |
+| module | **patched** closed **`pvrsrvkm_omap4_sgx540_120`** md5 **`1b56156591cf0d10a54b4cced306b94c`** (349 288 B, GEM/dumb/PRIME) + `drm_dma_helper`, refcount 7, vermagic `7.3.3 SMP mod_unload modversions ARMv7 p2v8`.  **Stock** kept as `…ko.stock-0x56e` (`56eac1ba…`, 348 024 B) |
+| modprobe.d | `powervr-closed.conf` = `blacklist powervr_sgx` + `install powervr_sgx /bin/false`; `powervr-sgx-opts.conf` = `options powervr_sgx edm_init=1` (inert).  **`powervr-open.conf` is gone** |
+| firmware | the OPEN stack's files are all still on the unit and untouched: `sgx540_ukernel.bin` = `kick18ccb` (`d4087521…`), `.prod87`, `.e_ctl` `d25a6f50…`, `.e_every` `6ea3abef…`, plus the open module reverts.  **Inert while `powervr_sgx` cannot load** |
+| panel | LVDS `card0-LVDS-1` `connected`, dpms `On`, `bl_power` 0; **0 DSI errors** on the boot; gesture handle 0 height (temporary, DECISIONS §114) |
+| GEM | 15 objects / **31 498 240 B**, largest **2 457 600 B** (1.00× a frame — the libdbm pitch fix holds); `PVR_K:(Error)` count **0** |
+| WLAN | DHCP — **read it**.  At the open `192.168.0.232/24`; it drops and re-associates on its own (`wlcore` recovery WARNs are the known noise, `main.c:880`).  `usb0` `169.254.0.1/16` UP, dropbear running.  **`iw` is not installed** |
+| browser | `wpewebkit-2.54.3-r1000`, `kumo-1.10.0-r1000` installed on the **live root only** (not in the hd3 image).  **Not running** |
+| host | probes `local/work/gbmplane.py`, `tools/bench/gpu/gbmprime{,2}.c`; DDK 1.8 drop at `/home/psyden/Pdrive/GFX_Linux_DDK-master`; the open-stack archive at `local/open_powervr_sgx/`; trees `local/kernel-tree` (closed) and `local/kernel-tree-sgx` (open) |
+
 
 ## 2. Working rules
 
@@ -231,11 +269,13 @@ explicit decision (§0b).
 ## 3. The build and deploy recipe, exactly
 
 **This section is the OPEN stack's recipe and is retained for the archive only.**
-It is not the active loop: on the closed route nothing needs building to unpark
-(one file, §0d), and a *kernel* rebuild only matters if the next image has to
-change (e.g. to drop the modprobe shim from a shipped rootfs).  For that case the
-tree is `local/kernel-tree` (`CONFIG_SGX=y`, `CONFIG_PVRSGX_1_17_4948957=y`) and
-the loop is DEVELOPMENT.md §3, which builds region 0 and flashes block `0x825`.
+It is not the active loop: the closed stack is already running (two modprobe.d
+files, §0a), and a *kernel* rebuild only matters if the next region-0 image has to
+change — e.g. to drop both the cmdline `modprobe.blacklist=` and
+`powervr-open.conf` from a shipped rootfs instead of patching them on the unit.
+For that case the tree is `local/kernel-tree` (`CONFIG_SGX=y`,
+`CONFIG_PVRSGX_1_17_4948957=y`) and the loop is DEVELOPMENT.md §3, which builds
+region 0 and flashes block `0x825`.
 
 ```bash
 # ALL paths below are relative to the CLONE (local/work/powervr_sgx), which is
@@ -318,20 +358,35 @@ Each item names what would settle it.  The open-stack questions moved with the
 archive (`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`); what follows is
 what is still open **on the closed route**.
 
-* **Whether the closed stack renders on this kernel/root as built today.**  It did
-  at `0x3547D613` (sessions 55/56); it is parked by **one file** and needs no
-  flash (§0a).  *Settle with:* the §0d step-1 reboot.
-* **Whether WPE can present on the closed stack — i.e. does the closed GBM export
-  plane fds?**  Report 275 proved the −1 is in the pvr GBM on the *open* stack;
-  the closed tree uses PRIME handles for libdbm.  *Settle with:* re-running
-  `local/work/gbmplane.py` and `tools/bench/gpu/gbmprime.c` against the closed
-  nodes — free, before any code change.
-* **What the closed stack does with the panel** — the session-56/69 validation was
-  on a different root and module set.  *Settle with:* the step-1 boot, panel read
-  (ask the operator for a visual check; do not screenshot).
-* **The closed stack's one known gap:** WPE's `AcceleratedSurface` needs the GBM
-  plane API; if the closed `libgbm` cannot serve it, the fallback is a
-  PRIME-handle path (the desktop proves that works).  *Settle with:* the probe.
+* ~~Whether the closed stack renders on this kernel/root as built today.~~
+  **SETTLED (session 89): it renders.**  `pvrsrvkm` bound, all three clients on
+  the SGX540, `GL renderer "PowerVR SGX 540"`, 0.4–1.4 ms per frame, 0 `PVR_K`
+  errors, 0 DSI errors.
+* ~~Whether the closed GBM exports plane fds.~~  **SETTLED (session 89): on
+  `renderD129` it does not** (`fd_for_plane0 = -1`, `gbm_bo_get_fd = -1`,
+  `handle_for_plane = 0xFFFFFFFF`).  **On `card1` it now does**, after the kernel
+  patch: `fd_for_plane0 = 5`, `gbm_bo_get_fd = 6`, PRIME round-trip ok.
+* **Whether the SGX will RENDER INTO a `card1`-exported buffer and whether
+  another process can import it.**  This is the gate for the WPE-side route.
+  *Settle with:* the experiment in §0d (create on `card1` → import via
+  `EGL_LINUX_DMA_BUF_EXT` → clear through an FBO → read back one texel).
+* **Whether the 1.17 DDK userspace can be made to give a render-node buffer an
+  exportable handle.**  App-wide route, allowed (DECISIONS §141); the by-plane
+  getters already forward to libdbm (trap 463), so the question is which
+  allocator `PVRDRIBufferCreate` chooses on a render node.
+  *Settle with:* disassembly of the shipped `libpvr_dri_support.so` (Thumb;
+  `arm-linux-objdump -M force-thumb`) around the 7-argument
+  `PVRDRIBufferCreate`, plus pvrports source if it publishes one.
+* **Why pointing Kumo at `card1` wedged the compositor** (`LinuxEventObjectWait`,
+  0 DSI/`PVR_K` errors) while a plain `gbm_bo_create` on `card1` does not.
+  *Settle with:* one Kumo run with only `WPE_DRM_DEVICE` changed, watching
+  `catacomb`'s `wchan` and `dri/1/clients`.
+* **Where the cmdline `modprobe.blacklist=pvrsrvkm_omap4_sgx540_120` came from**,
+  and whether the next region-0 image should drop it together with
+  `powervr-open.conf`.  *Settle with:* the DTS/bootargs history for the image.
+* **Whether the trap-350 cosmetic glitches persist on the hardware renderer** —
+  they were seen on the GPU desktop before, so probably unchanged, but session
+  89 did not ask the operator to look.  *Settle with:* his eye on a redraw.
 * **The owed patch-series export** for the earlier driver/µkernel/tool work —
   the open-stack part is archived with its code still tracked; **nothing is in a
   patch** (DECISIONS §110).  Not needed unless the open stack resumes.
@@ -344,107 +399,99 @@ what is still open **on the closed route**.
 ## 6. Paste-ready kickoff prompt
 
 ```
-PlayBook (OMAP4430 "winchester") — session 89 (absolute; Linux-era 83)
+PlayBook (OMAP4430 "winchester") — session 90 (absolute; Linux-era 84)
 
 Workspace: this repository — a git checkout.  Map: docs/README.md.
 
 READ FIRST, in this order: docs/project/SAFETY.md, STATE.md, HANDOFF.md (this
-file, especially **section 0d**: run the closed stack, then attack the browser),
-ROADMAP.md item 7a, KNOWN-ISSUES.md §2 (traps) and §3, DEVELOPMENT.md
-§2/3/3a/4/5/7a, DECISIONS.md (107-140; §140 is the new direction),
-docs/reports/INDEX.md, docs/sessions/session-88.md (session-87.md is archived at
-local/open_powervr_sgx/sessions/).
+file, especially **section 0d**: the one experiment), ROADMAP.md item 7a,
+KNOWN-ISSUES.md §2 (traps; 462/463/464 are this session's) and §3,
+DEVELOPMENT.md §2/3/3a/4/5/7a, DECISIONS.md (§140 the route, **§141 the new
+permission to patch the 1.17 pvrports userspace**), docs/reports/INDEX.md,
+docs/reports/275-kumo-runtime-sgx-gbm-2026-11-26.md,
+docs/sessions/session-89.md.
 
 THE BIG CHANGE — read this before doing anything:
 
- (1) THE OPEN powervr_sgx STACK IS PARKED AND ITS HISTORY IS ARCHIVED OUT OF THE
-     REPO (DECISIONS §140, operator, session 88).  Sessions 72/73-88 produced no
-     frame.  Sessions 73-88, reports 276-297, the sgx540-* captures and
-     contradiction files and the two SGX540 factsheets now live in
-     local/open_powervr_sgx/ (gitignored) with its own README and the removed
-     canonical sections in canonical/.  ~1 MB of prose left the tracked tree.
+ (1) THE CLOSED POWERVR STACK IS LIVE AND THE DESKTOP RENDERS ON THE SGX540.
+     All three clients map pvr_dri with no swrast/llvmpipe; epitaph reports
+     "PowerVR SGX 540"; 0 PVR_K errors; 0 DSI errors.  NO flash was spent.
+     Do not redo the unpark.
 
- (2) EVERY REMOVED SECTION KEEPS ITS NUMBER AND TITLE as a two-line stub, so
-     "trap 447" or "section 132" in an old note still resolves -- the stub points
-     at local/open_powervr_sgx/canonical/.  The CODE stayed tracked
-     (rootfs/powervr-sgx/, tools/bench/gpu/, the vendored DDK).
+ (2) THE KERNEL DRIVER NOW HAS GEM/DUMB/PRIME, AND THAT IS DEPLOYED.  It had
+     NONE: driver_features was DRIVER_RENDER only, with no dumb_create and no
+     gem_prime_*, so DRM core returned -EOPNOTSUPP for CREATE_DUMB with errno
+     untouched and nothing could be exported (trap 464).  Patch:
+     kernel/vendor/patches/0001-pvrsgx-gem-dumb-prime.patch.  Measured: card1
+     CREATE_DUMB ok, PRIME fd=4 round-trip, gbm_bo_create gives
+     fd_for_plane0=5 / gbm_bo_get_fd=6 (it FAILED before).  renderD129 is
+     UNCHANGED.  The installed module is md5 1b561565... ; the stock one is
+     beside it as .stock-0x56e; rollback is a copy, depmod -a 7.3.3, reboot -f.
 
- (3) THE CLOSED POWERVR STACK IS THE ACTIVE GRAPHICS ROUTE AGAIN.  It renders:
-     pvrsrvkm_omap4_sgx540_120 binds and catacomb composites on the SGX540
-     (sessions 55/56, validated on the panel).  It is parked by ONE file,
-     /etc/modprobe.d/powervr-open.conf (install ... /bin/false); /etc/modules
-     already asks for the module.  NO FLASH IS NEEDED: the installed closed
-     module is ABI-identical to the running kernel (module_layout 0x4b198d2a on
-     both it and the live powervr_sgx.ko; 77/77 shared symbol CRCs equal), and
-     CONFIG_SGX is only the Makefile switch that BUILDS the .ko -- not a
-     built-in core.  Unpark: rm that file, reboot -f.  Rollback: rewrite it.
+ (3) THE BROWSER IS STILL GRAY, AND THE REASON IS ONE LINE OF WPE: the web
+     process takes its GBM device from mainGBMDevice(NodeType::Render), i.e.
+     renderD129, where the DDK still allocates device memory.  WPE_DRM_DEVICE
+     moves only the main device.  Forcing Kumo onto card1 fetched the page but
+     left it gray AND wedged the compositor in LinuxEventObjectWait (0 DSI and
+     0 PVR_K errors) -- recovered by reboot.
 
- (4) THE ONE REAL GAP IS THE BROWSER, AND IT IS NOT A RENDER WALL.  WPE 2.54
-     needs the GBM plane API and the pvr GBM returned -1 for
-     gbm_bo_get_fd_for_plane (report 275, now archived).  The closed stack's own
-     tree exports PRIME handles, which is why the desktop works.  NETSURF IS NOT
-     AN ANSWER (operator: modern pages do not load) -- the requirement is
-     WebKit/Kumo.
+ (4) THE OPERATOR'S POSITION, corrected in the docs: patching the **1.17
+     pvrports userspace** (MightyM17/sgx-ddk-um c7dbb0a0, mesa-pvr-dri-classic
+     21.3.9) is ALLOWED and preferred for an app-wide fix (DECISIONS 141).
+     Only the decade-old DDK 1.8 drop is out of scope.  Session 89 had wrongly
+     recorded "do not patch the vendor blob" as an instruction.
 
-WHY THE OPEN STACK WAS PARKED, in four measured facts (do not re-derive, and do
-not restart it casually): the VDM never leaves the control stream in a stalling
-frame (VDM_WAIT_FOR_KICK 0x0348 b0 = 0 throughout); MTE_EMIT b17 holds it there;
-the client is proven against the DDK's own 540 capture, so the wall is
-ukernel-side; and nine explanation axes were closed, ending with the launch-stub
-rewrite (three stages, three negatives) and the vendor-ukernel control, which
-session 88 showed is a launch-contract project -- our loader rejects the image's
-patch form AND our launch has no PDS-input routing (DOUTD/DOUTA) to feed it.
-BOTH DESIGNS NEED A PDS-LEVEL DISPATCH LAYER THIS PORT DOES NOT HAVE (296/297).
-Restarting it means building that layer: multi-session, no frame guarantee.
+THE ONE EXPERIMENT (HANDOFF 0d), ~15 minutes, no compiler, no reboot: on card1
+create a GBM buffer (RENDERING|SCANOUT), import its fd into the pvr EGL with
+EGL_LINUX_DMA_BUF_EXT, clear through an FBO and read back one texel.
+  PASS -> the SGX renders into an exported card1 buffer: do the WPE patch
+          (primary GBM node) and rebuild with local/work/nura/
+          run-build-wpewebkit.sh.
+  FAIL -> go to the 1.17 DDK userspace (allowed): make PVRDRIBufferCreate /
+          PVRDRIPlaneCreate produce an exportable buffer on a render node.
+Inputs already on the unit: /tmp/gbmplane.py, /tmp/gbmprime, /tmp/scanout.py,
+/tmp/pvr-usage-by-node.py; host copies in tools/bench/gpu/.
 
-THE EXPERIMENT (HANDOFF 0d): step 1 -- rm /etc/modprobe.d/powervr-open.conf and
-reboot -f (no flash); read lsmod, /dev/dri/, dmesg (module-load fault and
-kernel-probe fault are DIFFERENT signatures), ASK GL for the renderer (never
-/proc/PID/map_files, DECISIONS 119), panel dpms.  Watch the 56000000.gpu probe
-race with the open powervr_sgx -- read dmesg, do not pre-empt.
-If it renders, the desktop is on the GPU -- then step 2, the browser: re-run
-local/work/gbmplane.py and tools/bench/gpu/gbmprime.c against the CLOSED nodes
-first (free) and see whether WPE can present with no code change.  If it does
-not render, capture kmsg before theorising and close the vendor route with data.
+WHERE IT STANDS: Linux 7.3.3 (Nura edge) on hd3.  region 0 0x02C1DDC2 (no
+flash; recomputed from the image), region 1 20a5edd3... (re-read from media),
+hd3 5d3eac8f at 0x4915 grown to 62.5 G.  BOOTCTR_FCTRY 0x2c (health check; /init
+tops it up).  card1/renderD129 = the CLOSED pvrsrvkm (patched 1b561565...),
+card0/renderD128 = omapdrm.  usb0 169.254.0.1/16 UP, dropbear UP, wlan0 is DHCP
+and was DOWN -- read it.  Panel connected/On, bl_power 0, battery Full 4.151 V.
+Desktop on the SGX540.  Kumo not running.
 
-WHERE IT STANDS UNTIL THEN: Linux 7.3.3 on hd3 (Nura).  region 0 0x02C1DDC2 (no
-flash), region 1 20a5edd3..., hd3 5d3eac8f grown to 62.5 G.  card1/renderD129 =
-powervr_sgx running the open microkernel kick18ccb (d4087521); module a0a2ad3f.
-usb0 169.254.0.1/16 UP, wlan0 UP (address is DHCP -- read it), dropbear running,
-panel dpms On, resets 0.  Desktop LLVMPIPE right now.  BOOTCTR_FCTRY 0x1f is
-session 87's last read: the session-88 boot's pbrpmb line had scrolled out of
-dmesg, so READ IT FRESH.
-
-TRAPS THAT STILL APPLY (full list in KNOWN-ISSUES §2; the open-stack ones are
-stubbed but resolvable): "upstream has X" needs a check we do not already have X
-(449); an A/B is two runs with the arms ACTUALLY in place (450); never read a bit
-out of a hex constant by eye -- print & MASK, | MASK, ^ (452); never treat a
+TRAPS THAT STILL APPLY (KNOWN-ISSUES §2): a block "verified as one file" can be
+two -- read all four load paths and the ordering (462); a vendor getter that
+returns -1 is not proof the vendor cannot do it -- disassemble the wrapper (463);
+a DRM ioctl returning -1 with errno 0 means the DRIVER LACKS THE OP -- read
+struct drm_driver before blaming a blob (464); "upstream has X" needs a check we
+do not already have X (449); an A/B is two runs with the arms ACTUALLY in place
+(450); never read a bit out of a hex constant by eye (452); never treat a
 cross-field inequality as an anomaly without confirming the fields measure the
 same quantity (453); a size match is not a content match (456); a scripted doc
 edit can silently delete sections -- verify heading counts (458); a prescribed
 experiment must be checked against the record that documents its blocker (459);
-an errata entry marked "workaround in uKernel" is not automatically ours to
-implement (460).
+an errata entry marked "workaround in uKernel" is not automatically ours (460).
 
-BENCH: region 0 0x02C1DDC2; region 1 20a5edd3...; hd3 live /dev/loop0 ext4 rw;
-nproc 2; battery ok; panel bl_power 0, dpms On; usb0 169.254.0.1/16
-(PB_LINK=usb tools/pbssh.sh works; if it times out check the cable, the host VPN
-(trap 341) and ufw (trap 342) first).  Firmware kick18ccb (d4087521); module
-a0a2ad3f.  On the unit: firmware .prod87/.e_ctl(d25a6f50)/.e_every(6ea3abef);
-modules .s87clean (96368b07) and .s87attr (e68307ec); libdbm .stock (9a496937).
-Host: local/open_powervr_sgx/ (the archive), local/work/powervr_sgx (the open
-stack's clone), local/kernel-tree (the CLOSED-stack tree), local/kernel-tree-sgx
-(the open one), the DDK at /home/psyden/Pdrive/GFX_Linux_DDK-master (NTFS).
+BENCH: usb0 169.254.0.1/16 (PB_LINK=usb tools/pbssh.sh; if it times out check
+the cable, the host VPN (341) and ufw (342) first).  nproc 2; panel bl_power 0,
+dpms On.  Host: L=local/kernel-tree (the CLOSED tree, where the module is built),
+local/work/mesa-pvr-src (Mesa 21.3.9 pvr), local/work/pvrports (APKBUILDs),
+local/work/src/wpe-src (WPE 2.54.3 tarball + six patches),
+local/open_powervr_sgx (the archive), the DDK 1.8 drop at
+/home/psyden/Pdrive/GFX_Linux_DDK-master (NOT the code we run).
 
 Kernel printk goes to the panel; use reboot -f; ask the operator for visual
-checks; do not screenshot; do not restart tinydm (353) or kill Kumo (367).  An
-agent never writes RPMB; NVRAM read-only.  Revert experiments and prove the
-revert; look up every external fact; do not call sync (300); /tmp is on the ext4
-(354).  There is NO RAM-boot path.
+checks; do not screenshot; do not restart tinydm (353) or kill Kumo -- reboot
+(367), and a wedged compositor is catacomb in LinuxEventObjectWait with 0 DSI and
+0 PVR_K errors.  An agent never writes RPMB; NVRAM read-only.  Revert experiments
+and prove the revert; look up every external fact; do not call sync (300); /tmp
+is on the ext4 (354).  There is NO RAM-boot path.
 
-SAFETY: read SAFETY.md first.  One variable per boot.  Flash region 0 only when
-only it changed; both regions in one bootrom session only when both changed.
-Start the flasher, then reset with reboot -f; the bootrom holds ~20 s.
+SAFETY: read SAFETY.md first.  One variable per boot (a module change costs a
+boot; never unbind pvrsrvkm live, 383).  Flash region 0 only when only it
+changed; both regions in one bootrom session only when both changed.  Start the
+flasher, then reset with reboot -f; the bootrom holds ~20 s.
 
 UPDATE THE DOCS as you go and commit: STATE.md, HANDOFF.md, ROADMAP.md,
 KNOWN-ISSUES.md, DECISIONS.md and the session note.  WRAP-UP: only the operator

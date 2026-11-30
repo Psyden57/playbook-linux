@@ -55,11 +55,20 @@ region-1 BusyBox userland.
   mounted `rw` with `barrier=0`, a one-shot `resize2fs` grows it (`/etc/pb-grown`
   marks it), and the first boot installs the dropbear/SSH kit and the
   `/etc/local.d` scripts.  The overlay-root variant is historical (session 55).
-  The current region-0 image is `boot/chainloader/kernel.img` (`0x3547D613`,
-  10,448,868 B, kernel `7.3.3 #109 SMP`, `-march=armv7-a`, no `maxcpus`, the
-  **stock MUSB mailbox** + comparator lifetime fix, `panic=0`, the DSI-init
-  TCON hook).  The previous `0xC9FEE2D1` (`#105`, device-mode-only workaround,
-  `panic=10`) is kept as a known-good fallback on the host.
+  The current region-0 image is `boot/chainloader/kernel.img`
+  **`0x02C1DDC2`**, 10 450 520 B, sha256 `70474c01…`, magic `0xD7C82D1F`
+  (recomputed from the file in session 89; it was not flashed that session).
+  The older `0x3547D613` (`#109 SMP`, 10 448 868 B) and `0xC9FEE2D1` (`#105`,
+  device-mode-only workaround, `panic=10`) are kept as known-good fallbacks on
+  the host.
+* **Session 89 adds a second vendored-driver patch:**
+  `kernel/vendor/patches/0001-pvrsgx-gem-dumb-prime.patch` — GEM, a 32bpp
+  linear `dumb_create` and PRIME export/import on the pvr DRM node, which the
+  driver did not implement at all (trap 464).  Apply it to `drivers/gpu/drm/`
+  after extracting the vendored archive and before building; build **only** the
+  SGX540 variant (the nine SoC variants share one set of `.o` files) and run
+  `depmod -a` after installing the `.ko`.  Recipe and rationale in
+  `kernel/vendor/README.md`.
 * Session 54's instrumentation change: the general MMC/GPIO/sysc/probe prints
   are `pr_debug` (`PBSIO`/`PBINI`/`PBX`/`PBM` in `omap_hsmmc.c`, `PBC` in
   `mmc/core/{core,host,mmc_ops}.c`, `PBR` in `drivers/base/dd.c`, `PBG` in

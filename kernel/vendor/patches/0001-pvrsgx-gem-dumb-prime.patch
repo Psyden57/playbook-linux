@@ -1,0 +1,178 @@
+--- a/pvrsgx/1.17.4948957/eurasia_km/Makefile	2026-11-15 18:14:30.000000000 -0300
++++ b/pvrsgx/1.17.4948957/eurasia_km/Makefile	2026-11-30 04:25:30.985237556 -0300
+@@ -156,7 +156,7 @@
+ ifeq ($(SOC_VENDOR),intel)
+ $(TARGET) += services4/srvkm/env/linux/pvr_drm.o
+ else
+-$(TARGET) += ../../pvr-drv.o
++$(TARGET) += ../../pvr-drv.o ../../pvr-gem.o
+ endif
+ 
+ # Keep Imagination SDK components here
+@@ -248,7 +248,12 @@
+ ccflags-y += -DSUPPORT_DRI_DRM
+ ccflags-y += -DDRM_PVR_RESERVED1=$(CONFIG_SGX_IOCTL_ALIAS)
+ ccflags-y += -DPVRSRV_NEED_PVR_DPF
+-#ccflags-y += -DMODULE	# this disables some code in AcquireGPTimer in sysutils_linux.c
++# The driver is built as a module (TARGET_TYPE=m).  MODULE_IMPORT_NS() and the
++# other MODULE_* macros expand to nothing unless MODULE is defined, so without
++# this dmabuf.c imports the DMA_BUF namespace (MODULE_IMPORT_NS is inside
++# #if defined(SUPPORT_DMABUF) + a version check) but never records it, and
++# modpost rejects the link with "uses symbol ... does not import it".
++ccflags-y += -DMODULE
+ ccflags-y += -DSUPPORT_DMABUF
+ 
+ # these must not be set or we can't compile successfully for omap
+
+--- a/pvrsgx/pvr-drv.c	2026-11-15 18:14:30.000000000 -0300
++++ b/pvrsgx/pvr-drv.c	2026-11-30 04:03:39.910771727 -0300
+@@ -20,10 +20,13 @@
+ #include <drm/drm_device.h>
+ #include <drm/drm_drv.h>
+ #include <drm/drm_file.h>
++#include <drm/drm_gem_dma_helper.h>
+ #include <drm/drm_ioctl.h>
+ #include <drm/drm_modeset_helper.h>
++#include <drm/drm_prime.h>
+ 
+ #include "pvr-drv.h"
++#include "pvr-gem.h"
+ 
+ /* Currently used Imagination SDK includes */
+ #include "services.h"
+@@ -196,7 +199,7 @@
+ };
+ 
+ static struct drm_driver pvr_drm_driver = {
+-	.driver_features = DRIVER_RENDER,
++	.driver_features = DRIVER_RENDER | DRIVER_GEM,
+ 	.open = pvr_open,
+ 	.postclose = pvr_postclose,
+ 	.ioctls = pvr_ioctls,
+@@ -207,6 +210,8 @@
+ 	.major = PVRVERSION_MAJ,
+ 	.minor = PVRVERSION_MIN,
+ 	.patchlevel = PVRVERSION_BUILD,
++	.dumb_create = pvr_gem_dumb_create,
++	.gem_prime_import_sg_table = drm_gem_dma_prime_import_sg_table,
+ };
+ 
+ static int __maybe_unused pvr_runtime_suspend(struct device *dev)
+
+--- a/pvrsgx/pvr-gem.c	1969-12-31 21:00:00.000000000 -0300
++++ b/pvrsgx/pvr-gem.c	2026-11-30 04:04:20.254432152 -0300
+@@ -0,0 +1,98 @@
++// SPDX-License-Identifier: (GPL-2.0 OR MIT)
++/*
++ * GEM / dumb / PRIME support for the PowerVR SGX DRM node.
++ *
++ * The pvr DRM driver advertised only DRIVER_RENDER: no DRIVER_GEM, no
++ * dumb_create, no gem_prime_* callbacks.  Measured consequences on the
++ * PlayBook (OMAP4430, SGX540 rev 120), with errno left at 0 by DRM core:
++ *
++ *   - DRM_IOCTL_MODE_CREATE_DUMB on card1/renderD129 -> -1
++ *   - drmPrimeFDToHandle() on both pvr nodes        -> -1
++ *   - gbm_bo_get_fd_for_plane() on a pvr BO         -> -1
++ *   - gbm_bo_get_handle_for_plane() on a pvr BO     -> 0xffffffff
++ *
++ * so a GBM client cannot export a buffer from this node, which is what WPE
++ * WebKit's GBM accelerated surface needs.
++ *
++ * These buffers are page-backed and shareable -- the property that already lets
++ * the compositor render into dumb buffers allocated on the omapdrm node and
++ * map them here through the DDK's dma-buf import path.
++ */
++
++#include <linux/dma-buf.h>
++#include <linux/err.h>
++#include <linux/sizes.h>
++#include <linux/vmalloc.h>
++
++#include <drm/drm_device.h>
++#include <drm/drm_drv.h>
++#include <drm/drm_gem.h>
++#include <drm/drm_gem_dma_helper.h>
++#include <drm/drm_prime.h>
++
++#include "pvr-gem.h"
++
++/*
++ * obj->funcs->export is mandatory for a PRIME export: drm_prime.c calls
++ * obj->funcs->export(obj, flags) directly once funcs is set, with no NULL
++ * check.  drm_gem_prime_export() builds a dma-buf around
++ * obj->funcs->get_sg_table, which for a dma GEM object hands out the pages the
++ * helper allocated.
++ */
++static struct dma_buf *
++pvr_gem_prime_export(struct drm_gem_object *obj, int flags)
++{
++	return drm_gem_prime_export(obj, flags);
++}
++
++static const struct drm_gem_object_funcs pvr_gem_object_funcs = {
++	.free = drm_gem_dma_object_free,
++	.get_sg_table = drm_gem_dma_object_get_sg_table,
++	.vmap = drm_gem_dma_object_vmap,
++	.mmap = drm_gem_dma_object_mmap,
++	.export = pvr_gem_prime_export,
++};
++
++/*
++ * The path every GBM client takes.  32bpp linear only: a caller that asks for
++ * anything else would get a size it did not compute, so it is refused rather
++ * than silently reshaped.
++ */
++int pvr_gem_dumb_create(struct drm_file *file, struct drm_device *dev,
++			struct drm_mode_create_dumb *args)
++{
++	struct drm_gem_dma_object *dma_obj;
++	struct drm_gem_object *obj;
++	u32 pitch, size;
++	int ret;
++
++	if (args->flags)
++		return -EINVAL;
++	if (args->bpp != 32 || !args->width || !args->height)
++		return -EINVAL;
++	if (args->width > (U32_MAX / 4))
++		return -EINVAL;
++
++	pitch = args->width * 4;
++	size = pitch * args->height;
++	if (!size || size > SZ_64M)
++		return -EINVAL;
++
++	dma_obj = drm_gem_dma_create(dev, size);
++	if (IS_ERR(dma_obj))
++		return PTR_ERR(dma_obj);
++	obj = &dma_obj->base;
++
++	/* Install our funcs before the handle becomes visible to userspace. */
++	obj->funcs = &pvr_gem_object_funcs;
++
++	ret = drm_gem_handle_create(file, obj, &args->handle);
++	drm_gem_object_put(obj);
++	if (ret)
++		return ret;
++
++	args->pitch = pitch;
++	args->size = size;
++
++	return 0;
++}
+
+--- a/pvrsgx/pvr-gem.h	1969-12-31 21:00:00.000000000 -0300
++++ b/pvrsgx/pvr-gem.h	2026-11-30 04:02:38.026406189 -0300
+@@ -0,0 +1,12 @@
++/* SPDX-License-Identifier: (GPL-2.0 OR MIT) */
++#ifndef __PVR_GEM_H__
++#define __PVR_GEM_H__
++
++struct drm_device;
++struct drm_file;
++struct drm_mode_create_dumb;
++
++int pvr_gem_dumb_create(struct drm_file *file, struct drm_device *dev,
++			struct drm_mode_create_dumb *args);
++
++#endif /* __PVR_GEM_H__ */

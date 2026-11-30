@@ -72,10 +72,68 @@ K=local/kernel-tree
 patch -d "$K" -p1 < kernel/patches/0001-playbook-winchester-7.3.3.patch
 tar -xJf kernel/vendor/pvrsgx-1.17.4948957-101c687a.tar.xz \
     -C "$K/drivers/gpu/drm"
+# required: GEM / dumb / PRIME on the pvr node (see below)
+patch -d "$K/drivers/gpu/drm" -p1 \
+    < kernel/vendor/patches/0001-pvrsgx-gem-dumb-prime.patch
 cp kernel/winchester-7.3.3.config "$K/.config"
 make -C "$K" ARCH=arm CROSS_COMPILE=arm-linux- olddefconfig
 make -C "$K" ARCH=arm CROSS_COMPILE=arm-linux- -j"$(nproc)" zImage modules
 ```
+
+### `patches/0001-pvrsgx-gem-dumb-prime.patch` — GEM, dumb buffers and PRIME
+
+**Why.**  As shipped, `pvr_drm_driver` advertised only `DRIVER_RENDER`: no
+`DRIVER_GEM`, no `dumb_create`, no `gem_prime_*`.  Measured on the unit, with
+`errno` left at 0 by DRM core:
+
+| operation | result |
+|---|---|
+| `DRM_IOCTL_MODE_CREATE_DUMB` on `card1` | `-1` |
+| `drmPrimeFDToHandle()` on the pvr nodes | `-1` |
+| `gbm_bo_get_fd_for_plane()` on a pvr BO | `-1` |
+| `gbm_bo_get_handle_for_plane()` | `0xffffffff` |
+
+so a GBM client could not export a buffer from the pvr node — which is what WPE
+WebKit's GBM accelerated surface, and any other dmabuf-sharing application,
+needs.  libdbm allocates its buffers with `CREATE_DUMB`, so the missing op also
+forced the whole desktop to borrow buffers from omapdrm.
+
+**What it does.**  Adds `pvr-gem.{c,h}` (a `drm_gem_dma` object with
+`get_sg_table`/`vmap`/`mmap` and an `export` hook, plus a 32bpp linear
+`dumb_create`), and sets `DRIVER_GEM`, `.dumb_create`,
+`.gem_prime_import_sg_table` and the module object list.
+
+**Measured effect** (`card1`, 1024×600): `gbm_bo_create` went from *FAILED* to
+`plane_count=1 fd_for_plane0=5 gbm_bo_get_fd=6`, with a full
+`CREATE_DUMB → PrimeHandleToFD → PrimeFDToHandle` round-trip.  The render node
+(`renderD129`) is unchanged: the DDK refuses non-`RENDERING` usage there and
+allocates device memory for `RENDERING`, so it still exports nothing.
+
+**Two build-system facts, both found the hard way:**
+
+1. **This tree never defined `-DMODULE`.**  `MODULE_IMPORT_NS("DMA_BUF")` in
+   `services4/srvkm/env/linux/dmabuf.c` therefore compiled to nothing while the
+   `dma_buf_*` calls stayed, and `modpost` rejects that link ("uses symbol …
+   does not import it").  The patch adds `ccflags-y += -DMODULE` — the previous
+   line was commented out with a note about `AcquireGPTimer`, and the module
+   loads and runs normally with it.
+2. **All nine SoC variants share one set of `.o` files** (the Makefile's own
+   comment admits this).  `dmabuf.o` therefore ends up stamped with whichever
+   variant was compiled last (`pvrsrvkm_dra7_….import_ns=DMA_BUF`), so modpost
+   attributes the namespace import to the wrong module.  Build **only the
+   variant you need**, e.g.
+
+   ```bash
+   make ARCH=arm CROSS_COMPILE=$CROSS_COMPILE M=drivers/gpu/drm/pvrsgx modules \
+     CONFIG_ARCH_OMAP3= CONFIG_SOC_AM33XX= CONFIG_SOC_AM43XX= \
+     CONFIG_SOC_OMAP5= CONFIG_SOC_DRA7XX=
+   ```
+
+**Deploying it.**  The result depends on `drm_dma_helper`, so the module index
+must be regenerated after the copy (`depmod -a 7.3.3`) or the next boot fails
+with `Unknown symbol drm_gem_dma_*`.  Keep the previous `.ko` aside; rollback
+is a copy plus `reboot -f`.  A module change always costs a boot (never unbind
+`pvrsrvkm` live, trap 383).
 
 The integration itself lives in the main patch and the config:
 `drivers/gpu/drm/Kconfig` sources `pvrsgx/Kconfig`,

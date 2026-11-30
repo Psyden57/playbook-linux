@@ -3485,6 +3485,20 @@ report 121 §3/§11/§12.
        (SGX540 still wanted).  (Session 72,
        report 275 §2.)
 
+       **Re-measured on the CLOSED stack (session 89) — the gap is the DDK's, not
+       the open port's.**  Session 72's measurement was taken with `pvrsrvkm`
+       bound (region 0 `0x3547D613`, desktop on `pvr_dri`); the canonical docs
+       later misdescribed it as "the pvr GBM on the *open* stack".  With the
+       closed stack unparked and confirmed rendering (session 89), the same three
+       probes give the same numbers: `renderD129` `plane_count=1`,
+       `fd_for_plane0=-1`, `gbm_bo_get_fd=-1`,
+       `gbm_bo_get_handle_for_plane=0xFFFFFFFF`, `drmPrimeHandleToFD rc=-1`, and
+       `card1` `gbm_bo_create` returns NULL.  So **unparking does not move the
+       browser**: a fix has to reach the closed DDK's buffer path (route the GBM
+       image allocation through the exportable dumb/PRIME path libdbm uses) or
+       replace the DDK.  Evidence: `docs/sessions/session-89.md`;
+       `/tmp/gbmplane.py`, `/tmp/gbmprime`, `/tmp/gbmprime2` on the unit.
+
 367. **Stopping a running Kumo/WPE process wedges the pvr driver and freezes the
        panel (with 0 DSI errors); a reboot clears it, and running Kumo can drive
        GEM toward the TILER budget.**  After killing Kumo mid-render, dmesg
@@ -4758,6 +4772,138 @@ report 121 §3/§11/§12.
          match is not a content match") cousin — **compare against the working
          artifact, never against your model of it.**  (Session 88; operator
          challenge, twice; STATE/HANDOFF/DECISIONS §140 corrected.)
+
+462. **A block that has been "verified as one file" can still be two — and the
+         second one is in the DTB's bootargs.**  Session 88 ended with "unpark =
+         `rm /etc/modprobe.d/powervr-open.conf`, rollback = rewrite that one
+         line", having checked the module's modversions against the running
+         kernel (trap 461) — a good check that does **not** test the *load path*.
+         Session 89 ran it: the file went, the module still did not bind, and
+         `/proc/cmdline` showed why —
+
+             modprobe.blacklist=pvrsrvkm_omap4_sgx540_120
+
+         The cmdline blacklist suppresses udev's **alias** autoload from the DT
+         node's `ti,omap4430-gpu` compatible, so the open `powervr_sgx` (alias
+         `img,powervr-sgx540`) took `56000000.gpu` at 6.9 s; `pvrsrvkm` was then
+         loaded at ~28 s by OpenRC's `/etc/init.d/modules` from `/etc/modules`
+         (exact name, which bypasses the cmdline blacklist — trap 381) into a
+         device already owned, and sat at refcount 0 with its driver directory
+         `/sys/bus/platform/drivers/pvrsrvkm` holding nothing.
+
+         **The tell was in dmesg at the very first check and is worth reading
+         before any modprobe.d surgery:** `modprobe -n -v <mod>` answers "can
+         this be loaded *by name*", not "will it be autoloaded at boot".  Both
+         questions have to be asked, and the cmdline is part of the boot's state.
+
+         **Rule:** before declaring a blocked driver unblocked, read all four
+         load paths — `modprobe.d` (`install`/`blacklist`), `/etc/modules`
+         (OpenRC, exact name), the DTB bootargs (`modprobe.blacklist=`), and the
+         device's `modalias`/`compatible` list — and check *ordering*, because a
+         probe race is decided by which path runs first, not by whether the
+         module can load.  The no-flash fix here was to block the **other**
+         driver (`blacklist powervr_sgx` + `install powervr_sgx /bin/false`) so
+         the device stayed free until `/etc/modules` ran.  (Session 89;
+         DECISIONS §140 corrected.)
+
+463. **A vendor getter that returns −1 is not proof the vendor cannot do it —
+         disassemble the wrapper before concluding a capability is missing.**
+         Report 275 / trap 366 concluded "the DDK gives the buffer no GEM handle",
+         and the canonical docs then said the pvr GBM "cannot export dmabufs".
+         Session 89 disassembled the shipped `libpvr_dri_support.so.1.17.4948957`
+         (Thumb: `arm-linux-objdump -M force-thumb` — the unit's own `objdump`
+         cannot decode ARM, trap 344) and found the getters are **two-instruction
+         wrappers over libdbm**:
+
+         ```asm
+         PVRDRIBufferGetHandle:
+           ldr  r3, [r0, #8]              ; psBuffer->psDbmBuffer
+           ldr  r0, [r3, #20]
+           cbz  r0, fail                  ; no dbm object -> -1
+           b.w  dbm_buffer_get_handle
+         fail: mov r0, #-1
+         ```
+
+         So the export path exists, is wired to the very dumb/PRIME code that
+         makes the whole desktop work, and fails only because the **buffer** was
+         not dbm-backed (`PVRDRIBufferCreate` picks dbm vs `PVRSRVAllocDeviceMem`
+         on `tst.w sl,#7`).  "The DDK cannot export" was therefore the wrong
+         conclusion from a correct observation, and it pointed at the wrong fix
+         (patch the blob) instead of the right one (make the buffer dbm-backed,
+         which is a *Mesa* allocation-policy decision we compile ourselves).
+
+         **Two rules.**  (a) When a capability seems absent, the cheapest
+         disassembly is a few dozen bytes — a tail-call to another library changes
+         the whole diagnosis.  (b) A negative from a probe is only as good as its
+         **control**: here the "omapdrm imports fine" control needed
+         `omapdrm_dri.so`, which is not installed, so the control never ran and
+         the negative (pvr refuses an imported dma-buf) is **not measured** — and
+         `drmPrimeFDToHandle` failing on pvr contradicts the compositor's
+         known-good imports, which is the tell that the probe's *configuration*
+         is wrong, not the driver.  (Session 89; ROADMAP 7a-browser;
+         `tools/bench/gpu/README.md`.)
+
+464. **A DRM ioctl that returns −1 with `errno` left at 0 means the DRIVER DOES
+         NOT IMPLEMENT THE OPERATION — check `drm_driver.driver_features` and its
+         op pointers before blaming any closed blob.**  Report 275 and trap 366
+         concluded "the DDK gives the buffer no GEM handle", and session 89 spent
+         effort in the DDK's userspace before reading the kernel driver.  The
+         driver's whole declaration was:
+
+         ```c
+         static struct drm_driver pvr_drm_driver = {
+                 .driver_features = DRIVER_RENDER,   /* no DRIVER_GEM */
+                 ...
+         };                                          /* no .dumb_create,
+                                                        no .gem_prime_* */
+         ```
+
+         Without `DRIVER_GEM`/`dumb_create`, DRM core returns `-EOPNOTSUPP` for
+         `CREATE_DUMB` **without touching errno**, and with no `gem_prime_*` there
+         is no handle to export — which explains every measurement at once
+         (`CREATE_DUMB -1`, `drmPrimeFDToHandle -1`,
+         `gbm_bo_get_fd_for_plane -1`, `gbm_bo_get_handle_for_plane
+         0xffffffff`), including why libdbm (which allocates with `CREATE_DUMB`)
+         had been forced onto omapdrm for the whole desktop.
+
+         **Rules.**  (a) `errno == 0` on an ioctl failure is a signature of a
+         missing op in the kernel's own dispatch, not of a hardware refusal.
+         (b) Read `struct drm_driver` before disassembling anything: it is one
+         page and it enumerates the kernel's capabilities.  (c) A driver missing
+         GEM is a driver *bug against its own userspace*, and it is fixable in
+         GPL source when the makefile's `pvr_drv=yes` variant is the one that
+         builds a module — the fix is `kernel/vendor/patches/
+         0001-pvrsgx-gem-dumb-prime.patch`.
+
+         **Two build traps found while landing it** (detail in
+         `kernel/vendor/README.md`): the tree never defined `-DMODULE`, so
+         `MODULE_IMPORT_NS("DMA_BUF")` compiled out while the `dma_buf_*` calls
+         stayed (modpost rejects that link); and all nine SoC variants share one
+         `.o` set, so `dmabuf.o` carries whichever variant compiled last and the
+         namespace import is attributed to the wrong module — build only the
+         needed variant.  After copying the module, re-run `depmod -a`, or the
+         next boot fails with `Unknown symbol drm_gem_dma_*` because the
+         dependency was absent from `modules.dep`.  (Session 89.)
+
+465. **Do not record your own inference as the operator's instruction — an
+         "operator said" with no quote is unverified, and it can close the best
+         route.**  Session 89 wrote "**Do not** patch the vendor blob" into
+         HANDOFF and ROADMAP after *reasoning* that a binary patch would hand
+         Mesa a handle the buffer did not own.  The reasoning was sound for that
+         particular patch, but it was written as a prohibition, and the operator
+         had said the opposite: asked whether the DDK could be patched, they
+         replied "it would be good if we could patch it (the 1.17 one from
+         pvrports, not using the 1.8 DDK obviously)".  Corrected in
+         STATE/ROADMAP/HANDOFF and recorded as DECISIONS §141.
+
+         **Rules.**  (a) A sentence in a canonical doc that says "operator" must
+         be traceable to a quote in a session note or the report it cites —
+         otherwise write "we judge" / "measured", not "operator".  (b) Scope a
+         prohibition to the artefact that earned it: "patching *this* blob would
+         be wrong because the handle would be fake" is not "the vendor userspace
+         may never be patched".  (c) When the operator corrects a doc-level
+         claim, grep the whole tree for the phrasing and fix every copy — the
+         wrong sentence was in three files.  (Session 89.)
 
 ## 3. Corrections to older reports
 
