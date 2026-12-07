@@ -39,8 +39,11 @@ S91KICK pid=1528 hDev=d719ef71 hCCB=9dd237b3 hTA3D=4d4e6bd2 hTA=00000000 h3D=822
 
 * `pid 1528` = `catacomb`, `1610` = `tabula`, `1612` = `epitaph` — **all three
   kick successfully and carry source syncs** (`catacomb` did `numSrc` = 1, 2, 3
-  and 4 in the sampled window, 38 kicks with at least one source sync).
-* **0 failures** from any desktop process in 96 kicks before Kumo started.
+  and 4).
+* Counted over the whole captured run: the three desktop processes made **148
+  kicks, 38 of them carrying at least one source sync** (`numSrc` 1: 31,
+  2: 3, 3: 2, 4: 2) — and **0 failed**.  The **2** `S91KICK FAILED` lines in
+  this capture are the web process's, not the desktop's.
 
 So the source-sync path is exercised and healthy for the compositor.  The
 instrument is therefore a valid positive control (trap 430's rule: a zero is

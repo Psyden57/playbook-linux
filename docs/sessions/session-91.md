@@ -44,8 +44,11 @@ untrustworthy.  The session ended by identifying the defect and its owner.
   `catacomb` (pid 1553) allocates real `SYNC_INFO` handles
   (`h=18/22/24/66/68/6a/6c`, indices 23/33/35/101/103/105/107) and kicks with
   real source syncs (`0x122`, `0x124`, `0x126`, `0x12e`, `0x130`, `0x13a`,
-  `nsrc` 1 and 2) throughout, **0 failures in 62 kicks**.  The allocator, the
-  lookup and the free path are correct.  (same capture)
+  `nsrc` 1 and 2) throughout — **140 kicks, 0 failures** (59 with `nsrc=0`,
+  25 with 1, 8 with 2).  Instrument 2 agrees on a different boot: pid 1529
+  (the same compositor) did **192 kicks, 0 failures**, 62 of them carrying
+  source syncs.  The allocator, the lookup and the free path are correct.
+  (both captures)
 * **The three error codes seen across sessions are ONE defect.**  149
   `INDEX_OUT_OF_RANGE` (this session, `h=0`), 150 `NOT_ALLOCATED` (`h=0x222`,
   index 545 inside the table but `TYPE_NONE`) and 151 `TYPE_MISMATCH`

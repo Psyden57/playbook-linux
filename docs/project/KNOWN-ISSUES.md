@@ -5074,9 +5074,10 @@ report 121 §3/§11/§12.
             all pass.  `pid 1796` is `WPEWebProcess`.
           * **The control is what makes it evidence:** `catacomb`, `tabula` and
             `epitaph` all kick successfully *and carry source syncs*
-            (`catacomb` did `numSrc` 1–4; 38 kicks with ≥1 source sync, **0
-            failures in 96 kicks**).  So "the source-sync path is broken" is not
-            a general property of this stack — it is specific to the web
+            (`catacomb` did `numSrc` 1–4; **148 desktop kicks, 38 of them with
+            ≥1 source sync, 0 failures** — the capture's 2 `S91KICK FAILED`
+            lines are the web process's).  So "the source-sync path is broken"
+            is not a general property of this stack — it is specific to the web
             process.
           * **It killed the planned fix.**  Forcing WPE to
             `RenderTargetSHMImage` (which avoids GBM and the plane fd) still

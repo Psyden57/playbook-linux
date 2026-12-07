@@ -47,7 +47,10 @@ S91K2 pid=1717 ... numSrc=1 s0=200        <- next kick, SUCCEEDS
   `HANDLE_TO_INDEX(0x222) = 545` is **inside** the table (545 < 768) and the
   slot exists — it simply holds `PVRSRV_HANDLE_TYPE_NONE`.
 * The very next kick from the same process uses `s0=200` (512) and **passes**.
-* Across the whole run: **1 failure in 556 kicks**.  Every desktop kick passed.
+* Across the captured run: **1 failure**, and it is the web process's
+  (`S91K2 FAILED at ahSrcKernelSyncInfo[0] (h=222 e=150)`).  **0 desktop
+  process failures** — `catacomb`/pid 1529 alone made 192 kicks, 62 of them
+  carrying source syncs, all accepted.
 
 **So the handle is stale, not garbage**: the web process submitted a source
 sync referring to a slot that had already been released.  That is a

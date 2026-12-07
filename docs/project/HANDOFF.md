@@ -40,7 +40,8 @@ session-91 close.  See `docs/sessions/NUMBERING.md`.
 > `LinuxEventObjectWait` with 0 `HWRecoveryResetSGX` / 0 DSI errors.  `reboot -f`
 > clears it; closing Kumo is never needed.
 >
-> **The fix is in Mesa `gbm_dri`, and it is installed.**  DRM core refuses
+> **Session 90's fix — the render-node BUFFER — is in Mesa `gbm_dri`, and it is
+> installed.  It is not the fix for the session-91 bug.**  DRM core refuses
 > `CREATE_DUMB`/`MAP_DUMB` to **any** render client with `EACCES` (measured on
 > `renderD128`/omapdrm as well — not a driver defect).  So `gbm_dri` now opens
 > the matching **primary** node once, allocates a dumb buffer through it,
@@ -49,12 +50,18 @@ session-91 close.  See `docs/sessions/NUMBERING.md`.
 > `mesa-pvr-dri-classic` was **replaced on the unit** via
 > `apk add --force-overwrite` from the session-90 build.
 >
-> **The DDK userspace is NOT the lever — do not patch it for this.**
-> `PVRDRIGetDeviceTypeFromFd` returns **3** for a pvr render node
-> (`strcmp(name,"pvr")==0` ⇒ 3, else 2), and the type-3 branch deliberately
-> skips `dbm_device_create`, so that screen has no dbm device.  Session 90 tried
-> patching the `moveq` to 2: it updates nothing useful and **breaks `card1`**
-> (measured — the library then segfaults at `glEGLImageTargetTexture2DOES`).
+> **The DDK userspace is NOT the lever for the RENDER NODE — but it is where the
+> remaining bug lives.**  Two separate findings, do not merge them:
+> (a) *Render-node allocation.*  `PVRDRIGetDeviceTypeFromFd` returns **3** for a
+> pvr render node (`strcmp(name,"pvr")==0` ⇒ 3, else 2), and the type-3 branch
+> deliberately skips `dbm_device_create`, so that screen has no dbm device.
+> Session 90 tried patching the `moveq` to 2: it fixed nothing and **breaks
+> `card1`** (measured — the library then segfaults at
+> `glEGLImageTargetTexture2DOES`).  That gate is vendor design; do not force it.
+> (b) *The source-sync handle.*  Session 91 found a genuine **userspace defect**
+> (the web process submits `ui32NumSrcSyncs = 1` with a NULL handle), and
+> DECISIONS §141 permits patching the 1.17 pvrports userspace.  That one should
+> be fixed.
 >
 > **`libgbm` and `libEGL_amber` are a matched pair.**  The EGL platform code
 > compiles `struct gbm_dri_device`/`gbm_dri_bo`, so installing one without the
@@ -79,19 +86,24 @@ with a GPU-accelerated desktop (compositor **and** clients), and a modern
 browser.  Linux, the root, the display, the peripherals, SSH, and a
 GPU-composited desktop **on the closed stack** are **done**; the one open item is
 the **browser**.  It is no longer a driver gap: session 89 gave the pvr DRM
-driver GEM/dumb/PRIME, and session 90 made the **render node** export a buffer.
-What remains is a **handle-type mismatch** at the web process's first composite
-(§0d).
+driver GEM/dumb/PRIME, session 90 made the **render node** export a buffer, and
+session 91 identified the remaining fault as a **NULL source-sync handle the web
+process puts in its kick** — a userspace defect (§0d).
 
 ## 0a. Where the graphics work has got to — the closed stack is LIVE, patched, and renders
 
-* **Measured state at the session-90 close:** `56000000.gpu` bound to
+* **Measured state at the session-90 close; unchanged at the session-91 close
+  except where §0d differs:** `56000000.gpu` bound to
   `/sys/bus/platform/devices/56000000.gpu/driver` → `pvrsrvkm`; `card1`
   `DRIVER=pvrsrvkm`; module `pvrsrvkm_omap4_sgx540_120` md5
   **`1b56156591cf0d10a54b4cced306b94c`** (the **patched** GEM build, 349 288 B)
   plus `drm_dma_helper`; `PVR_K: UM DDK-(4948957) and KM DDK-(4948957) match.
-  [ OK ]`; desktop on the SGX540; 0 `PVR_K:(Error)`, 0 DSI errors; GEM 8 objects
-  / 14 725 120 B on the fresh boot, largest 2 457 600 B (1.00× a frame).
+  [ OK ]`; desktop on the SGX540; 0 `PVR_K:(Error)`, 0 DSI errors.  **GEM
+  8 objects / 14 725 120 B, largest 2 457 600 B (1.00× a frame) is a session-90
+  reading and was NOT re-read in session 91** — `dri/1/gem` does not exist on
+  this build (`ls /sys/kernel/debug/dri/1/` = `clients`, `gem_names`, `name`),
+  and `gem_names` has 1 line.  The **8** in the session-91 table is the *clients*
+  count from `dri/1/clients`, not GEM objects; do not confuse the two.
 * **The stock module is on the unit** as
   `…/eurasia_km/pvrsrvkm_omap4_sgx540_120.ko.stock-0x56e` (`56eac1ba…`).
   **Rollback of the kernel patch = copy it back, `depmod -a 7.3.3`, `reboot -f`.**
@@ -117,7 +129,8 @@ What remains is a **handle-type mismatch** at the web process's first composite
 * **Patching the 1.17 pvrports userspace is ALLOWED** (DECISIONS §141) — that is
   how the Mesa patch was shipped — but it is **not the lever for the render
   node**; the DDK's type-3 gate is deliberate (§0d, DECISIONS §142).  Only the
-  decade-old DDK 1.8 drop is out of scope.
+  decade-old DDK 1.8 drop is out of scope.  **Session 91's remaining bug *is* a
+  userspace defect**, so this permission applies to it directly.
 * **netsurf is not an answer** (operator: modern pages do not load).  WebKit/Kumo
   is the requirement.
 
@@ -156,7 +169,7 @@ not drift into this; it is a decision.**
   `local/kernel-tree-sgx`.  **Unparking and the module swap both need no flash**
   — the closed module in `/lib/modules` is ABI-identical to the running kernel
   (`module_layout` `0x4b198d2a`).  See §0a for both rollbacks; §0d is the
-  experiment, not the unpark.
+  remaining userspace bug, not the unpark.
 * **The session-90 Mesa package is live-root only** — it is *not* in the hd3
   image.  Reflashing hd3 `5d3eac8f…` would therefore **revert** the render-node
   fix (the image carries the stock `libgbm`/`libEGL_amber`).  After any hd3
@@ -198,7 +211,8 @@ S91LIFE FAILED at ahSrcKernelSyncInfo[0] (h=0 e=149)
 * **4** kicks with `nsrc=1 s0=0`; **4** failures.  Every `nsrc=0` kick passed.
 * **The KM is exonerated:** `catacomb` (pid 1553) allocates real `SYNC_INFO`
   handles (`18/22/24/66/68/6a/6c`) and kicks with real source syncs
-  (`0x122`–`0x13a`, `nsrc` 1–2) throughout, **never failing**.
+  (`0x122`–`0x13a`, `nsrc` 1 and 2 in that run; instrument 2 saw 1–4) —
+  **140 kicks, 0 failures**.
 * The three error codes seen over three sessions — 149 `INDEX_OUT_OF_RANGE`,
   150 `NOT_ALLOCATED`, 151 `TYPE_MISMATCH` — are **one userspace defect** with
   whatever value happened to sit in that slot.
@@ -238,28 +252,29 @@ the cmdline, and one boot took minutes to answer SSH with a black panel.  Gate
 such prints on a PID or a counter — an unconditional `PVR_DPF` there is not safe
 to boot with.
 
-## 1. Bench state at the session-90 close (read on the unit)
+## 1. Bench state at the session-91 close (read on the unit)
 
 | item | value |
 |---|---|
-| OS | **Linux `7.3.3`**, `Nura edge` — not TabletOS.  **No restore required** |
-| region 0 | **`0x02C1DDC2`** — no flash this session; recomputed from `boot/chainloader/kernel.img` (10 450 520 B, sha256 `70474c01…`, magic `0xD7C82D1F`) **and the media was read back and compared byte-for-byte** (`dd bs=512 skip=264192 count=20412`, raw `0x8100000`, sha256 `70474c01…`, identical) |
+| OS | **Linux `7.3.3` `#5 SMP`**, `Nura edge` — not TabletOS.  **No restore required** |
+| region 0 | **`0x02C1DDC2`** — no flash.  Read from media at the close (`dd if=/dev/mmcblk1 bs=1M skip=129 count=10 \| head -c 10450520`): sha256 `70474c0169c8771a29cfa2cf9edea2e196e4d725becd5706b01d23a5bf205975`, **identical to `boot/chainloader/kernel.img`** (10 450 520 B, magic `0xD7C82D1F`) |
 | region 1 | sha256 **`20a5edd3a791a37ef5e6ab9a50d1c83f8967d8257ed76c9fe23a318d4b887422`** — re-read from media this session (`dd bs=1M skip=656 count=64`); no flash |
-| hd3 | the session-71 rebake **`5d3eac8f…`** at `0x4915`, 62.5 G (56.5 G, 1.0 G used), `/dev/loop0` ext4 rw |
-| `BOOTCTR_FCTRY` | **`0x2a`** (`pbrpmb: topup: 0x2a >= threshold 0x1e, no write`) — health check, not a budget; the Linux `/init` tops it up below `0x1e` |
+| hd3 | `5d3eac8f…` at `0x4915`, 62.5 G; verified this session by ext4 magic `53ef` at `0x49000438` and UUID `aed244ce021b4bd8903105c4a56dd213`; `/dev/loop0` ext4 rw, 122191872 sectors, 1009 MB used |
+| `BOOTCTR_FCTRY` | **`0x31`** (`pbrpmb: topup: BOOTCTR_FCTRY at block 0x3a record@196 = 31000000`, `0x31 >= threshold 0x1e, no write`) — health check, not a budget; the Linux `/init` tops it up below `0x1e` |
 | CPU | `nproc` 2; PID 1 affinity mask `3` (`0,1`) |
-| GPU | **`card1`/`renderD129` = the CLOSED `pvrsrvkm`**, `card0`/`renderD128` = `omapdrm`.  `56000000.gpu` → `/sys/bus/platform/drivers/pvrsrvkm`.  `/sys/kernel/debug/dri/1/clients` lists `elogind`, `catacomb`, `tabula`, `epitaph` (8 entries) |
-| desktop | **SGX540** — `pvr_dri.so` + `libEGL_amber` + `libGLESv2_PVR_MESA` in all three clients, **no** `swrast`/`llvmpipe`; `epitaph: GL renderer "PowerVR SGX 540", version "OpenGL ES 2.0 build 1.17@4948957"`; `render=` 0.4–1.4 ms per 1024×585 frame, `swap=` 0.1–3 ms |
-| module | **patched** closed **`pvrsrvkm_omap4_sgx540_120`** md5 **`1b56156591cf0d10a54b4cced306b94c`** (349 288 B, GEM/dumb/PRIME) + `drm_dma_helper`, vermagic `7.3.3 SMP mod_unload modversions ARMv7 p2v8`.  **Stock** kept as `…ko.stock-0x56e` (`56eac1ba…`, 348 024 B) |
-| modprobe.d | `powervr-closed.conf` = `blacklist powervr_sgx` + `install powervr_sgx /bin/false`; `powervr-sgx-opts.conf` = `options powervr_sgx edm_init=1` (inert).  **`powervr-open.conf` is gone** |
-| firmware | the OPEN stack's files are all still on the unit and untouched: `sgx540_ukernel.bin` = `kick18ccb` (`d4087521…`), `.prod87`, `.e_ctl` `d25a6f50…`, `.e_every` `6ea3abef…`, plus the open module reverts.  **Inert while `powervr_sgx` cannot load** |
-| panel | LVDS `card0-LVDS-1` `On`, `bl_power` 0; **0 DSI errors** on the closing boot; gesture handle 0 height (temporary, DECISIONS §114) |
-| GEM | **8 objects / 14 725 120 B** on the fresh boot, largest **2 457 600 B** (1.00× a frame — the libdbm pitch fix holds); `PVR_K:(Error)` count **0** |
-| WLAN | DHCP — **read it every time**.  It was **DOWN** at the close (the `wlcore` recovery WARNs at `main.c:880` are the known noise, and `iw` is not installed).  `usb0` `169.254.0.1/16` UP, dropbear running — **use usb0 for the bench** |
-| **Mesa** | **`mesa-pvr-dri-classic` 21.3.9-r1 replaced (session 90)**: `libgbm.so.1.0.0` **`3b95d1b8…`**, `libEGL_amber.so.0.0.0` **`a041c092…`** — the patched pair.  Stock libgbm kept as `/usr/lib/libgbm.so.1.0.0.stock-s90`.  See §0d for rollback |
+| GPU | **`card1`/`renderD129` = the CLOSED `pvrsrvkm`**, `card0`/`renderD128` = `omapdrm`.  `56000000.gpu` → `/sys/bus/platform/drivers/pvrsrvkm`.  `/sys/kernel/debug/dri/1/clients` = 6 dev-129 entries from 3 clients (`catacomb`, `tabula`, `epitaph`) plus `elogind` on dev 1 |
+| desktop | **SGX540** — `epitaph: GL renderer "PowerVR SGX 540", version "OpenGL ES 2.0 build 1.17@4948957"` |
+| module | **patched** closed **`pvrsrvkm_omap4_sgx540_120`** md5 **`1b56156591cf0d10a54b4cced306b94c`** (349 288 B, GEM/dumb/PRIME) + `drm_dma_helper`.  **Stock** kept as `…ko.stock-0x56e` (`56eac1ba…`, 348 024 B); **working copy** as `…ko.work-s91` (the rollback used this session) |
+| modprobe.d | `powervr-closed.conf` = `blacklist powervr_sgx` + `install powervr_sgx /bin/false`; **`powervr-open.conf` is gone** |
+| firmware | the OPEN stack's files are all still on the unit and untouched (`sgx540_ukernel.bin` = `kick18ccb`, etc.).  **Inert while `powervr_sgx` cannot load** |
+| panel | LVDS `card0-LVDS-1` `connected`, dpms `On`, `bl_power` 0; **0 DSI errors** on the closing boot |
+| GEM | **not read this session** — `dri/1/gem` does not exist on this build (`ls` gives `clients`, `gem_names`, `name`).  The session-90 figures (8 objects / 14 725 120 B, largest 2 457 600 B) stand as history; the `8` clients on dev 129 are a *client* count, not GEM objects |
+| WLAN | DHCP — **read it every time**.  **DOWN** at the close.  `usb0` `169.254.0.1/16` UP, dropbear running (3 procs) — **use usb0 for the bench** |
+| **Mesa** | **`mesa-pvr-dri-classic` 21.3.9-r1 replaced (session 90)**: `libgbm.so.1.0.0` **`3b95d1b8…`**, `libEGL_amber.so.0.0.0` **`a041c092…`** — the patched pair.  Stock libgbm kept as `/usr/lib/libgbm.so.1.0.0.stock-s90` |
 | libdbm | **stock on the unit** (`fb3b3350…`).  The session-90 source fixes are in the tree but **not deployed** |
-| browser | `wpewebkit-2.54.3-r1000`, `kumo-1.10.0-r1000` installed on the **live root only** (not in the hd3 image).  **Kumo ran and is not running now**; the page was still gray — see §0d |
-| host | probes in `tools/bench/gpu/` (**26** Python/`ctypes` scripts + 6 C probes incl. `gbmprime{,2}.c`; the results table is in that directory's `README.md`), plus the pinned `sgx-ddk-um` source and the kernel patch under `kernel/vendor/`; Mesa pvr source `local/work/mesa-pvr-src/`; DDK 1.8 drop at `/home/psyden/Pdrive/GFX_Linux_DDK-master` (not the code we run); open-stack archive `local/open_powervr_sgx/`; trees `local/kernel-tree` (closed) and `local/kernel-tree-sgx` (open) |
+| battery | `Full`, 100 %, **4.146 V** |
+| browser | `wpewebkit-2.54.3-r1000`, `kumo-1.10.0-r1000` on the **live root only** (not in the hd3 image).  **Kumo not running**; the page was still gray — §0d |
+| host | probes in `tools/bench/gpu/` (**27** Python/`ctypes` scripts + 6 C probes incl. `gbmprime{,2}.c`; results table in that directory's `README.md`), plus the pinned `sgx-ddk-um` source (**and its headers**, `local/work/sgx-um/`) and the kernel patch under `kernel/vendor/`; Mesa pvr source `local/work/mesa-pvr-src/`; DDK 1.8 drop at `/home/psyden/Pdrive/GFX_Linux_DDK-master` (not the code we run); open-stack archive `local/open_powervr_sgx/`; trees `local/kernel-tree` (closed) and `local/kernel-tree-sgx` (open) |
 
 
 ## 2. Working rules
@@ -406,8 +421,8 @@ material was archived in session 88; `local/` and `local/work/` are gitignored.
   pitch fix **and** session 90's three pvr fixes; `dbm_stock.c` is the control
   arm) and `tools/bench/gpu/{build-libdbm.sh,dbmcheck.c}`.  **The system
   `libdbm` on the unit is stock (`fb3b3350…`)** — session 90's three fixes are
-  validated in `/tmp` only (see §1).  Measured on the closing boot with that
-  stock library: GEM's largest object is 2 457 600 B, i.e. **1.00×** a frame.
+  validated in `/tmp` only.  Measured on the session-91 closing boot with that
+  stock library: the desktop still renders on the SGX540 with 0 `PVR_K` errors.
   Result and history: report 285 (archived), `§135` in the tracked DECISIONS.
 * **The clone** (`local/work/powervr_sgx/`, gitignored) is the *open* stack's
   tree; keep it for reference, but it is not the active route.
@@ -425,14 +440,22 @@ whole WebKit surface chain passes on `renderD129`; `CREATE_DUMB` is
 `EACCES` on *any* render node (DRM core policy); the DDK classifies a pvr render
 node as type 3 by design.  `STATE.md` carries the numbers.
 
-* **Why the first composite fails with a handle-type mismatch.**  Kumo *was*
-  run: the buffer gate passes and the surface is created, but
-  `GetHandleStructure: Handle type mismatch (6 != 5)` leaves the page gray.
-  Whether that is a DDK handle-ABI problem or a consequence of the new
-  dumb/PRIME buffer path is **unresolved** —
-  `docs/contradictions/kumo-handle-type-mismatch.md`.  *Settle with:* the §0d
-  experiment, then the `card1` run; a `PVRSRVAllocHandle` type trace at the first
-  submit would name the caller.
+**Settled in session 91 — do not re-derive:** the failing handle is the kick's
+`ahSrcKernelSyncInfo[0]`, the web process writes **0** there while declaring
+`ui32NumSrcSyncs = 1`, and the KM is correct (`catacomb` exercises the same path
+successfully).  The `PVR_ABI_COMPAT` struct fork is eliminated.  The three error
+codes (149/150/151) are one defect.  Captures in `docs/captures/kumo-*`.
+
+* **Which userspace layer writes the 0.**  *Settle with:* reading
+  `AcceleratedSurface.cpp` (`sync()`, `willRenderFrame()`,
+  `createRenderingFence()`) and `SGXKickTA` in `libsrv_um` — no bench work.
+  Then the patch site follows (DECISIONS §141 permits patching the 1.17
+  pvrports userspace).
+* **Whether a failed import or a release/use ordering is the trigger.**
+  *Settle with:* the same source read.  Instrument 2 caught a *stale* (freed)
+  handle and instrument 3 a *null*, so both orderings may exist.
+* **Whether a UM fix is sufficient or WPE also needs changing.**  *Settle with:*
+  locating the write, then choosing the site.
 * **Why the `card1` DRI-image BO segfaults at an FBO clear.**  Its export is
   1.067× at 1024×600 (the DDK's own pitch rounding, pre-existing) and the crash
   reproduces **with stock libraries**, so it is not a regression from session 90
@@ -463,12 +486,13 @@ PlayBook (OMAP4430 "winchester") — session 92 (absolute; Linux-era 86)
 Workspace: this repository — a git checkout.  Map: docs/README.md.
 
 READ FIRST, in this order: docs/project/SAFETY.md, STATE.md, HANDOFF.md (this
-file, especially **section 0d**: the one measurement to make), ROADMAP.md item 7a,
+file, especially **section 0d**: the bug and the next step), ROADMAP.md item 7a,
 KNOWN-ISSUES.md §2 (traps) and §3, DEVELOPMENT.md §2/3/3a/4/5/7a, DECISIONS.md
 (§140 the route, §141 the permission to patch the 1.17 pvrports userspace, §142
 the render-node fix), docs/reports/INDEX.md, docs/reports/275-*.md,
-docs/sessions/session-89.md and session-90.md, and
-docs/captures/kumo-handle-errors-2026-12-06.txt.
+docs/sessions/session-90.md and session-91.md, and the captures
+docs/captures/kumo-null-srcsync-2026-12-06.txt (the answer) and
+kumo-kick-values-2026-12-06.txt.
 
 THE BIG CHANGE — read this before doing anything:
 
@@ -498,12 +522,6 @@ THE BIG CHANGE — read this before doing anything:
      LinuxEventObjectWait with 0 HWRecoveryResetSGX and 0 DSI errors.
      reboot -f clears it; closing Kumo is never needed.
 
-THE NEXT STEP NEEDS NO BENCH TIME: READ SOURCE.  AcceleratedSurface.cpp's
-sync()/willRenderFrame() (a fence counted while GLFence::create()/importFD()
-failed) and SGXKickTA in libsrv_um (where ui32NumSrcSyncs is derived).  Then
-pick the patch site -- patching the 1.17 pvrports userspace is allowed
-(DECISIONS §141) and this is a real defect, not vendor design.
-
 THE NEXT STEP NEEDS NO BENCH TIME: READ SOURCE.  The web process counts a source
 sync it has no handle for.  Read AcceleratedSurface.cpp's
 sync()/willRenderFrame()/createRenderingFence() (a fence counted while
@@ -525,16 +543,17 @@ node, and card1/renderD129 are the same device, so it does not change the
 allocator); or drive PVRDRIBufferCreate / any PVRSRV entry directly from ctypes
 -- a guessed signature HUNG the unit and cost a power cycle in session 90.
 
-WHERE IT STANDS: Linux 7.3.3 (Nura edge) on hd3.  region 0 0x02C1DDC2 (no
-flash), region 1 20a5edd3..., hd3 5d3eac8f at 0x4915 grown to 62.5 G.
-card1/renderD129 = the CLOSED pvrsrvkm (patched 1b561565...),
-card0/renderD128 = omapdrm.  BOOTCTR_FCTRY read 0x26 -> 0x25 during the session
-(`>= threshold 0x1e, no write`); the closing boot's dmesg ring has wrapped, so
-the value at that boot is UNREAD -- re-read `dmesg | grep pbrpmb` only on an
-unwrapped boot, and do not report a value you did not see.  usb0 169.254.0.1/16
-UP, dropbear UP, wlan0 DHCP -- read it (DOWN at the close).  Panel
-connected/On, bl_power 0, battery Full.  Desktop on the SGX540; Kumo not
-running.
+WHERE IT STANDS: Linux 7.3.3 #5 SMP (Nura edge) on hd3.  region 0 0x02C1DDC2 (no
+flash; media read back this session, sha256 70474c01..., identical to
+boot/chainloader/kernel.img), region 1 20a5edd3..., hd3 5d3eac8f at 0x4915 grown
+to 62.5 G (verified by ext4 magic + UUID aed244ce...).
+card1/renderD129 = the CLOSED pvrsrvkm (patched 1b561565...; working copy kept
+as ...ko.work-s91), card0/renderD128 = omapdrm.  BOOTCTR_FCTRY = 0x31 at the
+close (`>= threshold 0x1e, no write`); it is a health check, and if the ring has
+wrapped the value is UNREAD -- do not report one you did not see.  usb0
+169.254.0.1/16 UP, dropbear UP (3 procs), wlan0 DOWN -- read it.  Panel
+connected/On, bl_power 0, battery Full 4.146 V.  Desktop on the SGX540;
+Kumo not running.
 
 TRAPS THAT STILL APPLY (KNOWN-ISSUES §2): a block "verified as one file" can be
 two -- read all four load paths and the ordering (462); a vendor getter that

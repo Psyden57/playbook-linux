@@ -21,7 +21,7 @@ last `reboot -f`.**
 | net | `usb0` `169.254.0.1/16` **UP**, dropbear running (3 procs).  **`wlan0` DOWN** — DHCP, read it |
 | panel | `card0-LVDS-1` `connected`, dpms `On`, `bl_power` 0 |
 | battery | `Full`, 100 %, **4.146 V** |
-| GEM | 8 objects on the fresh boot |
+| GEM | **not read in session 91** — `dri/1/gem` does not exist on this build.  Session-90 figures: 8 objects / 14 725 120 B, largest 2 457 600 B (1.00× a frame).  The **8 clients** on dev 129 are a client count, not GEM objects |
 | user state | Kumo **not** running |
 
 **No restore is required.**  The unit is on the image the project wants; the
