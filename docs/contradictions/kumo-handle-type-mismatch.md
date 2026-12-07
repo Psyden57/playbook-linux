@@ -1,77 +1,91 @@
-# Kumo's first composite: a user/kernel handle-type mismatch — DDK ABI, or the client's buffer path?
+# Kumo's first composite: the web process sends a NULL source-sync handle
 
-Session 90.  **Open.**
+Session 90 opened this; **session 91 identified the field, the value, and the
+owner.**  Captures (in order of usefulness):
+`docs/captures/kumo-null-srcsync-2026-12-06.txt` (**the answer**),
+`kumo-kick-values-2026-12-06.txt`, `kumo-kick-field-2026-12-06.txt` (its values
+were `%p` hashes; trap 475).
 
-## The claims
+## The answer, measured
 
-**A. The mismatch is a DDK handle-ABI problem.**  The pvr userspace
-(`libsrv_um`, from the `MightyM17/sgx-ddk-um` `c7dbb0a0` tarball) and the kernel
-module are built from the same DDK (1.17.4948957 — the module prints
-`UM DDK-(4948957) and KM DDK-(4948957) match`), so this would mean the *handle
-types the client asks for* are wrong for the buffers it was given, not that the
-two halves disagree about numbering.
-
-**B. The mismatch is in the buffer path the Mesa patch introduced.**  The web
-process now receives a dumb buffer allocated on `card1` and PRIME-exported,
-rather than a DDK device-memory buffer.  If WPE/the DDK expects a
-device-memory-backed `MEM_INFO` where it now gets a dma-buf-imported one, the
-type it looks up (a `SYNC_INFO` handle) would not be the type registered.
-
-## Evidence
-
-**For both, shared — the measurement** (`docs/captures/kumo-render-node-2026-11-30.txt`):
+`handle.c` was instrumented to log every `SYNC_INFO` alloc/free, and
+`SGXDoKickBW` to log the kick (all `%lx`):
 
 ```
-[ 3323.236755] PVR_K:(Error): GetHandleStructure: Handle type mismatch (6 != 5)
-[ 3323.236938] PVR_K:(Error): PVRSRVLookupHandle: Error looking up handle (151)
-[ 3323.601531] PVR_K:(Error): GetHandleStructure: Handle type mismatch (6 != 4)
-[ 3323.601745] PVR_K:(Error): PVRSRVLookupHandle: Error looking up handle (151)
+S91LIFE KICK  pid=1818 nsrc=1 s0=0 s1=0 s2=0
+S91LIFE FAILED at ahSrcKernelSyncInfo[0] (h=0 e=149)
 ```
 
-* `handle.h`: 4 = `DEV_MEM_HEAP`, 5 = `MEM_INFO`, 6 = `SYNC_INFO`.  The KM is
-  asked to look up a **`SYNC_INFO`** on a slot holding a **`MEM_INFO`** (once a
-  `DEV_MEM_HEAP`).
-* `(151)` is the **error code** in `PVRSRVLookupHandle: Error looking up handle
-  (%d)`, not a handle number.  151 in the error enum happens to be
-  `UNABLE_TO_LOCK_PAGES`, which is a coincidence of numbering and misled the
-  first reading of this log.
-* **One-shot**: 4 lines in 0.36 s at t = 3323 s, then silence for the rest of
-  the run.  The page never paints.
-* The **same run** shows the buffer gate passed: `WPEWebProcess` on dev 129, no
-  `Failed to extract DMA-buf attributes`.
+* `pid 1818` = **`WPEWebProcess`**.
+* The kick declares **`ui32NumSrcSyncs = 1`** and sets
+  **`ahSrcKernelSyncInfo[0] = 0`** — a **NULL** handle.
+* **Nothing ever allocated it:** not one `ALLOC ... h=0` in the whole log, and
+  `INDEX_TO_HANDLE(i) = i + 1`, so 0 is not a producible handle.
+  `HANDLE_TO_INDEX(0) = 0xFFFFFFFF` ⇒ `e=149` `INDEX_OUT_OF_RANGE`.
+* **4** kicks with `nsrc=1 s0=0`, **4** failures; every `nsrc=0` kick passed.
 
-**For A.**  The DDK's own recovery path then could not re-initialise the SGX
-(`SGXInitialise failed (24)` = `DEVICE_REGISTER_FAILED`, looping), which is a
-kernel-side failure independent of which client asked.  That is consistent with
-a driver in a bad state rather than a client bug — though it followed a client
-teardown, so it does not separate the two.
+## Why three different error codes were seen
 
-**For B.**  This is the *only* thing session 90 changed in the buffer path, and
-the mismatch appears at the first composite, i.e. exactly when the new
-`card1`-allocated buffer is first handed to the SGX.  Before the Mesa patch the
-web process never got a buffer at all, so there is no "before" measurement of
-this stage to compare against.
+The slot holds whatever the UM put there:
+
+| value | error | seen |
+|---|---|---|
+| `0` (null) | 149 `INDEX_OUT_OF_RANGE` | this run; and run 2 (`0xFFFFFFFF`) |
+| recycled-then-freed slot | 150 `NOT_ALLOCATED` | `h=0x222` |
+| live slot of another type | 151 `TYPE_MISMATCH` | session 90 (`6 != 5`) |
+
+**One defect, three symptoms.**  The UM puts a non-live entry in a source-sync
+array slot while claiming `ui32NumSrcSyncs` counts it.
+
+## The claims, resolved
+
+**A. DDK handle-ABI / struct-layout problem — DEAD.**  The shipped UM's
+`sgxapi_km.h` has only the 32-sync arm; `hDevCookie`/`hCCB`/`hTA3D`/`h3D` all
+validate on the failing kick.
+
+**B. The Mesa buffer path is not the failing object.**  The failing slot is a
+source sync, not the CCB mem-info.
+
+**C. A userspace defect — CONFIRMED, and the KM is exonerated.**  `catacomb`
+(pid 1553) allocates real SYNC_INFO handles (`h=18/22/24/66/68/6a/6c`) and kicks
+with real source syncs (`0x122`–`0x13a`, `nsrc` 1–2) throughout, **never
+failing**.  The KM allocates, looks up and releases correctly; the web process
+hands it a zero.
+
+## Consequence for the "bypass dmabuf" idea
+
+Still not a fix: `AcceleratedSurface`'s fence path is exactly what produces the
+source sync.  But note the direction has changed — the question is now "why does
+WPE/the DDK count a fence it does not have?", which is a **userspace** bug of the
+kind DECISIONS §141 explicitly permits patching.
+
+## The wedge
+
+Victim varies: sometimes `catacomb` (system compositor), sometimes the web
+process's own `ThreadedCompositor` — both park in `LinuxEventObjectWait` on the
+fence of the refused kick.  **0 `HWRecoveryResetSGX`, 0 additional DSI errors.**
+`reboot -f` clears it; closing Kumo is never needed.
 
 ## What is uncertain
 
-* Whether the type mismatch would also occur with a **DDK-allocated**
-  (device-memory) buffer — i.e. whether it is caused by the dma-buf import path
-  specifically.  There is no run in which the web process got a device-memory
-  buffer AND a working export, so the two cannot be separated from existing
-  evidence.
-* Whether `SYNC_INFO`-vs-`MEM_INFO` is a *stale handle* (freed and reused by a
-  different object type) rather than a type confusion at the API boundary.  A
-  handle-reuse bug would look identical in this log.
+* **Which layer writes the 0 and increments the count.**  Candidates, cheapest
+  first: (1) WPE's `AcceleratedSurface`/`RenderTargetShareableBuffer::sync()`
+  incrementing a count for a fence whose import failed; (2) `libsrv_um`'s
+  `SGXKickTA` copying a UM list containing an empty entry; (3) the imported
+  fence's provenance (the web process is the only client importing a fence).
+  *Settle with:* source reading — this is now a UM question and needs no bench
+  time.
+* Whether a failed `eglCreateSyncKHR`/import is silently leaving 0 (most likely,
+  and it would explain the intermittency: the failure only happens when the
+  import fails).
 
 ## What would settle it
 
-1. One Kumo run with the web process on **`card1`** (`WPE_DRM_DEVICE`), where the
-   buffer comes from the DDK's own DRI-image path rather than the dumb/PRIME
-   detour (session 89's wedge predates the Mesa fix, so that run needs
-   repeating).  If the mismatch disappears, B is right.
-2. A second composite after the first (reload).  If the mismatch is *only* the
-   first buffer, it is a per-buffer type confusion, not a systemic ABI fault.
-3. The `libsrv_um` side: `dbm` and `pvrsrvinit` are source, so the handle types
-   they request can be read; only `libpvr_dri_support` is a blob.
-4. A `PVR_K` trace of the handle allocation (`PVRSRVAllocHandle` with its
-   `eType`) around the first composite would name the caller directly.
+1. Read `AcceleratedSurface.cpp`'s `sync()`/`willRenderFrame()` and
+   `RenderTargetShareableBuffer` for a path that counts a sync before/without a
+   successful `GLFence::create()`/`importFD()`.
+2. Read `SGXKickTA` in `libsrv_um` for where `ui32NumSrcSyncs` is derived.
+3. Only then decide the patch site (UM vs WPE).
+
+
+

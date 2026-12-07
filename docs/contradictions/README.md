@@ -90,15 +90,19 @@ IFS rebuild, but each changes how a result should be read:
    90 s, and no drop in 376 s).  Only `twl6030_usb_irq()` disables `usb3v3`.
    *Would settle it:* a kmsg capture that spans the disconnect (the session-65
    run outlived the event), or a `VBUS_DET`/`linkstat` log in that handler.
-8. **`kumo-handle-type-mismatch.md`** — the pvr render node now exports a buffer
-   and WPE's surface is created, but the first composite fails with
-   `GetHandleStructure: Handle type mismatch (6 != 5)` (6 = `SYNC_INFO`,
-   5 = `MEM_INFO`).  Whether that is a DDK handle-ABI problem or a consequence
-   of the new dumb/PRIME buffer path cannot be separated from existing evidence:
-   no run exists where the web process got a device-memory buffer *and* a
-   working export.  *Would settle it:* one Kumo run on `card1` with the current
-   Mesa, a second composite after the first, or a `PVRSRVAllocHandle` type trace
-   at the first submit.  (Session 90; page stays gray.)
+8. **`kumo-handle-type-mismatch.md`** — the pvr render node exports a buffer and
+   WPE's surface is created, but the first composite fails on a handle lookup.
+   Session 91 ran it three times and got **three different** refusals — type
+   mismatch (151), index out of range `0xFFFFFFFF` = handle **0** (149), and not
+   allocated (150) — so it is not a fixed ABI disagreement.  The
+   `PVR_ABI_COMPAT` struct-layout fork is **eliminated** (the shipped UM header
+   has only the 32 arm, and `hCCBKernelMemInfo` is at +32 on both sides).
+   *Would settle it:* a `pr_err` in `SGXDoKickBW` printing the field name and raw
+   value of the handle that fails at the first submit (one module rebuild, one
+   boot), or a `PVRSRVAllocHandle` trace.  Note the session-90 "run it on
+   `card1`" test cannot work: the web process selects the main device's render
+   node, and `card1`/`renderD129` are the same device.  (Sessions 90/91; page
+   stays gray.)
 9. **ARCHIVED (session 88)** — three open-stack items moved to
    `local/open_powervr_sgx/contradictions/`, rows struck through above.  Briefly: `USE_CODE_BASE` remains a
    named-write question; the srvinit-vs-powervr_sgx item was **resolved** in

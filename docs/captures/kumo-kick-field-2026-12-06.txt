@@ -1,0 +1,119 @@
+# Kumo's first composite — the failing handle is the SOURCE SYNC (a fence), not the buffer
+
+Session 91 (absolute).  The instrumented-KM run that settled the field question.
+
+## What was instrumented
+
+`SGXDoKickBW` in `services4/srvkm/bridged/sgx/bridged_sgx_bridge.c` (the closed
+DDK KM, tree `local/kernel-tree`, DDK 1.17.4948957) gained:
+
+* one `PVR_DPF` per kick dumping every handle it is about to validate, tagged
+  with the calling PID:
+
+  ```
+  S91KICK pid=%u hDev=%p hCCB=%p hTA3D=%p hTA=%p h3D=%p numSrc=%u src0=%p src1=%p
+  ```
+
+* one tagged `PVR_DPF` at each of the six failure returns:
+
+  ```
+  S91KICK FAILED at hDevCookie | hCCBKernelMemInfo | hTA3DSyncInfo |
+                       hTASyncInfo | h3DSyncInfo | ahSrcKernelSyncInfo[%u]
+  ```
+
+Module md5 `04d4f4ac849add01082cda741d56045d` (349,980 B stripped; the working
+build is 349,288 B, so the instrument costs 692 B).  Installed with
+`depmod -a 7.3.3`, one `reboot -f`.  **Reverted and proven afterwards**: the
+module is back to `1b561565…`, `dmesg | grep -c S91KICK` is 0, and the source
+file is byte-identical to the pristine copy (`79cc8c7e…`).
+
+## The control — the desktop kicks cleanly, with source syncs
+
+Boot-time traffic from the three desktop clients, before Kumo ran:
+
+```
+S91KICK pid=1528 hDev=d719ef71 hCCB=9dd237b3 hTA3D=4d4e6bd2 hTA=00000000 h3D=82267c7d numSrc=0
+S91KICK pid=1528 hDev=d719ef71 hCCB=9dd237b3 hTA3D=4d4e6bd2 hTA=00000000 h3D=82267c7d numSrc=1 src0=2dcce14a ...
+S91KICK pid=1528 hDev=d719ef71 hCCB=9dd237b3 hTA3D=4d4e6bd2 hTA=00000000 h3D=82267c7d numSrc=4 src0=... 
+```
+
+* `pid 1528` = `catacomb`, `1610` = `tabula`, `1612` = `epitaph` — **all three
+  kick successfully and carry source syncs** (`catacomb` did `numSrc` = 1, 2, 3
+  and 4 in the sampled window, 38 kicks with at least one source sync).
+* **0 failures** from any desktop process in 96 kicks before Kumo started.
+
+So the source-sync path is exercised and healthy for the compositor.  The
+instrument is therefore a valid positive control (trap 430's rule: a zero is
+not evidence until a task of the same class has been seen to write).
+
+## The result — Kumo's web process fails on `ahSrcKernelSyncInfo[0]`
+
+```
+[ 98.353729] PVR_K:(Error): S91KICK pid=1796 hDev=d719ef71 hCCB=9dd237b3 hTA3D=4d4e6bd2 hTA=00000000 h3D=82267c7d numSrc=1 src0=3a9ae069 src1=00000000
+[ 98.354400] PVR_K:(Error): S91KICK FAILED at ahSrcKernelSyncInfo[0] (h=3a9ae069, e=149)
+[ 98.371520] PVR_K:(Error): S91KICK pid=1796 hDev=d719ef71 hCCB=9dd237b3 hTA3D=4d4e6bd2 hTA=00000000 h3D=82267c7d numSrc=1 src0=454416c0 src1=00000000
+[ 98.372009] PVR_K:(Error): S91KICK FAILED at ahSrcKernelSyncInfo[0] (h=454416c0, e=149)
+```
+
+* `pid 1796` = **`WPEWebProcess`** (cmdline `/usr/libexec/wpe-webkit-2.0/WPEWebProcess 12 37`).
+* The failing field is **`ahSrcKernelSyncInfo[0]`** — the kick's first *source
+  sync*, i.e. a **fence** dependency — with `e=149`
+  (`PVRSRV_ERROR_HANDLE_INDEX_OUT_OF_RANGE`).
+* `hDevCookie`, `hCCBKernelMemInfo`, `hTA3DSyncInfo` and `h3DSyncInfo` **all
+  pass** on the same kick (`hCCB=9dd237b3` is the same value the desktop
+  submits).  So the CCB mem-info is *not* the problem, and neither is the
+  TA3D/3D sync.
+* Two different source-sync handles failed (`3a9ae069`, `454416c0`) — so it is
+  per-kick garbage, not one bad object.
+* The client saw the same error: `PVR:(Error): SGXKickSubmit: failed call to
+  SGXDoKick (149)`.
+
+## The consequence — this kills the "disable dmabuf" plan as stated
+
+WPE's `AcceleratedSurface::SwapChain` can be forced to `Type::SharedMemory`
+(`RenderTargetSHMImage`: render to an FBO, `glReadPixels` into a
+`ShareableBitmap`, send over IPC — no GBM BO, no plane fd).  **That would not
+fix this.**  `RenderTargetShareableBuffer::sync()` and `willRenderFrame()` still
+create and import fences:
+
+```cpp
+auto fence = GLFence::create(display);          // eglCreateSyncKHR
+m_renderingFenceFD = fence->exportFD();
+...
+if (auto fence = GLFence::importFD(...)) fence->serverWait();
+```
+
+`eglCreateSyncKHR` times a PVR sync object, and the kick carries it as a source
+sync — **exactly the handle that fails**.  The failure is one layer above the
+buffer path, so a SHM/`preferred_dmabuf_formats → None` change buys a different
+buffer and the same broken fence.
+
+## Where the fault now points
+
+The source syncs in `SGXDoKickBW` are validated in the client's handle base:
+
+```c
+for (i = 0; i < ui32NumSrcSyncs; i++)
+    PVRSRVLookupHandle(psPerProc->psHandleBase, &ahSrcKernelSyncInfo[i],
+                       ahSrcKernelSyncInfo[i], PVRSRV_HANDLE_TYPE_SYNC_INFO);
+```
+
+A value that is neither allocated nor type-correct means the UM put a
+non-handle in that slot.  The two candidates are:
+
+1. **UM-side**: `ExpandAndDeDuplicateFenceSyncs` / the fence→SYNCINFO conversion
+   in `pvr_sync.c` producing a bad handle for a fence the web process imported;
+2. **the imported fence's provenance**: WPE imports a dmabuf/fence from the
+   compositor, and the DDK's `PVRSRVCreateSyncInfoModObj` /
+   `dbm_buffer_from_fd` path for an *imported* buffer returns something that is
+   not registered in the web process's handle base.
+
+The next measurement is to dump the same array *after* the UM has built it
+(from the UM side, or a second KM instrument in `PVRSyncPatchCCBKickSyncInfos`),
+which distinguishes "the UM sent garbage" from "the KM never registered it".
+
+## Bench
+
+One boot with the instrumented module, one `reboot -f` to clear `catacomb`'s
+blocked fence, one `reboot -f` to load the reverted module.  0 `HWRecoveryResetSGX`,
+0 DSI errors throughout; the instrument itself caused no GPU faults.

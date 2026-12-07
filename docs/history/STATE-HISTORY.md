@@ -6,6 +6,28 @@ state is [`docs/project/STATE.md`](../project/STATE.md).
 
 ## Previous states
 
+## Previous state — 2026-11-30 (session 90 close)
+
+Superseded by the session-91 close, which ran Kumo three times against this
+stack and identified the handle defect (a NULL source-sync handle).  Kept
+because it is the state the session-91 experiments started from.
+
+| item | value |
+|---|---|
+| OS | Linux **7.3.3**, `Nura edge` — **not** TabletOS.  **No restore required** |
+| region 0 | **`0x02C1DDC2`** — no flash; media read back byte-for-byte, sha256 `70474c01…` |
+| region 1 | sha256 **`20a5edd3a791a37ef5e6ab9a50d1c83f8967d8257ed76c9fe23a318d4b887422`** |
+| hd3 | `5d3eac8f…` at `0x4915`, 62.5 G, `/dev/loop0` ext4 rw (56.5 G, 1.0 G used) |
+| `BOOTCTR_FCTRY` | **`0x2a`** (`0x2a >= threshold 0x1e, no write`) |
+| GPU | `pvrsrvkm` (closed), `card1`/`renderD129`; SGX540 desktop, 8 clients on dev 129, 0 `PVR_K`/DSI errors |
+| module | patched `pvrsrvkm_omap4_sgx540_120.ko` `1b561565…` (349 288 B); stock as `…ko.stock-0x56e` |
+| Mesa | `libgbm.so.1.0.0` `3b95d1b8…`, `libEGL_amber.so.0.0.0` `a041c092…` (the matched pair) |
+| libdbm | system copy `fb3b3350…`; session-90 source fixes in the tree, not deployed |
+| net | `usb0` `169.254.0.1/16` UP, dropbear up; `wlan0` DOWN |
+| panel / battery | `On`, `bl_power` 0; Full, 100 %, 4.151 V |
+| GEM | 8 objects / 14 725 120 B, largest 2 457 600 B (1.00× a frame) |
+| user state | Kumo not running (closed by a swipe, which wedged the SGX — trap 472 — and `reboot -f` cleared it) |
+
 ## Previous state — 2026-11-30 (session 90, mid-session — the render node exports)
 
 Superseded by the session-90 close, which adds the Kumo run (page still gray on

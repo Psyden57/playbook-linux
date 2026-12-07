@@ -1,0 +1,117 @@
+# Kumo, instrument 2 — the failing source sync is a *stale* handle, and the web process survives it
+
+Session 91 (absolute).  Second instrumented-KM run.  This supersedes the
+*values* in `kumo-kick-field-2026-12-06.txt`, whose handles were all `%p`
+hashes (see "Instrument 1 was wrong" below).  The field name from instrument 1
+stands: **`ahSrcKernelSyncInfo[0]`**.
+
+## Instrument 2
+
+Same place (`SGXDoKickBW`), but every value printed as `%lx` with an
+`(unsigned long)(IMG_UINTPTR_T)` cast.  `%p` could not be used: the DDK formats
+through `vsnprintf()` (`VBAppend`, `pvr_debug.c:290`), so the kernel's `%p`
+hashing applies and every pointer prints as the same constant.
+
+```
+S91K2 pid=%u hDev=%lx hCCB=%lx hTA3D=%lx hTA=%lx h3D=%lx | numSrc=%u s0=%lx s1=%lx s2=%lx
+S91K2 FAILED at hDevCookie | hCCBKernelMemInfo | hTA3DSyncInfo | hTASyncInfo |
+                      h3DSyncInfo | ahSrcKernelSyncInfo[%u]
+```
+
+Module `3bc3981b3f94e7de76460440e2a86561` (350,040 B stripped), `depmod`, one
+boot.  **Reverted and proven afterwards** (`1b561565…`, `dmesg | grep -c S91K2`
+= 0, source byte-identical to pristine `79cc8c7e…`).
+
+## The values are small integers — `h − 1` was right all along
+
+Working desktop, first kicks of the boot:
+
+```
+S91K2 pid=1529 hDev=1 hCCB=15 hTA3D=18 hTA=0 h3D=24 | numSrc=0 s0=0 s1=0 s2=0
+```
+
+`hDev=1`, `hCCB=15`, `hTA3D=18`, `h3D=24` — these are `index + 1`, exactly as
+`HANDLE_TO_INDEX(h)`/`INDEX_TO_HANDLE(i)` in `handle.c` imply.  Source syncs on
+the desktop: `122`, `124`, `12a`, `12c`, `12e` — all valid, all distinct.
+
+## The failure
+
+```
+S91K2 pid=1717 hDev=1 hCCB=15 hTA3D=18 hTA=0 h3D=24 | numSrc=1 s0=222 s1=0 s2=0
+S91K2 FAILED at ahSrcKernelSyncInfo[0] (h=222 e=150)
+S91K2 pid=1717 ... numSrc=1 s0=200        <- next kick, SUCCEEDS
+```
+
+* `pid 1717` = **`WPEWebProcess`**; `h=0x222` = **handle 546**.
+* **`e=150` = `PVRSRV_ERROR_HANDLE_NOT_ALLOCATED`**, not 149.  So
+  `HANDLE_TO_INDEX(0x222) = 545` is **inside** the table (545 < 768) and the
+  slot exists — it simply holds `PVRSRV_HANDLE_TYPE_NONE`.
+* The very next kick from the same process uses `s0=200` (512) and **passes**.
+* Across the whole run: **1 failure in 556 kicks**.  Every desktop kick passed.
+
+**So the handle is stale, not garbage**: the web process submitted a source
+sync referring to a slot that had already been released.  That is a
+release/use ordering bug, not a bad value and not an ABI mismatch.
+
+## The new part: the web process survives, and the system compositor is clean
+
+Every earlier run ended with `catacomb` wedged in `LinuxEventObjectWait`.  This
+run did **not**:
+
+* `catacomb` (pid 1529) sits in `do_epoll_wait` with **0** threads in
+  `LinuxEventObjectWait`, and `catacomb msg` stayed responsive;
+* the web processes stay alive (73–75 MB RSS) and remain DRM clients on
+  `renderD129`;
+* but after the failed kick the web process **stops kicking entirely** (0 kicks
+  after t≈47 s; only `kumo`'s UI process and the desktop keep kicking).
+
+Per-thread, the difference is exact — three of the four web processes have an
+idle threaded compositor, and the one that failed has it parked on a PVR fence:
+
+```
+1713 eadedCompositor :: poll_schedule_timeout   (idle)
+1714 eadedCompositor :: poll_schedule_timeout   (idle)
+1715 eadedCompositor :: poll_schedule_timeout   (idle)
+1717 eadedCompositor :: LinuxEventObjectWait    (blocked)
+```
+
+**`ThreadedCompositor` in the *web process* is the thing that blocks**, waiting
+on the fence of the kick that was refused — not the system compositor.  That is
+why the desktop stayed healthy this time and why the panel did not freeze.  The
+page is still gray (operator-confirmed) because that one web process never
+composites again.
+
+## Instrument 1 was wrong — and it mattered
+
+Instrument 1 used `%p`.  The tell was in its own output: **`hCCB=9dd237b3` for
+all 226 kicks from 8 different processes**.  A real handle cannot be identical
+across processes; that is `%p` hashing.  Consequences, all now corrected:
+
+* the handle *values* from instrument 1 are meaningless;
+* the field *name* (`ahSrcKernelSyncInfo[0]`) is unaffected — it came from the
+  tagged failure line, not from a pointer;
+* **my withdrawal of the `h − 1` arithmetic was itself the error.**  I withdrew
+  it because "the desktop passes `hCCB=9dd237b3`, which `h − 1 < 768` cannot
+  accept" — but that value was a hash.  With real values the arithmetic holds.
+  (Trap 475 records this.)
+
+## What is left
+
+1. **Why is the slot unallocated at kick time?**  The web process submitted a
+   source sync whose handle had been released.  Instrument `PVRSRVAllocHandle`
+   / `PVRSRVReleaseHandle` (or `FreeHandle`, `handle.c:1072`) for
+   `PVRSRV_HANDLE_TYPE_SYNC_INFO` and watch handle 546 around t≈46 s — one more
+   boot.  That names the releaser and the kick that used it after release.
+2. **Why is there only one failure per run?**  One stale handle is enough: the
+   kick is refused, the threaded compositor waits on that fence, and that web
+   process never composites again.  The single failure is sufficient to explain
+   the gray page — which also means the handle bug *is* still the gate, even
+   though it is now recoverable rather than fatal to the desktop.
+3. **Whether a release/use race is the whole story** or a symptom of the
+   imported-fence path (the web process is the only client that imports a fence
+   from the compositor).
+
+## Bench
+
+One boot with instrument 2, one `reboot -f` to restore the working module.
+0 `HWRecoveryResetSGX`, 0 DSI errors throughout.

@@ -167,18 +167,34 @@ and it binds.  DECISIONS §140; traps 462 and 381.
   platform code compiles `struct gbm_dri_device`/`gbm_dri_bo`) — install the
   APK, never a single file, or `eglInitialize` segfaults.
 
-  **Where it stands after the Kumo run.**  The two gates above are **passed**:
-  `WPEWebProcess` is on dev 129 and `Failed to extract DMA-buf attributes` is
-  gone.  The page still does not paint, for a **different** reason, measured:
-  the first composite fails with `GetHandleStructure: Handle type mismatch
-  (6 != 5)` — a `SYNC_INFO` looked up on a `MEM_INFO` slot, one-shot, 0.36 s
-  (trap 472's session context; `docs/contradictions/kumo-handle-type-mismatch.md`).
-  Note also that **closing** Kumo (a swipe) wedges the GPU in a
-  non-converging `HWRecoveryResetSGX` loop — trap 472 — so reboot between runs.
+  **Where it stands after the Kumo runs: THE BUG IS FOUND, AND IT IS
+  USERSPACE.**  Session 91 instrumented `handle.c` (every `SYNC_INFO`
+  alloc/free) and the kick together:
 
-  **Closes when:** Kumo renders a page.  The four next attempts are in
-  `docs/sessions/session-90.md` (a second composite; the loader-override toggle;
-  one run on `card1`; the `libsrv_um` handle-ABI question).
+  ```
+  S91LIFE KICK  pid=1818 nsrc=1 s0=0 s1=0 s2=0
+  S91LIFE FAILED at ahSrcKernelSyncInfo[0] (h=0 e=149)
+  ```
+
+  `pid 1818` is `WPEWebProcess`: it declares **`ui32NumSrcSyncs = 1`** and puts
+  **`ahSrcKernelSyncInfo[0] = 0`** — a NULL — and **no `ALLOC` ever produced
+  `h=0`**, so `HANDLE_TO_INDEX(0) = 0xFFFFFFFF` ⇒ `e=149`.  4 such kicks, 4
+  failures; every `nsrc=0` kick passed.  **The KM is exonerated:** `catacomb`
+  allocates real `SYNC_INFO` handles (`18/22/24/66/68/6a/6c`) and kicks with real
+  source syncs (`0x122`–`0x13a`) and never fails.  The three error codes seen
+  across sessions (149/150/151) are **one userspace defect**.
+
+  **A "disable dmabuf" build is NOT the fix** — the fence path is exactly what
+  produces the bad source sync.
+
+  **Closes when:** Kumo renders a page.  **Next step needs no bench time** — read
+  `AcceleratedSurface.cpp`'s `sync()`/`willRenderFrame()` (a fence counted while
+  `GLFence::create()`/`importFD()` failed ⇒ 0 in the slot) and `SGXKickTA` in
+  `libsrv_um` (where `ui32NumSrcSyncs` is derived), then pick the patch site.
+  Patching the 1.17 pvrports userspace is allowed (DECISIONS §141) and this is a
+  real defect, not vendor design.  Captures:
+  `docs/captures/kumo-null-srcsync-2026-12-06.txt` (the answer),
+  `kumo-kick-values-2026-12-06.txt`, `kumo-kick-field-2026-12-06.txt`.
 * **(7a-a2) a heavy-redraw / frame-latency measurement** — now meaningful twice
   over: the TILER pressure is gone and the renderer is real hardware.  The
   `epitaph` draw counters (`render=`/`swap=`) are already in the tinydm log and

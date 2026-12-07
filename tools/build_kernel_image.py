@@ -11,7 +11,7 @@ BASE_IMG = ROOT + '/local/images/ifs0.sealed.bin'
 ZIMAGE = os.environ.get('ZIMAGE', ROOT + '/local/kernel-tree/arch/arm/boot/zImage')
 DTB = os.environ.get('DTB', ROOT + '/local/kernel-tree/arch/arm/boot/dts/ti/omap/omap4-winchester.dtb')
 TPL = ROOT + '/boot/chainloader/chainloader_kernel.S.in'
-OUTDIR = ROOT + '/boot/chainloader'
+OUTDIR = os.environ.get('OUTDIR', ROOT + '/boot/chainloader')
 # The chainloader is assembled with the QNX 6.6 ARM toolchain, which is not part
 # of this repository.  Order: an explicit override (QNX660 / Q / QNX_HOST), then
 # the workspace payload (local/toolchains/qnx660-master, set up by tools/env.sh),

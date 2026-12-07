@@ -1,0 +1,129 @@
+# Kumo on the session-90 stack — session 91, three runs, three different handle errors
+
+Session 91 (absolute).  Linux 7.3.3 (`#5 SMP`), hd3, the patched Mesa pair
+installed (`libgbm.so.1.0.0` `3b95d1b8…`, `libEGL_amber.so.0.0.0` `a041c092…`),
+`56000000.gpu` bound to `pvrsrvkm`, module `1b561565…`.  Kumo 1.10.0.
+
+The point of this capture: **session 90's one-shot `Handle type mismatch
+(6 != 5)` is not deterministic.**  Three runs of the same stack failed with
+**three different `GetHandleStructure` refusals**, all one-shot at the first
+composite, all followed by `catacomb` wedging in `LinuxEventObjectWait`.  No
+run produced `HWRecoveryResetSGX` or a DSI error.
+
+## The three runs
+
+| run | kernel line | ordinal | what it is |
+|---|---|---|---|
+| session 90 | `Handle type mismatch (6 != 5)` | 151 | `HANDLE_TYPE_MISMATCH` — a `SYNC_INFO` looked up on a `MEM_INFO` slot |
+| run 2 | `Handle index out of range (4294967295 >= 768)` | 149 | `HANDLE_INDEX_OUT_OF_RANGE` — index `0xFFFFFFFF` |
+| run 3 | `Handle not allocated (index: 317)` | 150 | `HANDLE_NOT_ALLOCATED` — slot 317 is `PVRSRV_HANDLE_TYPE_NONE` |
+
+The ordinals come from `services4/include/servicesext.h`, not from the string
+table: 149 `PVRSRV_ERROR_HANDLE_INDEX_OUT_OF_RANGE`, 150
+`PVRSRV_ERROR_HANDLE_NOT_ALLOCATED`, 151
+`PVRSRV_ERROR_HANDLE_TYPE_MISMATCH`.  So the `(%d)` in
+`PVRSRVLookupHandle: Error looking up handle (%d)` **agrees** with the
+`GetHandleStructure` message in every run — session 90's "the 151 is a
+coincidence of numbering" was over-cautious.
+
+## Run 2 and run 3, verbatim
+
+```
+# run 2 (host-served page; page fetched: GET / 200)
+[   68.645416] PVR_K:(Error): GetHandleStructure: Handle index out of range (4294967295 >= 768)
+[   68.645660] PVR_K:(Error): PVRSRVLookupHandle: Error looking up handle (149)
+[   68.646118] PVR_K:(Error): GetHandleStructure: Handle index out of range (4294967295 >= 768)
+[   68.646270] PVR_K:(Error): PVRSRVLookupHandle: Error looking up handle (149)
+[   68.646636] PVR_K:(Error): GetHandleStructure: Handle index out of range (4294967295 >= 768)
+[   68.646759] PVR_K:(Error): PVRSRVLookupHandle: Error looking up handle (149)
+[   68.657897] PVR_K:(Error): GetHandleStructure: Handle index out of range (4294967295 >= 768)
+[   68.658599] PVR_K:(Error): PVRSRVLookupHandle: Error looking up handle (149)
+# client side:
+PVR:(Error): SGXKickSubmit: failed call to SGXDoKick (149) [0, ]
+
+# run 3 (same page; page fetched twice: GET / 304)
+[ 2548.070190] PVR_K:(Error): GetHandleStructure: Handle not allocated (index: 317)
+[ 2548.070648] PVR_K:(Error): PVRSRVLookupHandle: Error looking up handle (150)
+[ 2548.706878] PVR_K:(Error): GetHandleStructure: Handle not allocated (index: 317)
+[ 2548.707305] PVR_K:(Error): PVRSRVLookupHandle: Error looking up handle (150)
+[ 2548.708374] PVR_K:(Error): GetHandleStructure: Handle not allocated (index: 317)
+[ 2548.708374] PVR_K:(Error): PVRSRVLookupHandle: Error looking up handle (150)
+# client side:
+PVR:(Error): SGXKickSubmit: failed call to SGXDoKick (150) [0, ]
+```
+
+Run 1 is excluded as a run: `wlan0` was DOWN and the page never loaded
+(`/tmp/kumo.log` stopped after the three startup lines), so there was no first
+composite.  Runs 2 and 3 are the valid pair.
+
+## What the indices mean (arithmetic, not inspection)
+
+`services4/srvkm/common/handle.c`:
+
+```
+#define INDEX_IS_VALID(psBase, i) ((i) < (psBase)->ui32TotalHandCount)
+#define INDEX_TO_HANDLE(i)        ((IMG_HANDLE)((IMG_UINTPTR_T)(i) + 1))
+#define HANDLE_TO_INDEX(h)        ((IMG_UINT32)(IMG_UINTPTR_T)(h) - 1)
+```
+
+so `HANDLE_TO_INDEX(0) == 0xFFFFFFFF` (run 2's logged index) and
+`HANDLE_TO_INDEX(318) == 317` (run 3's).  In other words:
+
+* **run 2 passed handle `0` (NULL) where a handle was required** — not a
+  freed handle, not a stale one: a null;
+* **run 3 passed handle 318**, whose slot exists but is unallocated.
+
+Both are "the client put a handle that is not a live object into the kick",
+and the three different values across three runs point at the *contents* of
+the kick changing per run, not at a fixed ABI disagreement.
+
+## Where the KM reads them
+
+`services4/srvkm/bridged/sgx/bridged_sgx_bridge.c`, `SGXDoKickBW`, in order:
+
+1. `hDevCookie` (DEV_NODE) — unconditional;
+2. `hCCBKernelMemInfo` (MEM_INFO) — **unconditional**, no NULL guard;
+3. `hTA3DSyncInfo` (SYNC_INFO) — guarded by `!= IMG_NULL`;
+4. `hTASyncInfo` (SYNC_INFO) — guarded;
+5. `h3DSyncInfo` (SYNC_INFO) — guarded;
+6. `ahSrcKernelSyncInfo[i]` (SYNC_INFO) for each `ui32NumSrcSyncs`.
+
+The distinct failure order (a null first, then an unallocated slot, then — in
+session 90 — a wrong-type slot) matches different fields failing on different
+runs more than it matches one field failing deterministically.
+
+## The ABI hypothesis: eliminated
+
+`SGX_CCB_KICK` has a `PVR_ABI_COMPAT` fork in `include4/sgxapi_km.h`:
+`SGX_MAX_SRC_SYNCS_TA` is **32** normally and **8** only when
+`PVR_ABI_COMPAT == 1.7.862890`, which moves `hTA3DSyncInfo` from +632 to +536
+and would make the KM read a MEM_INFO where the client wrote a SYNC_INFO —
+exactly session 90's `(6 != 5)`.
+
+**It is not that.**  The shipped UM's own
+`headers/usr/include/pvrsgx/include4/sgxapi_km.h`
+(`local/work/sgx-um/`, md5 `b0ac4007…`) defines `SGX_MAX_SRC_SYNCS_TA 32` and
+contains **no** `PVR_ABI_COMPAT` reference at all — it has only the 32 branch.
+The KM builds the same arm (`PVR_ABI_COMPAT` undefined).  `hCCBKernelMemInfo`
+is at **+32 on both**, so the field the KM validates first is read correctly.
+`tools/bench/gpu/khkick-offsets.py` reproduces the offsets for both arms.
+
+## The wedge that follows, and how it differs from trap 472
+
+Every run ended with `catacomb` parked in `LinuxEventObjectWait` with **no**
+user-time progress (`/proc/<pid>/stat` frozen across several seconds) and the
+`catacomb msg` IPC timing out — while the kernel log had **0**
+`HWRecoveryResetSGX`, **0** `PVR_K:(Error)` beyond the four/six lookup lines,
+and **0** DSI errors.
+
+That is not trap 472's non-converging recovery loop.  The mechanism fits
+"the kick was refused, so the fence the compositor is waiting on is never
+signalled": the GPU is healthy and the driver is not resetting, the
+compositor is simply blocked.  `reboot -f` clears it; closing Kumo was never
+needed (and was not done).
+
+## Bench
+
+Runs 2 and 3 each cost one `reboot -f` to clear the wedge.  `BOOTCTR_FCTRY`
+read `0x26`→`0x25` across them (`>= threshold 0x1e, no write`), 0 `PVR_K`/DSI
+errors on every fresh boot, desktop on the SGX540, 8 clients on dev 129.

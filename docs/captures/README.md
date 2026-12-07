@@ -297,3 +297,29 @@ Session **90** added one — the first run of Kumo against the fixed render node
 | file | what it shows |
 |---|---|
 | `kumo-render-node-2026-11-30.txt` | `WPEWebProcess` on dev 129 and **no** "Failed to extract DMA-buf attributes" (the buffer path works), but the page stays gray: a one-shot `GetHandleStructure: Handle type mismatch (6 != 5)` / `(6 != 4)` at the first composite, where 5 = `PVR_HANDLE_TYPE_MEM_INFO` and 6 = `SYNC_INFO`. |
+
+Session **91** added one — the same stack, run again, and the mismatch does not
+reproduce deterministically:
+
+| file | what it shows |
+|---|---|
+| `kumo-handle-errors-2026-12-06.txt` | Three runs of the same stack failed with **three different** `GetHandleStructure` refusals, all one-shot at the first composite: session 90's `type mismatch (6 != 5)` (ordinal 151), run 2's `Handle index out of range (4294967295)` (149, i.e. handle **0**), run 3's `Handle not allocated (index: 317)` (150, i.e. handle 318).  Ordinals read from `servicesext.h` — they agree with the message, so session 90's "coincidence of numbering" was over-cautious.  `HANDLE_TO_INDEX(0) == 0xFFFFFFFF` and `HANDLE_TO_INDEX(318) == 317` confirm the indices arithmetically.  The client logged `SGXKickSubmit: failed call to SGXDoKick (149/150)`.  Every run wedged `catacomb` in `LinuxEventObjectWait` with **0** `HWRecoveryResetSGX` / **0** extra `PVR_K` / **0** DSI errors — a blocked fence, not trap 472's recovery loop.  The `PVR_ABI_COMPAT` struct fork is **eliminated**: the shipped UM header has only the 32 arm. |
+
+Session **91** added a second, from the instrumented KM that named the field:
+
+| file | what it shows |
+|---|---|
+| `kumo-kick-field-2026-12-06.txt` | A `PVR_DPF` in `SGXDoKickBW` dumping every handle per kick, tagged with the PID.  **Control:** `catacomb`/`tabula`/`epitaph` kick cleanly and *do* carry source syncs (38 kicks, `numSrc` 1–4, 0 failures in 96 kicks).  **Result:** `WPEWebProcess` (pid 1796) fails at **`ahSrcKernelSyncInfo[0]`** with `e=149` — the kick's first *source sync*, i.e. a fence — while `hDevCookie`/`hCCBKernelMemInfo`/`hTA3DSyncInfo`/`h3DSyncInfo` all pass on the same kick.  **Consequence:** forcing WPE to `RenderTargetSHMImage` would NOT fix it, because `RenderTargetShareableBuffer::sync()` still creates/imports fences (`eglCreateSyncKHR` → a PVR sync object), which is the failing handle.  Module reverted and proven (`1b561565…`, 0 `S91KICK` lines).  **CAVEAT: its handle VALUES are `%p` hashes and worthless — see the next row.** |
+
+Session **91**, instrument 2 — the same field, with real values:
+
+| file | what it shows |
+|---|---|
+| `kumo-kick-values-2026-12-06.txt` | `%lx` instead of `%p` (the DDK formats through `vsnprintf`, so `%p` is hashed — instrument 1 printed `hCCB=9dd237b3` for all 226 kicks from 8 processes).  Real values are **small integers**: `hDev=1 hCCB=15 hTA3D=18 h3D=24`, so `HANDLE_TO_INDEX(h) = h−1` **does** hold (the earlier withdrawal of that arithmetic was the error).  The failure is **`ahSrcKernelSyncInfo[0] (h=222, e=150)`** — handle 0x222 = **546**, index 545 **inside** the table but `HANDLE_NOT_ALLOCATED`: a **stale** handle, and the next kick (`s0=200`) succeeds.  **1 failure in 556 kicks.**  New this run: `catacomb` did **not** wedge (0 threads in `LinuxEventObjectWait`, IPC responsive) — it is **`ThreadedCompositor` inside the web process** that blocks on the refused fence, which is why the desktop stayed healthy and the page is still gray. |
+
+Session **91**, instrument 3 — the handle's lifetime (`handle.c` SYNC_INFO
+alloc/free + the kick):
+
+| file | what it shows |
+|---|---|
+| `kumo-null-srcsync-2026-12-06.txt` | **The decisive result.** `WPEWebProcess` (pid 1818) submits a kick with **`ui32NumSrcSyncs = 1` and `ahSrcKernelSyncInfo[0] = 0`** — a **NULL** handle — and **no `ALLOC` in the whole log ever hands out `h=0`**.  `HANDLE_TO_INDEX(0) = 0xFFFFFFFF` ⇒ `e=149 INDEX_OUT_OF_RANGE`.  4 such kicks, 4 failures; every `nsrc=0` kick passed.  `catacomb` (pid 1553) kicks with real source syncs (`0x122`–`0x13a`, `nsrc` 1–2) and never fails, so the **KM's handle machinery is correct and the bug is userspace**.  The three observed errors (149/150/151) are the same defect with whatever value happened to be in that slot. |

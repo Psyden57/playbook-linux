@@ -1,26 +1,44 @@
-# Handoff — session 90 (absolute) → session 91
+# Handoff — session 91 (absolute) → session 92
 
 Self-contained.  **A paste-ready kickoff prompt is at the end (§6).**
 Numbering: the reports call the Linux-era sessions "session 1…N", i.e. absolute
-`N+6` — this handoff is for **absolute 91 = Linux-era 85**, written at the
-session-90 close.  See `docs/sessions/NUMBERING.md`.
+`N+6` — this handoff is for **absolute 92 = Linux-era 86**, written at the
+session-91 close.  See `docs/sessions/NUMBERING.md`.
 
-> **SESSION 90 RESULT: the pvr RENDER NODE NOW EXPORTS A BUFFER, AND KUMO WAS
-> RUN — the buffer gate passes, but the page is still gray, one layer deeper.**
-> `gbm_bo_create(GBM_BO_USE_RENDERING)` on `renderD129` returns
-> `fd_for_plane0=6, gbm_bo_get_fd=7`, **exactly 1.000×** at 1024×600
-> (2 457 600 B) and 1024×515 (2 109 440 B).  The full WebKit sequence — GBM BO →
-> `gbm_bo_get_fd_for_plane` → `eglCreateImage(EGL_LINUX_DMA_BUF_EXT)` →
-> `glEGLImageTargetTexture2DOES` → complete FBO → clear — **passes 3/3 with the
-> installed libraries**, no `LD_LIBRARY_PATH`.  Before this session every one of
-> those calls returned −1 on that node.
+> **SESSION 91 RESULT: THE BUG IS FOUND — in USERSPACE.  The web process sends a
+> NULL source-sync handle.**  Instrumenting `handle.c` (every `SYNC_INFO`
+> alloc/free) *and* the kick together gave one line pair:
 >
-> **But the page still does not paint.**  `WPEWebProcess` is on dev 129 and the
-> old `Failed to extract DMA-buf attributes` is gone, yet the first composite
-> fails with a **handle-type mismatch** — the KM is asked for a `SYNC_INFO` (6)
-> on a slot holding a `MEM_INFO` (5), once, in a 0.36 s burst.  That is
-> userspace/kernel handle accounting, not the buffer path.  §0d has the decode,
-> the one experiment and the fallbacks.
+> ```
+> S91LIFE KICK  pid=1818 nsrc=1 s0=0 s1=0 s2=0
+> S91LIFE FAILED at ahSrcKernelSyncInfo[0] (h=0 e=149)
+> ```
+>
+> `pid 1818` is `WPEWebProcess`.  The kick declares **`ui32NumSrcSyncs = 1`** and
+> sets **`ahSrcKernelSyncInfo[0] = 0`** — a NULL — and **no `ALLOC` in the whole
+> log ever produced `h=0`** (`INDEX_TO_HANDLE(i) = i+1`), so
+> `HANDLE_TO_INDEX(0) = 0xFFFFFFFF` ⇒ `e=149`.  4 such kicks, 4 failures; every
+> `nsrc=0` kick passed.
+>
+> **The KM is exonerated:** `catacomb` in the same log allocates real SYNC_INFO
+> handles and kicks with real source syncs (`0x122`–`0x13a`), never failing.  The
+> three error codes seen across sessions (149/150/151) are ONE userspace defect
+> with whatever value occupied that slot.
+>
+> **Next step needs no bench time: READ SOURCE.**  `AcceleratedSurface.cpp`'s
+> `sync()`/`willRenderFrame()`/`RenderTargetShareableBuffer` (a fence counted
+> while its `GLFence::create()`/`importFD()` failed ⇒ 0 in the slot) and
+> `SGXKickTA` in `libsrv_um` (where `ui32NumSrcSyncs` is derived).  The fix is in
+> userspace, which DECISIONS §141 explicitly permits patching.
+>
+> **A "disable dmabuf" Kumo/WPE build is still NOT the fix** — but for a
+> different reason now: the fence path is exactly what produces the bad source
+> sync, so the work belongs in that path, not in removing it.
+>
+> **The wedge victim varies** (system compositor usually, the web process's own
+> `ThreadedCompositor` once) and is always a fence wait in
+> `LinuxEventObjectWait` with 0 `HWRecoveryResetSGX` / 0 DSI errors.  `reboot -f`
+> clears it; closing Kumo is never needed.
 >
 > **The fix is in Mesa `gbm_dri`, and it is installed.**  DRM core refuses
 > `CREATE_DUMB`/`MAP_DUMB` to **any** render client with `EACCES` (measured on
@@ -150,7 +168,7 @@ not drift into this; it is a decision.**
   --dest-block 0x825 --from-bootrom --password 0000 --apply`; **start the
   flasher, then reset with `reboot -f`**.
 
-## 0d. WHERE SESSION 91 STARTS — the page is still gray, and the log says why
+## 0d. WHERE SESSION 92 STARTS — the bug is found and it is USERSPACE
 
 **The buffer gate is passed; do not re-do the Mesa/libdbm work or the unpark.**
 Verify in three commands:
@@ -162,99 +180,63 @@ eurasia_km/pvrsrvkm_omap4_sgx540_120.ko                   # 1b561565… (GEM bui
 md5sum /usr/lib/libgbm.so.1.0.0                           # 3b95d1b8… (patched)
 ```
 
-**Where it actually stands, measured.**  Kumo was run against this stack (the
-library swap itself needs no reboot — it is userspace): `WPEWebProcess` appears
-on **dev 129**, the log has **no** `Failed to extract DMA-buf attributes`, and
-GEM grows 11 → 24 objects.  So the render node's export works end to end.  **The
-page still does not paint**, and the kernel log names a *new, narrower* fault:
+**Session 91 found the bug.**  Three instruments on the closed-DDK KM.  The
+decisive one logged every `SYNC_INFO` alloc/free in `handle.c` **and** the kick
+in `SGXDoKickBW`, all with `%lx` (never `%p` — trap 475):
 
 ```
-PVR_K:(Error): GetHandleStructure: Handle type mismatch (6 != 5)
-PVR_K:(Error): PVRSRVLookupHandle: Error looking up handle (151)
-PVR_K:(Error): GetHandleStructure: Handle type mismatch (6 != 4)
+S91LIFE ALLOC pid=1818 h=215 idx=532 data=d912a580
+S91LIFE KICK  pid=1818 nsrc=1 s0=0 s1=0 s2=0
+S91LIFE FAILED at ahSrcKernelSyncInfo[0] (h=0 e=149)
 ```
 
-* Handle types (`services4/srvkm/include/handle.h`): **5 = `MEM_INFO`,
-  6 = `SYNC_INFO`**, 4 = `DEV_MEM_HEAP`.  The KM is asked to look up a
-  **`SYNC_INFO`** handle on a slot holding a **`MEM_INFO`** — a
-  userspace/kernel handle-accounting disagreement at the first submit.
-* **`(151)` is the error code, not a handle number**
-  (`PVRSRVLookupHandle: Error looking up handle (%d)`), and 151 in the *error*
-  enum is `UNABLE_TO_LOCK_PAGES` — a coincidence of numbering.  Read the
-  `GetHandleStructure` line, not the number.
-* **One-shot**: four lines in 0.36 s at t = 3323 s, then silence.  Not a storm,
-  not the trap-423 IRQ flood.
-* The **desktop is unaffected** (Kumo's clients sat on dev 129 alongside the
-  compositor's) and Kumo was alive (52 MiB, 12 threads) — a failed first
-  composite, not a crash.
-* Capture: `docs/captures/kumo-render-node-2026-11-30.txt`.
+* `pid 1818` = **`WPEWebProcess`**.  It declares **`ui32NumSrcSyncs = 1`** and
+  puts **`ahSrcKernelSyncInfo[0] = 0`** — a **NULL**.
+* **`h=0` is not producible:** `INDEX_TO_HANDLE(i) = i + 1`, and **no `ALLOC` in
+  the entire log ever returned 0**.  So `HANDLE_TO_INDEX(0) = 0xFFFFFFFF` ⇒
+  `e=149` `INDEX_OUT_OF_RANGE`.
+* **4** kicks with `nsrc=1 s0=0`; **4** failures.  Every `nsrc=0` kick passed.
+* **The KM is exonerated:** `catacomb` (pid 1553) allocates real `SYNC_INFO`
+  handles (`18/22/24/66/68/6a/6c`) and kicks with real source syncs
+  (`0x122`–`0x13a`, `nsrc` 1–2) throughout, **never failing**.
+* The three error codes seen over three sessions — 149 `INDEX_OUT_OF_RANGE`,
+  150 `NOT_ALLOCATED`, 151 `TYPE_MISMATCH` — are **one userspace defect** with
+  whatever value happened to sit in that slot.
 
-**And: closing Kumo wedges the GPU** (trap 472).  The operator swiped the window
-away and the panel froze; `dmesg` showed `HWRecoveryResetSGX: SGXInitialise
-failed (24)` looping ~1 s apart, 13+ times.  **24 =
-`PVRSRV_ERROR_DEVICE_REGISTER_FAILED`**, so the driver's own recovery path
-cannot re-initialise the SGX, and `SUPPORT_HWRECOVERY_TRACE_LIMIT` is not
-defined for omap4, so its `OSPanic()` escape is not compiled in — the loop has
-no exit.  The display was healthy (panel `On`, `bl_power` 0, **0 DSI errors**);
-`catacomb` was simply parked in `LinuxEventObjectWait` on a fence that would
-never arrive.  **`reboot -f` is the only exit.**  Treat *closing* a pvr client
-as the same hazard as killing one (trap 367): reboot between Kumo runs rather
-than closing the window.
+**THE NEXT STEP NEEDS NO BENCH TIME — READ SOURCE.**  The UM counts a source
+sync that is not a live SYNC_INFO handle.  In order:
 
-**THE ONE EXPERIMENT (session 91): does a second composite paint?**
+1. **WPE** `Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp`
+   and `AcceleratedSurface.h` — `RenderTargetShareableBuffer::sync()`,
+   `willRenderFrame()`, `createRenderingFence()`.  Leading hypothesis: a fence is
+   counted (or the array slot written) when `GLFence::createExportable()` /
+   `importFD()` **fails**, leaving 0 while the count is already incremented.
+   That also explains the intermittency — it only bites when the import fails.
+   (Tree: `/tmp` extraction or re-extract from
+   `local/work/src/wpe-src/wpewebkit-2.54.3.tar.xz`.)
+2. **`libsrv_um`** `SGXKickTA` (`0xaa3c` in the shipped binary; disassemble with
+   `local/toolchains/armv7-eabihf/bin/arm-linux-objdump`) — where
+   `ui32NumSrcSyncs` is derived and copied into the kick.
+3. Only then pick the patch site.  **Patching the 1.17 pvrports userspace is
+   allowed** (DECISIONS §141) and this — unlike the type-3 gate — is a genuine
+   defect, not vendor design.
 
-**Why this one.**  The mismatch is *one-shot* — four lines in 0.36 s, then
-silence, at the first composite.  If the type confusion is a per-buffer
-first-frame artefact, a second composite is free evidence; if it recurs, the
-fault is systemic and attempt 3 (`card1`) is the discriminator.
+**Two things NOT to do.**  Do not re-run the WPE `WPE_*` permutations (report 275
+§1.2–§1.4).  Do not spend a run on `WPE_DRM_DEVICE=/dev/dri/card1` — the web
+process selects the main device's *render* node, and `card1`/`renderD129` are the
+same device.
 
-**Inputs.**  The unit as it stands (patched Mesa installed, `pvrsrvkm` bound);
-`kumo` 1.10.0; one page.  **Reboot first** (the wedge from the last run is
-cleared, and closing a client wedges — trap 472):
+**The wedge.**  Whichever thread waits on the refused kick's fence parks in
+`LinuxEventObjectWait` — usually the system compositor (`catacomb`), once the web
+process's own `ThreadedCompositor`.  **0** `HWRecoveryResetSGX`, **0** additional
+`PVR_K:(Error)`, **0** DSI errors: it is a never-signalled fence, not a GPU
+fault.  **`reboot -f` clears it**, and closing Kumo is never needed.
 
-```sh
-su playbook -c '
-  export XDG_RUNTIME_DIR=/run/user/10000 WAYLAND_DISPLAY=wayland-1
-  export MESA_LOADER_DRIVER_OVERRIDE=pvr XDG_SESSION_TYPE=wayland
-  export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/10000/bus
-  export HOME=/home/playbook; cd /home/playbook
-  nohup kumo https://example.com >/tmp/kumo.log 2>&1 </dev/null &'
-```
-
-Then, **without closing Kumo**, ask for a second composite (scroll the page, or
-navigate to a second URL) and re-read:
-
-```sh
-dmesg | grep -c "Handle type mismatch"     # 4 before the second composite
-dmesg | grep "GetHandleStructure" | tail -4
-grep -c "WPEWebProcess" /sys/kernel/debug/dri/1/clients
-```
-
-**What each result means.**
-
-| result | meaning | next |
-|---|---|---|
-| count stays 4 and the page paints | the confusion is per-buffer on the *first* buffer only; the stack works | the browser is fixed — record it, then bake Mesa + libdbm into hd3 |
-| count rises with each composite | systemic: every buffer hits it | go to attempt 3 (`card1`), which changes the allocator and therefore the handle types |
-| count stays 4 and the page stays gray | the mismatch is not the only fault, or the page is not repainting for another reason | check `catacomb`'s `wchan` and whether it is compositing at all |
-
-**Do not close the Kumo window** — `reboot -f` instead (trap 472).
-
-**If the experiment does not settle it, the remaining attempts** (detail in
-`docs/sessions/session-90.md`):
-
-1. **`MESA_LOADER_DRIVER_OVERRIDE` unset vs `pvr` for the web process only** —
-   that changes which client allocates, and the handle types follow it.
-2. **One clean Kumo run with the web process on `card1`** (`WPE_DRM_DEVICE`).
-   Session 89's wedge predates the Mesa fix, so that result no longer applies.
-3. **The DDK revision / handle-ABI question** — whether the shipped `libsrv_um`
-   matches the KM's expectations for a PRIME-imported dumb buffer.  `dbm` and
-   `pvrsrvinit` are source; only `libpvr_dri_support` is a blob.
-
-**Do not** re-run the old `WPE_*` permutations (report 275 §1.2–§1.4), patch the
-DDK userspace to make the render node export (§0 headline — it is fixed in Mesa
-now), or drive `PVRDRIBufferCreate` directly from ctypes (trap 468: it hung the
-unit).
+**Instrument hygiene, learned the hard way (trap 476).**  The `handle.c`
+instrument printed on the hottest path in the driver with `ignore_loglevel` on
+the cmdline, and one boot took minutes to answer SSH with a black panel.  Gate
+such prints on a PID or a counter — an unconditional `PVR_DPF` there is not safe
+to boot with.
 
 ## 1. Bench state at the session-90 close (read on the unit)
 
@@ -476,74 +458,83 @@ node as type 3 by design.  `STATE.md` carries the numbers.
 ## 6. Paste-ready kickoff prompt
 
 ```
-PlayBook (OMAP4430 "winchester") — session 91 (absolute; Linux-era 85)
+PlayBook (OMAP4430 "winchester") — session 92 (absolute; Linux-era 86)
 
 Workspace: this repository — a git checkout.  Map: docs/README.md.
 
 READ FIRST, in this order: docs/project/SAFETY.md, STATE.md, HANDOFF.md (this
-file, especially **section 0d**: the one thing to do), ROADMAP.md item 7a,
+file, especially **section 0d**: the one measurement to make), ROADMAP.md item 7a,
 KNOWN-ISSUES.md §2 (traps) and §3, DEVELOPMENT.md §2/3/3a/4/5/7a, DECISIONS.md
-(§140 the route, §141 the permission to patch the 1.17 pvrports userspace),
-docs/reports/INDEX.md, docs/reports/275-kumo-runtime-sgx-gbm-2026-11-26.md,
-docs/sessions/session-89.md and session-90.md.
+(§140 the route, §141 the permission to patch the 1.17 pvrports userspace, §142
+the render-node fix), docs/reports/INDEX.md, docs/reports/275-*.md,
+docs/sessions/session-89.md and session-90.md, and
+docs/captures/kumo-handle-errors-2026-12-06.txt.
 
 THE BIG CHANGE — read this before doing anything:
 
- (1) THE pvr RENDER NODE NOW EXPORTS.  renderD129 gbm_bo_create(RENDERING)
-     returns fd_for_plane0=6 gbm_bo_get_fd=7, exactly 1.000x at 1024x600 and
-     1024x515, and the full WebKit surface chain (gbm_bo_get_fd_for_plane ->
-     eglCreateImage(DMA_BUF) -> glEGLImageTargetTexture2DOES -> FBO -> clear)
-     passes 3/3 with the INSTALLED libraries, no LD_LIBRARY_PATH.  That was the
-     browser's last driver-side gate.
+ (1) THE BUG IS FOUND, AND IT IS USERSPACE.  The web process submits a kick with
+     ui32NumSrcSyncs = 1 and ahSrcKernelSyncInfo[0] = 0 -- a NULL -- and no ALLOC
+     ever produced h=0 (INDEX_TO_HANDLE(i)=i+1), so HANDLE_TO_INDEX(0) =
+     0xFFFFFFFF and the KM returns e=149 INDEX_OUT_OF_RANGE.  Proven by
+     instrumenting handle.c (SYNC_INFO alloc/free) AND the kick together.  The
+     KM is exonerated: catacomb allocates real SYNC_INFO handles and kicks with
+     real source syncs (0x122-0x13a) and never fails.
 
- (2) THE FIX IS IN MESA gbm_dri, AND IT IS INSTALLED.  DRM core refuses
-     CREATE_DUMB/MAP_DUMB to ANY render client with EACCES (measured on
-     renderD128/omapdrm too -- not a driver defect), so gbm_dri opens the
-     matching primary node once, allocates the dumb buffer through it, skips
-     map_dumb on that path, and PRIME-exports via the fd that owns it.
-     mesa-pvr-dri-classic 21.3.9-r1 was replaced on the unit from the session-90
-     build: libgbm.so.1.0.0 3b95d1b8..., libEGL_amber.so.0.0.0 a041c092....
-     NOTE: libgbm and libEGL_amber are a struct-ABI PAIR -- install the APK,
-     never one file alone (one without the other segfaults in eglInitialize).
+ (2) THE STRUCT-ABI FORK IS ELIMINATED.  SGX_CCB_KICK's PVR_ABI_COMPAT fork
+     (SGX_MAX_SRC_SYNCS_TA 32 vs 8) would move hTA3DSyncInfo by 96 bytes -- but
+     the shipped UM header has only the 32 arm and references PVR_ABI_COMPAT
+     zero times.  hDevCookie/hCCB/hTA3D/h3D all validate on the failing kick.
 
- (3) THE DDK USERSPACE IS NOT THE LEVER -- do not patch it for this.
-     PVRDRIGetDeviceTypeFromFd returns 3 for a pvr render node
-     (strcmp(name,"pvr")==0 => 3, else 2) and the type-3 branch deliberately
-     skips dbm_device_create.  Session 90 patched that moveq to 2: it fixed
-     nothing and BROKE card1 (segfault at glEGLImageTargetTexture2DOES).
-     libdbm itself got three real fixes and is worth keeping (it accepts "pvr",
-     asks 32bpp, and uses get_primary_fd in cpu_access_prepare) but those alone
-     do not make the render node export.
+ (3) NEVER PRINT A HANDLE WITH %p.  The kernel hashes %p and the DDK formats
+     through vsnprintf, so instrument 1's values were all hashes.  Use %lx with
+     an (unsigned long)(IMG_UINTPTR_T) cast.  Trap 475.
 
-THE ONE THING TO DO (HANDOFF 0d): KUMO WAS ALREADY RUN -- the buffer gate passes
-(WPEWebProcess on dev 129, no "Failed to extract DMA-buf attributes") and the
-page is still gray on a ONE-SHOT handle-type mismatch: GetHandleStructure:
-Handle type mismatch (6 != 5), i.e. a SYNC_INFO (6) looked up on a MEM_INFO (5)
-slot, 4 lines in 0.36 s then silence.
+ (4) INSTRUMENT HYGIENE.  An unconditional PVR_DPF on the handle path (with
+     ignore_loglevel on the cmdline) hung a boot for minutes.  Gate prints on a
+     PID or a counter.  Trap 476.
 
-So the experiment is: reboot, start Kumo as in 0d, and WITHOUT CLOSING IT ask
-for a second composite (scroll or a second URL), then
-  dmesg | grep -c "Handle type mismatch"     # 4 before it
-If the count stays 4 and the page paints -> fixed.  If it rises -> systemic, go
-to the card1 run.  If it stays 4 and stays gray -> the mismatch is not the only
-fault.
+ (5) THE WEDGE IS A BLOCKED FENCE, NOT TRAP 472.  The waiting thread (catacomb
+     usually, the web process's ThreadedCompositor once) parks in
+     LinuxEventObjectWait with 0 HWRecoveryResetSGX and 0 DSI errors.
+     reboot -f clears it; closing Kumo is never needed.
+
+THE NEXT STEP NEEDS NO BENCH TIME: READ SOURCE.  AcceleratedSurface.cpp's
+sync()/willRenderFrame() (a fence counted while GLFence::create()/importFD()
+failed) and SGXKickTA in libsrv_um (where ui32NumSrcSyncs is derived).  Then
+pick the patch site -- patching the 1.17 pvrports userspace is allowed
+(DECISIONS §141) and this is a real defect, not vendor design.
+
+THE NEXT STEP NEEDS NO BENCH TIME: READ SOURCE.  The web process counts a source
+sync it has no handle for.  Read AcceleratedSurface.cpp's
+sync()/willRenderFrame()/createRenderingFence() (a fence counted while
+GLFence::createExportable()/importFD() failed leaves 0 with the count already
+incremented -- this also explains the intermittency) and SGXKickTA in libsrv_um
+(where ui32NumSrcSyncs is derived).  Then pick the patch site; patching the 1.17
+pvrports userspace is allowed (DECISIONS §141) and this is a real defect.
 
 NEVER CLOSE OR KILL KUMO.  A swipe-away wedged the GPU in a non-converging
 HWRecoveryResetSGX loop (SGXInitialise fails 24, and the omap4 build has no
 recovery limit so there is no panic escape); only reboot -f clears it.
-Trap 472.
+Trap 472.  (The session-91 blocked-fence wedge also ends with reboot -f, but it
+has no HWRecoveryResetSGX loop -- check the log before assuming which one.)
 
 DO NOT: re-do the unpark, the kernel module swap, or the Mesa build; re-run the
-WPE_* env permutations (report 275 §1.2-§1.4); or drive PVRDRIBufferCreate /
-any PVRSRV entry directly from ctypes -- a guessed signature HUNG the unit and
-cost a power cycle in session 90.
+WPE_* env permutations (report 275 §1.2-§1.4); spend a run on
+WPE_DRM_DEVICE=/dev/dri/card1 (the web process selects the main device's RENDER
+node, and card1/renderD129 are the same device, so it does not change the
+allocator); or drive PVRDRIBufferCreate / any PVRSRV entry directly from ctypes
+-- a guessed signature HUNG the unit and cost a power cycle in session 90.
 
 WHERE IT STANDS: Linux 7.3.3 (Nura edge) on hd3.  region 0 0x02C1DDC2 (no
 flash), region 1 20a5edd3..., hd3 5d3eac8f at 0x4915 grown to 62.5 G.
 card1/renderD129 = the CLOSED pvrsrvkm (patched 1b561565...),
-card0/renderD128 = omapdrm.  usb0 169.254.0.1/16 UP, dropbear UP, wlan0 is DHCP
--- read it.  Panel connected/On, bl_power 0, battery Full.  Desktop on the
-SGX540; Kumo not running.
+card0/renderD128 = omapdrm.  BOOTCTR_FCTRY read 0x26 -> 0x25 during the session
+(`>= threshold 0x1e, no write`); the closing boot's dmesg ring has wrapped, so
+the value at that boot is UNREAD -- re-read `dmesg | grep pbrpmb` only on an
+unwrapped boot, and do not report a value you did not see.  usb0 169.254.0.1/16
+UP, dropbear UP, wlan0 DHCP -- read it (DOWN at the close).  Panel
+connected/On, bl_power 0, battery Full.  Desktop on the SGX540; Kumo not
+running.
 
 TRAPS THAT STILL APPLY (KNOWN-ISSUES §2): a block "verified as one file" can be
 two -- read all four load paths and the ordering (462); a vendor getter that
@@ -561,22 +552,35 @@ New in session 90: a library override must carry the name the loader looks up
 (libdbm.so.1 by SONAME, libpvr_dri_support.so as the bare dlopen name) or it is
 silently ignored; and 0x300c is EGL_BAD_PARAMETER (ctx must be EGL_NO_CONTEXT
 for EGL_LINUX_DMA_BUF_EXT), not EGL_BAD_MATCH.
+New in session 91 (trap 473): an error ordinal in a log line may simply BE the
+enum value -- decode it from the header before hedging (149/150/151 are exactly
+the three handle errors); a one-shot failure must be re-measured run to run
+before it is treated as a constant (three runs, three different handle errors);
+and a "confirming" arithmetic equality must have both sides printed (632 vs 628
+was a meaningless match).
 
 BENCH: usb0 169.254.0.1/16 (PB_LINK=usb tools/pbssh.sh; if it times out check
 the cable, the host VPN (341) and ufw (342) first).  nproc 2; panel bl_power 0,
-dpms On.  Host: L=local/kernel-tree (the CLOSED tree), local/work/mesa-pvr-src
-(Mesa 21.3.9 pvr source), local/work/nura/pmaports (the Mesa/libdbm APKBUILDs),
-local/work/src/wpe-src (WPE 2.54.3), local/open_powervr_sgx (the archive), the
-DDK 1.8 drop at /home/psyden/Pdrive/GFX_Linux_DDK-master (NOT the code we run).
+dpms On.  For a Kumo run the page must come from the HOST over usb0
+(`python3 -m http.server` bound to 169.254.0.2) -- wlan0 is DHCP and was DOWN,
+and with no default route `https://example.com` never fetches, which silently
+turns a run into a non-run (session 91 run 1).  Host: L=local/kernel-tree (the
+CLOSED tree), local/work/mesa-pvr-src (Mesa 21.3.9 pvr source),
+local/work/nura/pmaports (the Mesa/libdbm APKBUILDs), local/work/src/wpe-src
+(WPE 2.54.3), local/work/sgx-um (the shipped UM source + headers),
+local/open_powervr_sgx (the archive), the DDK 1.8 drop at
+/home/psyden/Pdrive/GFX_Linux_DDK-master (NOT the code we run).
 
 Kernel printk goes to the panel; use reboot -f; ask the operator for visual
 checks; do not screenshot; do not restart tinydm (353) or kill/close Kumo --
 reboot (367, 472).  A wedged compositor is catacomb in LinuxEventObjectWait with
 0 DSI and 0 PVR_K errors; if dmesg also shows HWRecoveryResetSGX looping with
 "SGXInitialise failed (24)", the GPU cannot re-initialise and only reboot -f
-clears it.  An agent never writes RPMB; NVRAM read-only.  Revert experiments
-and prove the revert; look up every external fact; do not call sync (300); /tmp
-is on the ext4 (354).  There is NO RAM-boot path.
+clears it -- but if dmesg shows NO HWRecoveryResetSGX (session 91's case) the
+GPU is healthy and the compositor is just blocked on an unsignalled fence;
+reboot -f is still the cure.  An agent never writes RPMB; NVRAM read-only.
+Revert experiments and prove the revert; look up every external fact; do not
+call sync (300); /tmp is on the ext4 (354).  There is NO RAM-boot path.
 
 SAFETY: read SAFETY.md first.  One variable per boot (a module change costs a
 boot; never unbind pvrsrvkm live, 383).  Flash region 0 only when only it

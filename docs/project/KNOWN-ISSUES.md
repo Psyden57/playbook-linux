@@ -5004,11 +5004,188 @@ report 121 §3/§11/§12.
           (Session 90; capture `docs/captures/kumo-render-node-2026-11-30.txt`
           is the failed-composite run, `docs/sessions/session-90.md` the wedge.)
 
-## 3. Corrections to older reports
+473. **A one-shot failure must be re-measured run to run before it is treated as
+          a constant — and an error ordinal in a log line may simply BE the enum
+          value.**  Session 90 recorded Kumo's first composite failing with
+          `GetHandleStructure: Handle type mismatch (6 != 5)` and the canonical
+          docs carried that as *the* fault.  Session 91 ran the same stack three
+          times and got **three different refusals**:
 
-These corrections are preserved deliberately. Each is newer than the text it
-contradicts, and the older reports have been corrected in place where they could
-be.
+          | run | line | ordinal |
+          |---|---|---|
+          | 90 | `Handle type mismatch (6 != 5)` | 151 |
+          | 91 #2 | `Handle index out of range (4294967295 >= 768)` | 149 |
+          | 91 #3 | `Handle not allocated (index: 317)` | 150 |
+
+          Ordinals from `services4/include/servicesext.h` are exactly
+          `PVRSRV_ERROR_HANDLE_INDEX_OUT_OF_RANGE` (149),
+          `PVRSRV_ERROR_HANDLE_NOT_ALLOCATED` (150) and
+          `PVRSRV_ERROR_HANDLE_TYPE_MISMATCH` (151) — so the `(%d)` in
+          `PVRSRVLookupHandle: Error looking up handle (%d)` **is** the enum value
+          and it agrees with the `GetHandleStructure` line beside it.  Session 90
+          hedged that `(151)` was `UNABLE_TO_LOCK_PAGES` "by coincidence"; the
+          check is to count the enum, which is one command and removes the doubt.
+
+          `HANDLE_TO_INDEX(h) = (u32)h - 1` (`services4/srvkm/common/handle.c`) is
+          correct and was only briefly doubted: with instrument 2's **real**
+          values the handles are small integers (`hDev=1 hCCB=15 hTA3D=18
+          h3D=24`), i.e. `INDEX_TO_HANDLE(i) = i + 1`.  An intermediate draft
+          withdrew this arithmetic because "the working desktop passes
+          `hCCB=9dd237b3`" — but that number was a `%p` **hash**, not a handle
+          (trap 475).  Three runs giving seemingly different indices was the
+          same field with different values across runs, not three bugs.
+
+          **Session 91 then named the field, and instrument 2 named the value**
+          (see traps 474/475): `WPEWebProcess` fails at
+          `ahSrcKernelSyncInfo[0]` with `h=0x222` (546) and `e=150`
+          (`HANDLE_NOT_ALLOCATED`) — an index **inside** the table with an
+          unallocated slot, i.e. a handle **released before the kick** — while
+          `hCCB` (`15`) and the TA3D/3D syncs pass on the same kick.  So the
+          struct-layout fork is doubly dead.
+
+          **A second lesson in the same session, and it is the trap-450 class:**
+          a check that "confirms" a hypothesis can be wrong arithmetic.  The
+          UM's `SGXKickTA` zeroes 632 bytes, and 632 *looked* like
+          `end-of-ahSrcKernelSyncInfo` for the 32-sync arm — it is not (that is
+          628; 632 is the *UM* struct's end, and the zeroed object is a different
+          stack buffer).  The conclusion (both sides use the 32 arm) was right
+          and was established from the **headers** — the UM ships
+          `SGX_MAX_SRC_SYNCS_TA 32` with zero `PVR_ABI_COMPAT` references — while
+          the memset "proof" was meaningless.  Print both sides of an equality
+          before citing it.  `tools/bench/gpu/khkick-offsets.py` reproduces the
+          offsets and states which evidence is load-bearing.  (Session 91;
+          captures `docs/captures/kumo-handle-errors-2026-12-06.txt` and
+          `kumo-kick-values-2026-12-06.txt`.)
+
+474. **An instrument that dumps the input is worth more than one that dumps the
+          error — and the answer can invalidate the fix you were about to
+          build.**  Session 91 put one `PVR_DPF` in `SGXDoKickBW` dumping every
+          handle per kick (PID-tagged) plus one tagged line per failure return,
+          and in a single boot it replaced three sessions of inference:
+
+          ```
+          S91KICK pid=1796 hDev=d719ef71 hCCB=9dd237b3 hTA3D=4d4e6bd2 ... numSrc=1 src0=3a9ae069
+          S91KICK FAILED at ahSrcKernelSyncInfo[0] (h=3a9ae069, e=149)
+          ```
+
+          * **The failing field is `ahSrcKernelSyncInfo[0]`** — the kick's first
+            *source sync*, i.e. a fence dependency — and on the same kick
+            `hDevCookie`, `hCCBKernelMemInfo`, `hTA3DSyncInfo` and `h3DSyncInfo`
+            all pass.  `pid 1796` is `WPEWebProcess`.
+          * **The control is what makes it evidence:** `catacomb`, `tabula` and
+            `epitaph` all kick successfully *and carry source syncs*
+            (`catacomb` did `numSrc` 1–4; 38 kicks with ≥1 source sync, **0
+            failures in 96 kicks**).  So "the source-sync path is broken" is not
+            a general property of this stack — it is specific to the web
+            process.
+          * **It killed the planned fix.**  Forcing WPE to
+            `RenderTargetSHMImage` (which avoids GBM and the plane fd) still
+            creates and imports fences — `GLFence::create()`/`importFD()` →
+            `eglCreateSyncKHR` → a PVR sync object — and that is the field that
+            fails.  A "disable dmabuf" rebuild would have cost hours and changed
+            nothing.
+
+          **Rules.**  (a) When a validation sequence checks N things, print the
+          values *before* the checks and a name at each failure — the field name
+          is the whole answer, and it is one boot.  (b) Take the control from the
+          same code path *on the same boot* (here: the desktop's own kicks),
+          because "it fails" and "it fails only here" are different bugs.  (c)
+          Check the proposed fix against the field that actually fails before
+          building it.  (Session 91; capture
+          `docs/captures/kumo-kick-field-2026-12-06.txt`; the module was reverted
+          and the revert proven — `1b561565…`, 0 `S91KICK` lines.)
+
+475. **`%p` in a kernel printf is a HASH — never print a handle, address or id
+          with it, and never reason from one.  Two sessions of inference and one
+          wrong retraction came from this.**  Session 91 dumped `SGXDoKickBW`'s
+          handles with `%p`:
+
+          ```
+          S91KICK pid=1528 hDev=d719ef71 hCCB=9dd237b3 ...
+          S91KICK pid=1796 hDev=d719ef71 hCCB=9dd237b3 ...
+          ```
+
+          **The tell was in that output and it was ignored: `hCCB=9dd237b3` for
+          all 226 kicks from 8 different processes.**  A handle that is identical
+          across processes is not a handle.  The kernel hashes `%p`
+          (`ptr_to_id()`) unless `no_hash_pointers` is on the command line, and
+          it applies to *any* formatted pointer — here it reached the log through
+          the DDK's own `PVRSRVPrintf`, i.e. `vsnprintf()` in `VBAppend`
+          (`pvr_debug.c:290`), not through `printk` directly.  Re-run with `%lx`
+          and an `(unsigned long)(IMG_UINTPTR_T)` cast, the values were small
+          integers — `hDev=1 hCCB=15 hTA3D=18 h3D=24` — exactly the
+          `INDEX_TO_HANDLE(i) = i + 1` encoding.
+
+          **What the hashes cost:**
+          * The first instrument's *field names* were valid (they came from
+            tagged failure lines, not pointers) and still stand.
+          * Its *values* were meaningless — two "different bad handles" were two
+            hashes of two different pointers, and "the desktop submits the same
+            `hCCB` as the web process" was the hash of one `hCCB` value.
+          * **Worse, I then used a hash to retract a correct conclusion.**  I
+            withdrew `HANDLE_TO_INDEX(h) = h − 1` because "the working desktop
+            passes `hCCB=9dd237b3`, which `h − 1 < 768` cannot accept".  The
+            arithmetic was right; the evidence against it was a hash.  A
+            retraction built on bad data is as wrong as a claim built on it, and
+            it is more expensive because it closes a correct line of reasoning.
+
+          **Rules.**  (a) In kernel code print ids, handles and addresses with
+          `%lx`/`%llx` and an explicit integer cast — `%p` is for "is this the
+          same object as that one", nothing more.  (b) Before trusting a printed
+          pointer, look for the invariance tell: *the same value in two
+          processes, or two runs, is a hash, not an address.*  (c) When a
+          measurement contradicts a derivation, suspect the instrument first —
+          here `h − 1` was derived twice from source and once from a
+          small-integer run, and it should have outranked one log line.
+          (Session 91; captures `kumo-kick-field-2026-12-06.txt` (hashed,
+          superseded values) and `kumo-kick-values-2026-12-06.txt` (real).)
+
+476. **A "count says N, array says 0" kick is a USERSPACE bug — and instrumenting
+          the handle *lifetime* is what proves it, not more work on the failure
+          site.**  Kumo's web process was refused at
+          `ahSrcKernelSyncInfo[0]` for three sessions with three different error
+          codes (149 `INDEX_OUT_OF_RANGE`, 150 `NOT_ALLOCATED`, 151
+          `TYPE_MISMATCH`), which read like three bugs.  Instrumenting
+          `handle.c` (every `SYNC_INFO` alloc/free) *and* the kick together gave
+          one line pair:
+
+          ```
+          S91LIFE KICK  pid=1818 nsrc=1 s0=0 s1=0 s2=0
+          S91LIFE FAILED at ahSrcKernelSyncInfo[0] (h=0 e=149)
+          ```
+
+          The kick declares **one** source sync and puts a **NULL** in the slot,
+          and **no `ALLOC` in the entire log ever produced `h=0`**
+          (`INDEX_TO_HANDLE(i) = i + 1`).  So `HANDLE_TO_INDEX(0) = 0xFFFFFFFF`
+          and the error is arithmetic, not a type or lifetime question.  The
+          three "different" errors were the same userspace defect with whatever
+          value happened to occupy the slot.
+
+          **The control is what makes it a UM verdict rather than a KM one:**
+          `catacomb` in the same log allocates real `SYNC_INFO` handles
+          (`18/22/24/66/68/6a/6c`) and kicks with real source syncs
+          (`0x122`–`0x13a`, `nsrc` 1–2) throughout, **never failing**.  The KM
+          allocates, looks up and frees correctly.  Do not go looking for a
+          kernel lifetime bug when the input is a zero.
+
+          **Rules.**  (a) When a validation fails on an array element, print the
+          **count and the element together** — "N entries, first is 0" is a
+          categorically different bug from "N entries, first is stale".  (b)
+          Instrument the *producer* (alloc/free) as well as the *consumer* (the
+          kick); pairing them is what turned three error codes into one defect.
+          (c) A NULL in a slot whose count says it is populated points at
+          userspace and should send you to the UM source, not the driver.
+
+          **A warning learned the hard way in the same run:** the `handle.c`
+          instrument printed on the *hottest path in the driver* with
+          `ignore_loglevel` on the command line, and one boot took minutes to
+          answer SSH with a black panel.  Gate such prints on a PID or a counter;
+          an unconditional `PVR_DPF` there is not safe to boot with.  (Session 91;
+          capture `docs/captures/kumo-null-srcsync-2026-12-06.txt`; module
+          reverted to `1b561565…` and proven, 0 `S91LIFE` lines.)
+
+## 3. Corrections to older reports
+These corrections are preserved deliberately.
 
 **3.1 The reference runs FOUR DSI data lanes, not two.** The "2x link rate,
 benign, just an encoding artefact" claim in 118 §8.2 is **wrong**. Two lanes

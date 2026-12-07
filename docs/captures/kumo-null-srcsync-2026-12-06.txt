@@ -1,0 +1,106 @@
+# Kumo, lifetime instrument — the web process sends a NULL source-sync handle (`h=0`)
+
+Session 91 (absolute).  Third instrumented-KM run.  This **supersedes the value**
+in `kumo-kick-values-2026-12-06.txt` (which caught a *stale* handle, `h=0x222`):
+the same field can carry either a released handle or a **null**, and the null is
+the one that reproduces.
+
+## What was instrumented
+
+`handle.c` — every `PVRSRV_HANDLE_TYPE_SYNC_INFO` allocation and free, plus the
+kick from `SGXDoKickBW`, all `%lx` (never `%p` — trap 475):
+
+```
+S91LIFE ALLOC pid=%u h=%lx idx=%u data=%lx
+S91LIFE FREE  pid=%u h=%lx idx=%u data=%lx
+S91LIFE KICK  pid=%u nsrc=%u s0=%lx s1=%lx s2=%lx
+S91LIFE FAILED at ahSrcKernelSyncInfo[%u] (h=%lx e=%d)
+```
+
+Module `aa9db39a29e525f5e6071f6a6fd1b50f` (349,812 B), one boot, Kumo run against
+a host-served page.
+
+## The result
+
+```
+[ 78.329498] S91LIFE ALLOC pid=1818 h=215 idx=532 data=d912a580
+[ 78.330322] S91LIFE KICK  pid=1818 nsrc=0 s0=0 s1=0 s2=0
+[ 78.330627] S91LIFE KICK  pid=1818 nsrc=1 s0=0 s1=0 s2=0      <-- nsrc=1, handle 0
+[ 78.331146] S91LIFE FAILED at ahSrcKernelSyncInfo[0] (h=0 e=149)
+```
+
+* `pid 1818` = **`WPEWebProcess`**.
+* The kick declares **`ui32NumSrcSyncs = 1`** and fills
+  **`ahSrcKernelSyncInfo[0] = 0`** — a **NULL handle**.
+* **0** because nothing ever allocated it: across the whole log there is **not
+  one** `ALLOC ... h=0`, and `INDEX_TO_HANDLE(i) = i + 1`, so handle 0 is not a
+  value the allocator can produce.
+* `HANDLE_TO_INDEX(0) = 0xFFFFFFFF` ⇒ `INDEX_IS_VALID` fails ⇒
+  **`e=149` `PVRSRV_ERROR_HANDLE_INDEX_OUT_OF_RANGE`** — exactly the
+  `4294967295 >= 768` line first seen in session 91 run 2.
+* **4 kicks** carried `nsrc=1 s0=0`; **4 failures**.  Every other web-process
+  kick had `nsrc=0` and passed.
+
+## Why earlier runs looked different
+
+The same field fails three ways depending on what the UM happens to put there:
+
+| value in `ahSrcKernelSyncInfo[0]` | error | seen |
+|---|---|---|
+| `0` (never allocated) | 149 `INDEX_OUT_OF_RANGE` | this run, and run 2 (`0xFFFFFFFF` index) |
+| recycled slot, then freed | 150 `NOT_ALLOCATED` | `kumo-kick-values-2026-12-06.txt` (`h=0x222`) |
+| live slot, wrong type | 151 `TYPE_MISMATCH` | session 90 (`6 != 5`) |
+
+All three are the **same UM-side defect**: the web process puts an entry in the
+source-sync array that is not a live SYNC_INFO handle.  The variation is
+whatever was in that array slot at the time.
+
+## The control still holds
+
+`catacomb` (pid 1553) kicks with real source syncs throughout — `nsrc=1`
+(`0x122`, `0x124`, `0x126`, `0x12e`, `0x130`, `0x13a`) and `nsrc=2`
+(`0x122`+`0x124`, …) — and **never fails**.  It also allocates real SYNC_INFO
+handles (`h=18/22/24/66/68/6a/6c`, indices 23/33/35/101/103/105/107).
+
+**So the KM's handle machinery is correct**; the web process supplies a
+zero-length-but-claimed sync entry.  That is a userspace (`libsrv_um` /
+`libpvr_dri_support` / WPE `AcceleratedSurface`) ordering or initialisation
+bug, not a kernel one.
+
+## The wedge, again
+
+The panel wedged this run (`catacomb` in `LinuxEventObjectWait`), so the victim
+varies as before: sometimes the system compositor, sometimes the web process's
+`ThreadedCompositor`.  **0 `HWRecoveryResetSGX`, 0 additional DSI errors** — a
+fence that is never signalled, not a GPU fault.  `reboot -f` clears it.
+
+## The instrumented module had to go
+
+The module was reverted to `1b561565…` (working build) with `depmod -a 7.3.3`
+after the run, and the boot that followed is clean: 0 `S91LIFE` lines, 0
+`PVR_K:(Error)`, panel `connected`/`On`, 8 clients on dev 129, `catacomb`
+healthy.  **The `handle.c` instrument caused a slow/hung boot once** (the unit
+took minutes to answer SSH and the panel went black); printing on the hot
+handle path in a driver with `ignore_loglevel` on the command line is not a safe
+instrument.  Next time: gate the print on the PID of interest, or a counter, so
+it cannot flood.
+
+## What this means for the fix
+
+The bug is **not** in the KM and **not** in the buffer path.  It is that the web
+process submits `ui32NumSrcSyncs = 1` with `ahSrcKernelSyncInfo[0] = 0`.
+Candidates, cheapest first:
+
+1. **WPE's `AcceleratedSurface` / the DDK's fence plumbing building a kick with
+   a fence it failed to import** — a failed `eglCreateSyncKHR`/import leaves 0
+   in the slot but the count already incremented.  This is now the leading
+   hypothesis and it is checkable in source, with no bench time.
+2. `libsrv_um`'s `SGXKickTA` copying `ui32NumSrcSyncs` from a UM-side list that
+   contains an empty entry.
+3. The imported-fence provenance (the web process is the only client importing a
+   fence from the compositor).
+
+Either way, this is now a **userspace** question, which is why the earlier
+"patch the DDK userspace" permission (DECISIONS §141) is the relevant one — and
+unlike the type-3 gate, this one is a genuine defect rather than deliberate
+design.
