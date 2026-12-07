@@ -116,7 +116,9 @@ away and `HWRecoveryResetSGX` looped with `SGXInitialise failed (24)` =
 **Device-side files deployed in session 91 — both reverted.**  Two instrumented
 `pvrsrvkm` modules were installed for one boot each (`04d4f4ac…` and
 `aa9db39a…`) and the working build restored (`1b561565…`), `depmod -a 7.3.3`
-re-run, and the tree's `bridged_sgx_bridge.c` / `handle.c` are byte-identical to
-pristine.  The working module is kept on the unit as
+re-run.  The tree's `bridged_sgx_bridge.c` and `handle.c` are byte-identical to
+their pristine copies (`79cc8c7e…`, `677c8fe7…`) with 0 instrument strings —
+**verified by grepping the tree at wrap-up, because the first revert restored
+only the module.**  The working module is kept on the unit as
 `…pvrsrvkm_omap4_sgx540_120.ko.work-s91`.  Session 90's
 `mesa-pvr-dri-classic` replacement and its stock-`libgbm` backup remain in place.

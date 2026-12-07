@@ -221,9 +221,12 @@ in a symbol, which is why the decisive step was a kernel instrument.
 * **Two instrumented KMs, both reverted and proven:** `04d4f4ac…` (`%p`,
   worthless values) and `aa9db39a…` (`%lx` + `handle.c` lifetime, the run that
   produced the answer).  `pvrsrvkm_omap4_sgx540_120.ko` is back to
-  `1b561565…`, `depmod -a 7.3.3` re-run, `dmesg | grep -c S9` is 0, and
-  `bridged_sgx_bridge.c` / `handle.c` are byte-identical to their pristine
-  copies (`79cc8c7e…` / `677c8fe7…`).  The working module is kept on the unit as
-  `…ko.work-s91`.
+  `1b561565…` and `depmod -a 7.3.3` was re-run; the working module is kept on
+  the unit as `…ko.work-s91`; `dmesg | grep -c S9` is 0 on the closing boot.
+  **The source revert had to be done twice:** the first restore replaced only
+  the *module* and left instrument 3 in `handle.c` and
+  `bridged_sgx_bridge.c` — caught at wrap-up by grepping the tree, which I
+  should have done before reporting it clean.  Both files are now byte-identical
+  to their pristine copies (`79cc8c7e…` / `677c8fe7…`) with 0 `S9` hits.
 * **No flash, no RPMB write, no MCT/NVRAM write.**  Six `reboot -f` (wedges, the
   two instrument loads, the two reverts, one operator-initiated).
