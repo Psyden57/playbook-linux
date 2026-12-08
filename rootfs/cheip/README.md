@@ -18,6 +18,7 @@ it run on this unit.
 | `cheip.desktop` | `/usr/share/wayland-sessions/cheip.desktop` | The tinydm session entry (`/var/lib/tinydm/default-session.desktop` points at it). tinydm needs the file under `wayland-sessions/` to classify the session. |
 | `99-playbook-tty.rules` | `/etc/udev/rules.d/99-playbook-tty.rules` | `/dev/ttyN` is 0620 root:tty (group **write-only**) in devtmpfs, but Slint's console helper opens it `O_RDWR` to set `KD_GRAPHICS`. Makes it 0660 for group `tty`; `playbook` is in that group. There is no seat manager here (tinydm autologins with `setpriv`, not PAM) to grant a uaccess ACL. |
 | `cheip-runtime-dir.initd` | `/etc/init.d/cheip-runtime-dir` | Creates `/run/user/10000` before tinydm. elogind never makes it, for the same reason, and without it the shell cannot offer its Wayland socket to apps. |
+| `99-playbook-wifi.conf` | `/etc/NetworkManager/conf.d/99-playbook-wifi.conf` | Turns **`wifi.scan-rand-mac-address` OFF**. NetworkManager randomises the Wi-Fi MAC for every scan, and on this board each MAC change makes the WL1283 firmware trip its own watchdog (`wlcore: ERROR HW watchdog interrupt received!`) and reload — which is the intermittent association failure of trap 487. Measured: 2/5 associations with the default, **11/11** with it off. |
 
 ## The three settings the launcher pins
 

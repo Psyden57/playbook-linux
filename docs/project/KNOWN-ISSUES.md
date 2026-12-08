@@ -5571,49 +5571,86 @@ report 121 §3/§11/§12.
            to a *timing* rather than a comparison.  (Session 95; `pvr-gles-bench.c`
            control arm, DECISIONS §148.)
 
-487. **The PlayBook's WL1283 firmware PANICS at a fixed PC and the driver
-           reloads it — this is the real reason "Wi-Fi is a hassle", and the
-           deterministic authentication failure is what it looks like from
-           NetworkManager.**  Restoring the purged network stack (trap 483) gives
-           a working, scanning radio, and the PSK is correct — a hand-run
-           `wpa_supplicant` completes the full **4-way handshake** and reports
-           `CTRL-EVENT-CONNECTED` when it gets that far.  But association to the
-           strongest AP frequently fails first:
+487. **"Wi-Fi is a hassle" on this board was NetworkManager randomising the MAC
+           on every scan; each MAC change makes the WL1283 firmware trip its own
+           watchdog and reload.**  **FOUND AND FIXED (session 95, continued).**  The symptom
+           was an intermittent association failure: NM loops `supplicant
+           interface state: authenticating -> disconnected` in ~20 ms and retries
+           every ~10 s, ending in `failed (reason 'ssid-not-found')` **even when
+           `nmcli dev wifi list` shows that SSID at signal 97–100**, and the
+           device can wedge in `connecting (configuring)`.  The radio and the
+           credential were never at fault — a hand-run `wpa_supplicant` completes
+           the full **4-way handshake** and reports `CTRL-EVENT-CONNECTED`.
 
-           * `nmcli`/NM loops `supplicant interface state: authenticating ->
-             disconnected` within ~20 ms and retries every ~10 s, ending in
-             `state change: config -> failed (reason 'ssid-not-found')` **even
-             when `nmcli dev wifi list` shows the SSID at signal 97–100**.  The
-             supplicant's own log says `SME: Authentication timed out`.
-           * `dmesg` shows the firmware dying with **`wlcore: Hardware recovery in
-             progress. FW ver: Rev 7.3.5.0.98`**, `pc: 0xc0011d80, hint_sts:
-             0x00000000`, then `wlcore: down` / `firmware booted` — the *same PC
-             every time* (22–24 recoveries in one session), so it is a
-             deterministic firmware fault, not a random wedge.  Each recovery is
-             a full firmware reload, which is why scans are slow and the first
-             scan after boot misses nearby APs.
-           * **It is NOT the ELP or 5-sr bugs our patch already fixes**
-             (`sta_sleep_auth = WL1271_PSM_CAM` and the 4-sr/7.3.5.0.98 floor,
-             report 235) — the running firmware *is* 7.3.5.0.98, i.e. the build
-             that was chosen because it scans.  This is a distinct fault in the
-             IRQ/recovery path.
-           * **Also not RF:** 5 GHz is unusable because channels 149–153 are
-             `NO_IR` under `country=00` and there is no `regulatory.db` in
-             `/lib/firmware` — so `TeleCentro-AW-5G` is *visible-but-unusable*,
-             and only the 2.4 GHz `TeleCentro-AW` (channel 11) can associate.
+           **The chain, from the logs:**
+           * NM's default is `wifi.scan-rand-mac-address=yes`, and there was **no
+             `/etc/NetworkManager/NetworkManager.conf`** on the unit, so it
+             randomised the MAC for every scan:
+             `set-hw-addr: set MAC address to 66:B0:B9:DD:BF:8D (scanning)`.
+           * On `wl12xx` a MAC change is a firmware operation, and on this board
+             the firmware then trips **its own watchdog**:
+             `wlcore: ERROR HW watchdog interrupt received! starting recovery.`
+             followed by `Hardware recovery in progress. FW ver: Rev 7.3.5.0.98`,
+             `pc: 0xc0011d80, hint_sts: 0x00000000, count: N`, `down`,
+             `firmware booted`.  The driver then reloads the firmware, which kills
+             whatever association was in flight — and the reload is why scans feel
+             slow and the first scan after boot misses nearby APs.
+           * `pc: 0xc0011d80` is therefore **not** a random firmware crash to be
+             reverse-engineered: it is the firmware's watchdog firing because it
+             was restarted mid-operation.  Reading it as an independent bug is
+             what made session 95 record it as unexplained.
 
-           **Workaround that works, and the order matters:** leave `wlan0` in a
-           clean **`disconnected`** state before activating — `nmcli dev
-           disconnect wlan0`, wait ~4 s, then `nmcli dev wifi connect <SSID>
-           password <psk> ifname wlan0`.  Activating while the device is stuck in
-           `connecting (configuring)` always fails with `ssid-not-found`, and
-           **that state does not clear** with `con down`, `dev disconnect`, an NM
-           restart or a radio off/on — only `reboot -f` clears it.  Note this
-           against trap 481: a scan/assessment taken while the device is wedged
-           is measuring NM's state machine, not the radio.
-           **Settles with:** a firmware/IRQ fix (the `pc: 0xc0011d80` fault) —
-           it belongs to `7a-port-clean`'s Wi-Fi item, not to the GPU work.
-           (Session 95; observed from a cold boot, reproduced across a reboot.)
+           **The fix, one file (deployed and in the repo as
+           `rootfs/cheip/99-playbook-wifi.conf`):**
+           ```ini
+           [device]
+           wifi.scan-rand-mac-address=no
+           [connection]
+           wifi.cloned-mac-address=permanent
+           ```
+           **Measured on the unit, five+ association cycles per arm:** default
+           (`rand-mac-address=yes`) → **2/5 connected, 7 firmware panics**;
+           with it off → **11/11 connected, 1 panic**, and a rescan no longer
+           changes the MAC at all (`14:74:11:8F:9C:C3` before and after).  A
+           deliberate mid-flight `disconnect`→`up` wedge now **recovers without a
+           `reboot -f`** — which withdraws the session-95 note that only a reboot
+           clears that state.
+
+           **RESIDUAL — a different fault, and it must not be conflated with
+           this one: a cold boot can still take ~2 minutes to associate
+           unattended.**  Observed after the fix was deployed and the unit
+           rebooted: `wlan0` sits `disconnected` for ~60 s, then fails
+           `authenticating -> disconnected` four times (the AP does not answer —
+           `wlan0: send auth ... try 3/3` → `authentication timed out`), and only
+           then connects, after which the link is solid and `connected:full`.
+           **The ordering reverses the earlier reading, and is the point:** the
+           one remaining panic on that boot happened at **83 s, eight seconds
+           AFTER** an auth timeout at 75 s — so the firmware panic is a
+           *consequence* of a failed association, not its cause.  That is
+           consistent with the MAC fix removing the dominant failure mode and
+           leaving a rarer, separate one.  *Settle with:* the boot sequence
+           around `wlcore: firmware booted` (it boots at 14 s but is not ready to
+           authenticate until much later) — whether the firmware needs longer than
+           NetworkManager waits, or whether the first scans after boot are simply
+           too few for `TeleCentro-AW`, which is why the session-95 note "the
+           first scan misses nearby APs" still reads true.  A
+           patience/`bgscan`/supplicant-ordering fix is plausible; it is not the
+           MAC bug.
+
+           **Still true and not this bug:** **5 GHz is unusable** because channels
+           149–153 are `NO_IR` under `country=00` and there is no
+           `regulatory.db` in `/lib/firmware`, so `TeleCentro-AW-5G` is
+           visible-but-unusable; only the 2.4 GHz `TeleCentro-AW` (channel 11) can
+           associate.  And the ELP/5-sr firmware fixes (`sta_sleep_auth =
+           WL1271_PSM_CAM`, the 4-sr/7.3.5.0.98 floor, report 235) remain
+           necessary and are untouched.
+
+           **The general lesson:** before blaming a driver or firmware for an
+           intermittent radio fault, check what userspace is *asking* it to do per
+           scan.  A MAC-randomisation default that is harmless on hardware with a
+           cheap `set_mac` is a firmware restart on this one — and the resulting
+           crash looks like a hardware bug.  (Session 95 found the symptom;
+           the cause was found later in session 95.)
 
 ## 3. Corrections to older reports
 These corrections are preserved deliberately.

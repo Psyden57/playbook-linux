@@ -13,18 +13,27 @@ the system bus exists, `wlan0` reaches `connected`, DNS resolves, and
 `apk update` reaches all four mirrors.  Audio (`aplay -l` shows the WM8994),
 Bluetooth, polkit, elogind, chrony and plymouth are installed and start.
 
-**Wi-Fi works but is NOT reliable, and the cause is named (trap 487).**  The
-WL1283 firmware **panics at a fixed PC** (`wlcore: Hardware recovery ... pc:
-0xc0011d80`), and the driver reloads it — 22–24 times in a session — which is
-why scans are slow and the first scan misses nearby APs.  NetworkManager shows it
-as `authenticating -> disconnected` in ~20 ms, then `failed (reason
-'ssid-not-found')` **even when the SSID is in `nmcli dev wifi list` at signal
-97–100**.  The PSK is correct (a hand-run `wpa_supplicant` completes the 4-way
-handshake).  **5 GHz is unusable** — channels 149–153 are `NO_IR` under
-`country=00` with no `regulatory.db`.  **Workaround:** leave `wlan0` in a clean
-`disconnected` state (`nmcli dev disconnect wlan0`, wait ~4 s) then
-`nmcli dev wifi connect <SSID> password <psk> ifname wlan0`; a device stuck in
-`connecting (configuring)` does not clear without `reboot -f`.
+**Wi-Fi is now FIXED, and the cause was userspace, not the firmware (trap 487).**
+The symptom was an intermittent association failure — NM looping
+`authenticating -> disconnected` in ~20 ms and ending in
+`failed (reason 'ssid-not-found')` even with the AP listed at signal 97–100.
+The cause: **NetworkManager defaulted to `wifi.scan-rand-mac-address=yes`** and
+the unit had no `NetworkManager.conf`, so it set a **new Wi-Fi MAC for every
+scan**; on `wl12xx` a MAC change is a firmware operation, and the firmware then
+tripped **its own watchdog** (`ERROR HW watchdog interrupt received!` → the
+`pc: 0xc0011d80` recovery → firmware reload), which killed whatever association
+was in flight.  **Fixed with one config file**, deployed and tracked as
+`rootfs/cheip/99-playbook-wifi.conf` (`wifi.scan-rand-mac-address=no`,
+`wifi.cloned-mac-address=permanent`).  **Measured, five-plus cycles per arm:**
+default **2/5 connected, 7 panics**; fixed **11/11 connected, 1 panic**, and a
+rescan no longer changes the MAC.  A mid-flight `disconnect`/`up` wedge also
+**recovers without `reboot -f`** now.  **RESIDUAL, and a different fault:** a
+cold boot can still take **~2 minutes** to associate unattended (four
+`authenticating -> disconnected` attempts before one succeeds), and the single
+remaining firmware panic on such a boot happens **after** an auth timeout, so it
+is a consequence, not the cause — see trap 487.  **Still true:** 5 GHz is
+unusable — channels 149–153 are `NO_IR` under `country=00` with no
+`regulatory.db` — so only the 2.4 GHz `TeleCentro-AW` (channel 11) associates.
 
 **NEXT (96): finish `7a-port-clean` and decide the renderer on a Ganesh
 prototype.**  Brief: this file's open items and `ROADMAP` `7a-port-clean` /
@@ -79,16 +88,17 @@ had made the production series unbuildable without it.  **Still open:** move
 | **session** | **Cheip OS** via tinydm — up from a cold boot with no manual steps (`cheip-shell` holding `card0`) |
 | renderer | **`linuxkms-software`**, `SLINT_SCALE_FACTOR=1.0`, `SLINT_DRM_FLIP=1`.  **Unchanged** — step 0 says a Ganesh prototype comes first |
 | **net** | **RESTORED.**  `usb0` `169.254.0.1/16` UP, dropbear; **`wlan0` connected** at `192.168.0.232/24` on **`TeleCentro-AW`** (2.4 GHz, ch 11) with a default route and working DNS; `apk update` reaches 4 mirrors.  **Restored packages:** dbus (+`-openrc`, +`dbus-daemon-launch-helper`), NetworkManager (+wifi/cli/tui/wwan/openrc), wpa_supplicant (+openrc), iproute2\*, util-linux\* (+findmnt/flock/hexdump/lsblk/dmesg/setpriv/shadow/sfdisk/wipefs/partx/cfdisk/fstrim/logger/lscpu/mcookie), chrony, pulseaudio, pipewire, wireplumber, bluez, alsa-utils, polkit, elogind, plymouth, haveged, iio-sensor-proxy, sleep-inhibitor, routewrangler |
-| **Wi-Fi defect** | **OPEN — trap 487.**  Firmware panics at `pc: 0xc0011d80` and reloads; NM reports `authenticating -> disconnected` → `ssid-not-found` even at signal 97–100.  5 GHz unusable (`NO_IR`, `country=00`).  Workaround in trap 487 |
+| **Wi-Fi** | **FIXED — trap 487.**  The intermittent association failure was NM's `wifi.scan-rand-mac-address=yes` (no `NetworkManager.conf` existed), which set a new MAC per scan; on wl12xx that restarts the firmware, which trips its own watchdog (`pc: 0xc0011d80`) and reloads.  Fixed by `rootfs/cheip/99-playbook-wifi.conf` → `wifi.scan-rand-mac-address=no` + `cloned-mac-address=permanent`.  Measured 2/5 → **11/11** associations.  5 GHz remains unusable (`NO_IR`, `country=00`) |
 | removed | `catacomb`, `epitaph`, `tabula` (session 94; APKs in `/root/retired-s94/`).  **Not reverted** |
 | rfkill | `/etc/runlevels/default/rfkill` **deleted** — the kernel has **no `CONFIG_RFKILL`**, so no service can satisfy it and `wpa_supplicant`'s `Cannot open RFKILL control device` is expected and harmless |
 | panel | `card0-LVDS-1` connected, `1024x600`, `bl_power` 0 |
 | battery | `Full`, 100 %, **4.146 V** at the close |
 
-**Device-side changes in session 95:** package installs only (the list in the
-`net` row, plus `dbus-daemon-launch-helper` from the host cache), the
-`/etc/runlevels/default/rfkill` link removed, the NetworkManager connection
-profiles given the correct PSK and the 5 GHz profile set `autoconnect no`.
+**Device-side changes in session 95:** package installs (the list in the `net`
+row, plus `dbus-daemon-launch-helper` from the host cache); the
+`/etc/runlevels/default/rfkill` link removed; the NetworkManager connection
+profiles given the correct PSK with the 5 GHz profile set `autoconnect no`; and
+**`/etc/NetworkManager/conf.d/99-playbook-wifi.conf` added** (the Wi-Fi fix).
 **No flash, no module change, no RPMB/NVRAM/MCT write, no renderer change.**
 
 **Superseded — session-94 close, kept below as the record.**

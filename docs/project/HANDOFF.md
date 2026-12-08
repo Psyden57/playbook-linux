@@ -17,21 +17,26 @@ session-95 close.  See `docs/sessions/NUMBERING.md`.
 > were `glFinish`-timed and `glFinish` **does not wait for FBO work** on this DDK
 > — and answered: **0.133 ms/path for femtovg, 0.0126 ms/element batched**, i.e.
 > batching is the cure, and a Ganesh prototype is the next step (not a build).
-> The port is split into six patches, all 67 files assigned and **disjoint**, and
-> the production series (0001–0005) **applies and has no `pb_event` dependency**
-> on the debug patch.  Records: `docs/sessions/session-95.md`, DECISIONS §148,
-> traps 483/486/487.
+> The port is split into six patches, all 67 files assigned and **disjoint**; the
+> production series (0001–0005) **applies with no `0900`, contains no `pb_`
+> reference, and builds a zImage** from pristine 7.3.3.  Records:
+> `docs/sessions/session-95.md`, DECISIONS §148, traps 483/486/487.
 >
-> **THE UNIT IS ONLINE — but Wi-Fi association is NOT reliable, and the cause is
-> named (trap 487).**  The WL1283 firmware **panics at a fixed PC**
-> (`wlcore: Hardware recovery ... pc: 0xc0011d80`) and the driver reloads it
-> (22–24 times a session); NM shows it as `authenticating -> disconnected` in
-> ~20 ms → `ssid-not-found` **even when the SSID is listed at signal 97–100**.
-> The PSK is correct (a hand-run supplicant completes the 4-way handshake) and
-> it is **not** the ELP/5-sr bugs our patch already fixes.  **5 GHz is unusable**
-> (channels 149–153 are `NO_IR` under `country=00`, no `regulatory.db`).
-> **Read trap 487 before touching Wi-Fi** — it has the workaround, the symptoms,
-> and the state that only `reboot -f` clears.
+> **WI-FI IS FIXED — and it was userspace, not the firmware (trap 487).**  The
+> intermittent association failure (`authenticating -> disconnected` in ~20 ms →
+> `ssid-not-found` at signal 97–100) was **NetworkManager randomising the Wi-Fi
+> MAC for every scan** — its default, since the unit had no
+> `NetworkManager.conf`.  On `wl12xx` a MAC change restarts the firmware, which
+> then trips **its own watchdog** (`ERROR HW watchdog interrupt received!` →
+> `pc: 0xc0011d80` → reload); the reload killed the association.  Fixed by
+> `rootfs/cheip/99-playbook-wifi.conf` (**`wifi.scan-rand-mac-address=no`**,
+> `cloned-mac-address=permanent`), deployed: **2/5 → 11/11 associations**, and a
+> wedged activation now recovers **without** `reboot -f`.  **5 GHz remains
+> unusable** (channels 149–153 are `NO_IR` under `country=00`, no
+> `regulatory.db`), so only the 2.4 GHz AP associates.  **Residual, different
+> fault:** a cold boot still takes **~2 minutes** to associate unattended (four
+> auth attempts), and the one remaining panic comes *after* an auth timeout — so
+> it is a consequence.  Do not re-open the MAC question; see trap 487.
 
 ## 0. The job, and where it stands
 
@@ -53,7 +58,7 @@ again, and the two open engineering items are now *sharply* defined:
    `pr_debug()` tracing into `0900`, and fix the wl12xx recovery loop.
 
 Plus the two carried items: the **intermittent glyph/icon defect** (`7a-cheip-gl`,
-needs a reproducer, trap 485) and the **Wi-Fi defect** (trap 487).
+needs a reproducer, trap 485).
 
 ## 0a. What session 95 did, in the order it matters
 
@@ -131,7 +136,7 @@ without repeating that check.
 | **session** | **Cheip OS** via tinydm — up from a cold boot with no manual steps; `cheip-shell` holds `card0` as master |
 | **renderer** | **`SLINT_BACKEND=linuxkms-software`**, `SLINT_DRM_FLIP=1`, `SLINT_SCALE_FACTOR=1.0` — **30 fps**.  Unchanged; step 0 says a prototype comes first |
 | **net** | **RESTORED AND ONLINE.**  `usb0` `169.254.0.1/16` UP, dropbear; **`wlan0` connected `192.168.0.232/24` on `TeleCentro-AW`** (2.4 GHz, ch 11), default route, DNS working; `apk update` reaches **4 mirrors** (34 292 packages).  **PSK is on the NM profiles** (`TeleCentro-AW`, and `-5G` is set `autoconnect no` because it cannot work) |
-| **Wi-Fi defect** | **OPEN — trap 487.**  Firmware panic `pc: 0xc0011d80` + reload; NM `authenticating -> disconnected` → `ssid-not-found` at signal 97–100; 5 GHz `NO_IR`.  **Workaround:** `nmcli dev disconnect wlan0`, wait, then `nmcli dev wifi connect <SSID> password <psk> ifname wlan0` |
+| **Wi-Fi** | **FIXED — trap 487.**  NM was setting a new MAC per scan (`scan-rand-mac-address=yes`, no `NetworkManager.conf`); on wl12xx that restarts the firmware, which trips its own watchdog (`pc: 0xc0011d80`) and reloads, killing the association.  Fixed via `rootfs/cheip/99-playbook-wifi.conf`; 2/5 → **11/11** associations.  5 GHz remains unusable (`NO_IR`, `country=00`) |
 | audio | `aplay -l` → `card 0: WM8994 [PlayBook WM8994]`, devices 0 and 1 |
 | **removed** | `catacomb`, `epitaph`, `tabula` (session 94; APKs in `/root/retired-s94/`).  **Not reverted** |
 | panel | `card0-LVDS-1` `connected`, `1024x600`, `bl_power` 0 |
@@ -166,17 +171,22 @@ the unit" — under ~16 ms and it is worth building `device-skia`; otherwise the
 software renderer is the answer and the GL route is closed on this DDK.  **Do not
 start the `device-skia` build before that number exists.**
 
-**B. Finish `7a-port-clean`.**  Two tasks, both small and both defined:
-  1. Move `0005`'s ordinary `pr_debug()`/`printk` tracing
-     (`PBX`/`PBIRQ`/`PBREQ`/`PBSIO`/`PBM`/`PBINI` in `omap_hsmmc.c`) into
-     `0900`.  They use mainline facilities so they are not a build dependency —
-     but they are instrument and should not ship.
-  2. Fix the **wl12xx threaded-IRQ recovery loop** (trap 487).  `wlcore_irq()`
-     returns nonzero, `wl12xx_queue_recovery_work()` runs, the firmware reloads.
-     The firmware dies at `pc: 0xc0011d80`; the symbol is not in the tree, so
-     this needs either the WL1283 firmware symbols or a trace of the last command
-     before the panic.  This is a **generic driver fix** and belongs in `0003`
-     when found.
+**B. Finish `7a-port-clean`.**  The cleanup itself is **done**: `0005` is
+functional only (all PB tracing removed, `omap_hsmmc.c` +141/−5 → +26/−3) and the
+production series **is proven to build** — pristine 7.3.3 + 0001–0005, no `0900`,
+yields a zImage (7 462 920 B, against the running 7 472 136 B) and the board DTB.
+What remains is the same item seen from the other end:
+
+   1. **Boot it.**  The build proves it links, not that it runs.  Building
+      `boot/chainloader/kernel.img` from the cleaned series and flashing region 0
+      is the proof — **a flash cycle**: `SAFETY.md`, trap 353, **ask the
+      operator**, keep hd3 `5d3eac8f…` as the way back.  Note the one behaviour
+      change this cleanup made, so a difference is not mistaken for a regression:
+      `device_link_add()` is now a real statement in the `omap_hsmmc` probe path
+      (it used to be an argument inside a `pr_debug()`, so its side effect only
+      happened with debug output on).
+   2. Nothing else — the wl12xx item that used to be listed here turned out to be
+      **NetworkManager, not the driver** (trap 487), and is fixed.
 
 **C. The glyph/icon defect (`7a-cheip-gl`).**  Still needs a **deterministic
 reproducer** before any A/B (trap 485).  The lead worth trying: force a full
@@ -248,9 +258,10 @@ them.
   WHERE IT STANDS.  The unit is whole and ONLINE (session 95 restored the 215
   packages session 94's apk del purged — dbus + dbus-daemon-launch-helper,
   NetworkManager, wpa_supplicant, chrony, audio, Bluetooth, plymouth).  Cheip OS
-  is the session on the SOFTWARE renderer (30 fps).  Wi-Fi associates but is not
-  reliable: the WL1283 firmware panics at pc 0xc0011d80 and reloads — trap 487
-  has the symptoms and the workaround.  5 GHz is unusable (NO_IR, country=00).
+  is the session on the SOFTWARE renderer (30 fps).  Wi-Fi is FIXED: the
+  intermittent association failure was NetworkManager randomising the MAC per
+  scan, which restarted the WL1283 firmware (trap 487) — 2/5 -> 11/11 with
+  rootfs/cheip/99-playbook-wifi.conf.  5 GHz is unusable (NO_IR, country=00).
 
   TASK A — THE RENDERER, WITH ONE PROTOTYPE.  Session 95 re-measured the
   renderer question with a barrier that works (glFinish is NOT a barrier for FBO
@@ -265,17 +276,19 @@ them.
   --features device-skia; if not -> keep software and close 7a-cheip-renderer as
   answered.  DECISIONS 148, tools/bench/gpu/README.md.
 
-  TASK B — FINISH 7a-port-clean.  Session 95 split the 67-file patch into
-  devices/blackberry-playbook/ (six numbered patches, all disjoint, device.json,
-  README).  The production series 0001-0005 APPLIES WITH NO 0900 and contains no
-  pb_event reference — that took removing 30 pb_event lines from 0005, so DO NOT
-  regenerate 0005 from the original patch without repeating that check.  Two
-  tasks remain:
-    1. Move 0005's ordinary pr_debug()/printk tracing (PBX/PBIRQ/PBREQ/PBSIO/
-       PBM/PBINI in omap_hsmmc.c) into 0900.
-    2. Fix the wl12xx threaded-IRQ recovery loop (trap 487): wlcore_irq returns
-       nonzero -> wl12xx_queue_recovery_work -> firmware reload, dying at
-       pc 0xc0011d80.  A generic fix, so it belongs in 0003.
+  TASK B — 7a-port-clean IS CLEANED; BOOT IT TO PROVE IT.  Session 95 split the
+  67-file patch into devices/blackberry-playbook/ (six numbered patches, all
+  disjoint, device.json, README) and then made 0005 FUNCTIONAL ONLY: every PB
+  trace went, omap_hsmmc.c from +141/-5 to +26/-3.  The production series
+  0001-0005 now APPLIES WITH NO 0900, contains no pb_ reference, and BUILDS a
+  zImage (7 462 920 B vs the running 7 472 136 B) plus the board DTB from
+  pristine 7.3.3.  What it has not proven is that it BOOTS.  So: build
+  boot/chainloader/kernel.img from it and flash region 0 — a flash cycle, so
+  SAFETY.md, trap 353, ASK THE OPERATOR, hd3 5d3eac8f... as the way back.  One
+  behaviour change to expect: device_link_add() in the omap_hsmmc probe path is
+  now a real statement (it used to be an argument inside a pr_debug(), so it only
+  ran with debug on).  DO NOT regenerate 0005 from the original patch without
+  re-running the apply/no-pb_/build checks.
 
   TASK C — THE GLYPH DEFECT IS STILL INTERMITTENT (7a-cheip-gl).  Do NOT A/B it
   without a deterministic reproducer (trap 485).  Lead: force a full redraw
@@ -303,8 +316,8 @@ goes to the panel; use reboot -f and confirm a fresh uptime; ask the operator
 for visual checks; do not screenshot.  An agent never writes RPMB; NVRAM
 read-only.  Revert experiments and prove the revert; look up every external
 fact; do not call sync (300); /tmp is on the ext4 (354).  There is NO RAM-boot
-path.  Wi-Fi: read trap 487 before touching it — a stuck activation needs
-reboot -f.
+path.  Wi-Fi is fixed (trap 487); 5 GHz is still unusable, so use the 2.4 GHz
+TeleCentro-AW.
 
 SAFETY: read SAFETY.md first.  One variable per boot; never unbind pvrsrvkm live
 (383).  Flash region 0 only when only it changed; both regions in one bootrom

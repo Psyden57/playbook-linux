@@ -2,17 +2,24 @@ Subject: [PATCH] playbook-winchester: board hacks and vendor enablement
 
 NOT UPSTREAMABLE AS-IS.  Board hacks and vendor enablement: the OMAP4 DRAM
 barrier is disabled, clk32kg is force-enabled, the TWL watchdog is reloaded,
-WM8994 runtime PM is forbidden, the omap_hsmmc CMD0-spin fix and its WLAN
-power-cycle work, the DEBUG_LL ring aliases, and the closed pvrsgx DRM hooks.
-Each needs a proper fix before submission; they are separated here so they
-cannot hide inside the real patches.
+WM8994 runtime PM is forbidden, the omap_hsmmc CMD0 stray-stat fix plus a
+runtime-PM device link to its ti-sysc parent, the DEBUG_LL ring aliases, and the
+closed pvrsgx DRM hooks.  Each needs a proper fix before submission; they are
+separated here so they cannot hide inside the real patches.
 
-All pb_event() tracing has been removed (session 95), so this patch -- and the
-whole 0001-0005 series -- applies and builds WITHOUT
-0900-debug-instrumentation.patch.  The remaining pr_debug()/printk lines in
-omap_hsmmc.c (PBX/PBIRQ/PBREQ/PBSIO/PBM/PBINI) are ordinary kernel tracing: not
-a build dependency, but still instrument, and they belong in 0900 before any
-upstream submission.
+FUNCTIONAL ONLY (session 95, continued).  Every PB* trace has been removed from this patch:
+the pb_trace module parameter, pb_mmc_state(), the PBX/PBIRQ/PBREQ/PBSIO/PBM
+pr_debug()/pr_info() calls, and 30 pb_event() calls.  What remains is behaviour,
+and it has been compile-checked
+(make ARCH=arm CROSS_COMPILE=arm-linux- drivers/mmc/host/omap_hsmmc.o: no
+warnings, no errors).
+
+The tracing is recoverable from git (the version of this file at commit 74d52eb)
+if the MMC bring-up needs it again.  It is deliberately not carried into
+0900-debug-instrumentation.patch, which does not touch omap_hsmmc.c.
+
+Consequences, both checked: the 0001-0005 series applies with NO 0900, and 0900
+still applies on top for a debug build.
 
 Files:
   arch/arm/mach-omap2/io.c
@@ -192,99 +199,18 @@ Files:
  	return 0;
 --- a/drivers/mmc/host/omap_hsmmc.c
 +++ b/drivers/mmc/host/omap_hsmmc.c
-@@ -211,6 +211,55 @@
- 	u8 controller_flags;
- };
- 
-+/*
-+ * PlayBook bring-up: dump the MMC2 clock/power state.
-+ *   CM_L3INIT_HSMMC2_CLKCTRL @ 0x4a009330  (L3INIT_CM2; MODULEMODE/IDLEST/
-+ *                                           STBYST/CLKSEL per SWPU231AP)
-+ *   CM_L3INIT_CLKSTCTRL      @ 0x4a009300  (CLKTRCTRL)
-+ *   MMC2 target SYSCONFIG    @ 0x480b4010  (owned by ti-sysc: MIDLE/SIDLE)
-+ */
-+static void __iomem *pb_cm_l3init;
-+static int pb_irq_log;
-+
-+/*
-+ * PlayBook: PBREQ/PBIRQ tracing is OFF by default.  The only console on this
-+ * board is tty0 (fbcon), and printk draws synchronously, so logging every
-+ * request perturbs the I/O path it is meant to measure (report 136).  Turn it
-+ * on for a bounded diagnostic only:
-+ *   write /sys/module/omap_hsmmc/parameters/trace 1
-+ */
-+static bool pb_trace;
-+module_param_named(trace, pb_trace, bool, 0644);
-+MODULE_PARM_DESC(trace, "PlayBook: log MMC requests and IRQs (PBREQ/PBIRQ)");
-+static u64 pb_req_ns;
-+
-+static void pb_mmc_state(struct omap_hsmmc_host *host, const char *tag)
-+{
-+	void __iomem *sysc = (u8 __iomem *)host->base -
-+			     host->pdata->reg_offset + 0x10;
-+	struct clk *parent = clk_get_parent(host->fclk);
-+	u32 ctrl = 0, st = 0, cfg;
-+
-+	if (!pb_cm_l3init)
-+		pb_cm_l3init = ioremap(0x4a009000, 0x1000);
-+	if (pb_cm_l3init) {
-+		ctrl = readl(pb_cm_l3init + 0x330);
-+		st = readl(pb_cm_l3init + 0x300);
-+	}
-+	pr_debug("PBX: %s %s fck=%lu pclk=%lu mm=%u idlest=%u stby=%u sel=%u clkst=%u\n",
-+		mmc_hostname(host->mmc), tag,
-+		clk_get_rate(host->fclk),
-+		parent ? clk_get_rate(parent) : 0UL,
-+		ctrl & 3, (ctrl >> 16) & 3, (ctrl >> 18) & 1, (ctrl >> 24) & 1,
-+		st & 3);
-+
-+	/* This one is in the MMC2 target: it can hang if the target is idled. */
-+	cfg = readl(sysc);
-+	pr_debug("PBX: %s %s sysc=%08x midle=%u sidle=%u\n",
-+		mmc_hostname(host->mmc), tag, cfg,
-+		(cfg >> 4) & 3, (cfg >> 2) & 3);
-+}
-+
- static void omap_hsmmc_start_dma_transfer(struct omap_hsmmc_host *host);
- 
- static int omap_hsmmc_enable_supply(struct mmc_host *mmc)
-@@ -717,15 +766,23 @@
- 	unsigned long timeout;
- 
- 	disable_irq(host->irq);
-+	pr_debug("PBINI: %s enter\n", mmc_hostname(host->mmc));
- 
- 	OMAP_HSMMC_WRITE(host->base, IE, INT_EN_MASK);
+@@ -722,7 +722,7 @@
  	OMAP_HSMMC_WRITE(host->base, CON,
  		OMAP_HSMMC_READ(host->base, CON) | INIT_STREAM);
  	OMAP_HSMMC_WRITE(host->base, CMD, INIT_STREAM_CMD);
 -
-+	pr_debug("PBINI: %s cmd sent\n", mmc_hostname(host->mmc));
-+
-+	pr_debug("PBINI: %s first read\n", mmc_hostname(host->mmc));
-+	reg = OMAP_HSMMC_READ(host->base, STAT);
-+	pr_debug("PBINI: %s stat=%08x\n", mmc_hostname(host->mmc), reg);
-+
-+	reg &= CC_EN;
++	reg = OMAP_HSMMC_READ(host->base, STAT) & CC_EN;
  	timeout = jiffies + msecs_to_jiffies(MMC_TIMEOUT_MS);
  	while ((reg != CC_EN) && time_before(jiffies, timeout))
  		reg = OMAP_HSMMC_READ(host->base, STAT) & CC_EN;
-+	pr_debug("PBINI: %s cc=%d\n", mmc_hostname(host->mmc), reg);
+@@ -1069,8 +1069,18 @@
  
- 	OMAP_HSMMC_WRITE(host->base, CON,
- 		OMAP_HSMMC_READ(host->base, CON) & ~INIT_STREAM);
-@@ -1067,10 +1124,29 @@
- 	struct omap_hsmmc_host *host = dev_id;
- 	int status;
- 
-+	if (pb_trace && pb_irq_log < 24) {
-+		pb_irq_log++;
-+		pr_info("PBIRQ: %s enter\n", mmc_hostname(host->mmc));
-+	}
  	status = OMAP_HSMMC_READ(host->base, STAT);
-+	if (pb_trace)
-+		pr_info("PBIRQ: %s stat=%08x req=%d\n", mmc_hostname(host->mmc),
-+			status, host->req_in_progress);
  	while (status & (INT_EN_MASK | CIRQ_EN)) {
 -		if (host->req_in_progress)
 +		if (host->req_in_progress) {
@@ -297,106 +223,31 @@ Files:
 +			 * nothing acked it, and this loop spun forever on
 +			 * the same status word.
 +			 */
-+			pr_info("PBIRQ: %s stray stat=%08x\n",
-+				mmc_hostname(host->mmc), status);
 +			OMAP_HSMMC_WRITE(host->base, STAT, status);
 +		}
  
  		if (status & CIRQ_EN)
  			mmc_signal_sdio_irq(host->mmc);
-@@ -1422,6 +1498,25 @@
- 	struct omap_hsmmc_host *host = mmc_priv(mmc);
- 	int err;
+@@ -1492,8 +1502,9 @@
  
-+	if (pb_trace) {
-+		u64 now = ktime_get_ns();
-+		u64 dt = pb_req_ns ? now - pb_req_ns : 0;
-+
-+		pb_req_ns = now;
-+		if (req->data)
-+			pr_info("PBREQ: %s CMD%d arg=%08x %s blksz=%u blocks=%u bytes=%u sg=%u dt=%lluns\n",
-+				mmc_hostname(mmc), req->cmd->opcode,
-+				req->cmd->arg,
-+				(req->data->flags & MMC_DATA_WRITE) ? "W" : "R",
-+				req->data->blksz, req->data->blocks,
-+				req->data->blksz * req->data->blocks,
-+				req->data->sg_len, (unsigned long long)dt);
-+		else
-+			pr_info("PBREQ: %s CMD%d arg=%08x dt=%lluns\n",
-+				mmc_hostname(mmc), req->cmd->opcode,
-+				req->cmd->arg, (unsigned long long)dt);
-+	}
-+
- 	BUG_ON(host->req_in_progress);
- 	BUG_ON(host->dma_ch != -1);
- 	if (host->reqs_blocked)
-@@ -1453,6 +1548,9 @@
- 	struct omap_hsmmc_host *host = mmc_priv(mmc);
- 	int do_send_init_stream = 0;
- 
-+	pr_debug("PBSIO: %s enter pm=%d clk=%u bw=%d\n",
-+		mmc_hostname(mmc), ios->power_mode, ios->clock, ios->bus_width);
-+
- 	if (ios->power_mode != host->power_mode) {
- 		switch (ios->power_mode) {
- 		case MMC_POWER_OFF:
-@@ -1470,7 +1568,9 @@
- 
- 	/* FIXME: set registers based only on changes to ios */
- 
-+	pr_debug("PBSIO: %s power done\n", mmc_hostname(mmc));
- 	omap_hsmmc_set_bus_width(host);
-+	pr_debug("PBSIO: %s width done\n", mmc_hostname(mmc));
- 
- 	if (host->pdata->controller_flags & OMAP_HSMMC_SUPPORTS_DUAL_VOLT) {
- 		/* Only MMC1 can interface at 3V without some flavor
-@@ -1490,12 +1590,18 @@
- 		}
- 	}
- 
-+	pr_debug("PBSIO: %s clock\n", mmc_hostname(mmc));
  	omap_hsmmc_set_clock(host);
--
+ 
 -	if (do_send_init_stream)
-+	pr_debug("PBSIO: %s clock done\n", mmc_hostname(mmc));
-+
 +	if (do_send_init_stream) {
-+		pr_debug("PBSIO: %s init_stream\n", mmc_hostname(mmc));
  		send_init_stream(host);
-+		pr_debug("PBSIO: %s init_stream done\n", mmc_hostname(mmc));
 +	}
  
  	omap_hsmmc_set_bus_mode(host);
-+	pr_debug("PBSIO: %s done\n", mmc_hostname(mmc));
  }
- 
- static void omap_hsmmc_enable_sdio_irq(struct mmc_host *mmc, int enable)
-@@ -1769,6 +1875,8 @@
+@@ -1769,6 +1780,7 @@
  	const struct omap_mmc_of_data *data;
  	void __iomem *base;
  
-+	pr_debug("PBM: %s probe\n", dev_name(&pdev->dev));
 +
  	match = of_match_device(of_match_ptr(omap_mmc_of_match), &pdev->dev);
  	if (match) {
  		pdata = of_get_hsmmc_pdata(&pdev->dev);
-@@ -1808,6 +1916,7 @@
- 	ret = mmc_of_parse(mmc);
- 	if (ret)
- 		return ret;
-+	pr_debug("PBM: %s of_parse\n", dev_name(&pdev->dev));
- 
- 	host		= mmc_priv(mmc);
- 	host->mmc	= mmc;
-@@ -1843,6 +1952,7 @@
- 		host->fclk = NULL;
- 		return ret;
- 	}
-+	pr_debug("PBM: %s fclk\n", dev_name(&pdev->dev));
- 
- 	if (host->pdata->controller_flags & OMAP_HSMMC_BROKEN_MULTIBLOCK_READ) {
- 		dev_info(&pdev->dev, "multiblock reads disabled due to 35xx erratum 2.1.1.128; MMC read performance may suffer\n");
-@@ -1851,11 +1961,26 @@
+@@ -1851,6 +1863,16 @@
  
  	device_init_wakeup(&pdev->dev, true);
  	pm_runtime_enable(host->dev);
@@ -407,65 +258,16 @@ Files:
 +	 * belt-and-braces; without it the child resume only wakes the parent
 +	 * if the parent-child PM hierarchy is intact.)
 +	 */
-+	pr_debug("PBM: %s parent=%s link=%d\n", dev_name(&pdev->dev),
-+		pdev->dev.parent ? dev_name(pdev->dev.parent) : "none",
-+		pdev->dev.parent ? !!device_link_add(&pdev->dev, pdev->dev.parent,
-+			DL_FLAG_PM_RUNTIME | DL_FLAG_AUTOREMOVE_CONSUMER) : 0);
-+	pr_debug("PBM: %s pm_get\n", dev_name(&pdev->dev));
++	if (pdev->dev.parent)
++		device_link_add(&pdev->dev, pdev->dev.parent,
++				DL_FLAG_PM_RUNTIME | DL_FLAG_AUTOREMOVE_CONSUMER);
  	pm_runtime_get_sync(host->dev);
-+	pr_debug("PBM: %s pm_get done\n", dev_name(&pdev->dev));
-+	pb_mmc_state(host, "probe-pm");
  	pm_runtime_set_autosuspend_delay(host->dev, MMC_AUTOSUSPEND_DELAY);
  	pm_runtime_use_autosuspend(host->dev);
- 
- 	omap_hsmmc_context_save(host);
-+	pr_debug("PBM: %s ctx_save\n", dev_name(&pdev->dev));
- 
- 	host->dbclk = devm_clk_get(&pdev->dev, "mmchsdb_fck");
- 	/*
-@@ -1888,16 +2013,22 @@
- 
- 	mmc->pm_caps |= mmc_pdata(host)->pm_caps;
- 
-+	pr_debug("PBM: %s bus_power\n", dev_name(&pdev->dev));
- 	omap_hsmmc_conf_bus_power(host);
--
-+	pr_debug("PBM: %s bus_power done\n", dev_name(&pdev->dev));
-+
-+	pr_debug("PBM: %s rx dma\n", dev_name(&pdev->dev));
- 	host->rx_chan = dma_request_chan(&pdev->dev, "rx");
-+	pr_debug("PBM: %s rx dma done\n", dev_name(&pdev->dev));
- 	if (IS_ERR(host->rx_chan)) {
- 		dev_err(mmc_dev(host->mmc), "RX DMA channel request failed\n");
- 		ret = PTR_ERR(host->rx_chan);
- 		goto err_irq;
- 	}
- 
-+	pr_debug("PBM: %s tx dma\n", dev_name(&pdev->dev));
- 	host->tx_chan = dma_request_chan(&pdev->dev, "tx");
-+	pr_debug("PBM: %s tx dma done\n", dev_name(&pdev->dev));
- 	if (IS_ERR(host->tx_chan)) {
- 		dev_err(mmc_dev(host->mmc), "TX DMA channel request failed\n");
- 		ret = PTR_ERR(host->tx_chan);
-@@ -1921,9 +2052,11 @@
- 	if (ret)
- 		goto err_irq;
- 
-+	pr_debug("PBM: %s reg_get\n", dev_name(&pdev->dev));
- 	ret = omap_hsmmc_reg_get(host);
- 	if (ret)
- 		goto err_irq;
-+	pr_debug("PBM: %s reg_get done\n", dev_name(&pdev->dev));
- 
- 	if (!mmc->ocr_avail)
- 		mmc->ocr_avail = mmc_pdata(host)->ocr_mask;
-@@ -1942,7 +2075,10 @@
- 	if (!ret)
+@@ -1943,6 +1965,7 @@
  		mmc->caps |= MMC_CAP_SDIO_IRQ;
  
-+	pr_debug("PBM: %s add_host\n", dev_name(&pdev->dev));
  	ret = mmc_add_host(mmc);
-+	pr_debug("PBM: %s add_host done\n", dev_name(&pdev->dev));
 +
  	if (ret)
  		goto err_irq;

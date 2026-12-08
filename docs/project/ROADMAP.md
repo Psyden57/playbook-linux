@@ -266,6 +266,25 @@ command, the three states, the A/B),
   runlevel link was deleted** — `CONFIG_RFKILL` is not in the kernel, so that
   service can never exist.
 
+* **(7a-wifi) the cold-boot association delay — OPEN, small, and a DIFFERENT
+  fault from the one just fixed.**  Wi-Fi now associates reliably once it tries
+  properly (trap 487: NM was randomising the MAC per scan and each change
+  restarted the firmware; fixed with `rootfs/cheip/99-playbook-wifi.conf`,
+  2/5 → 11/11).  **But unattended, a cold boot still takes ~2 minutes:** `wlan0`
+  sits `disconnected` for ~60 s, fails `authenticating -> disconnected` four
+  times (the AP does not answer — `send auth ... try 3/3` →
+  `authentication timed out`), then connects and is solid.  The one remaining
+  firmware panic happens **after** an auth timeout, so it is a consequence, not
+  the cause.  **Candidate causes:** the firmware is `booted` at 14 s but not
+  ready to authenticate for far longer, so NetworkManager may be racing it; or
+  the first scans after boot genuinely miss `TeleCentro-AW` (which is why "the
+  first scan misses nearby APs" still reads true).  **Closes when** a cold boot
+  reaches `connected` unattended within a sensible time (under ~30 s), and the
+  fix is one of: a supplicant/NM start ordering change, `bgscan`/scan tuning, or
+  a firm reason the firmware needs longer.  **Do not** re-open the MAC question;
+  it is answered.  (Found at the session-95 close, after the MAC fix was proven
+  across a reboot.)
+
 * **(7a-cheip) DONE (session 94) — the desktop UI is Cheip OS and catacomb is
   removed.**  Full history, settings and traps in
   `docs/history/ROADMAP-CLOSED.md` §7a-cheip, DECISIONS §146 and
@@ -352,7 +371,7 @@ command, the three states, the A/B),
   | `0002-new-drivers` | 19 | 3567 | 0 | munin, wm8994, isl9519, cm3217, fan5702, pbmon |
   | `0003-generic-fixes` | 8 | 101 | 9 | u_ether, omap2430, twl6030-usb, omap-usb2, wl12xx, mcbsp |
   | `0004-display` | 4 | 1202 | 58 | dsi, pll, dss, tc358764 |
-  | `0005-board-hacks` | 8 | 226 | 5 | DRAM barrier, clk32kg, watchdog, runtime-PM, hsmmc, pvrsgx |
+  | `0005-board-hacks` | 8 | 111 | 3 | DRAM barrier, clk32kg, watchdog, runtime-PM, hsmmc, pvrsgx |
   | `0900-debug` | 22 | 904 | 8 | pb_event/DEBUG_LL checkpoints — **never ship** |
 
   **The brief's key requirement is met:** the production series (0001–0005)
@@ -362,16 +381,24 @@ command, the three states, the A/B),
   that only `0900` defines, so the production series **did not build** without
   the debug patch.  Those lines were tracing, not behaviour, and were removed
   (verified: every board hack's functional marker is still present).
-  **Still open before submission:** (1) move the ordinary `pr_debug()`/`printk`
-  tracing (`PBX`/`PBIRQ`/`PBREQ`/`PBSIO`/`PBM`/`PBINI`) out of `0005`'s
-  `omap_hsmmc.c` into `0900`; (2) the **wl12xx threaded-IRQ recovery loop** the
-  session-95 bench exposed (17 `wlcore/main.c:880` warnings — a nonzero IRQ
+  **Later in session 95, `0005` became functional only:** — its remaining
+  `PBX`/`PBIRQ`/`PBREQ`/`PBSIO`/`PBM`/`PBINI` tracing, the `pb_trace` parameter
+  and `pb_mmc_state()` are gone too, taking `omap_hsmmc.c` from +141/−5 to
+  +26/−3.  **And the series is proven to build:** pristine 7.3.3 + 0001–0005
+  (no `0900`) + `kernel/winchester-7.3.3.config` + the vendored pvrsgx drop
+  produces a **zImage (7 462 920 B, against the running 7 472 136 B)** and the
+  board DTB (96 507 B).  The strip also **fixed a real bug**: `device_link_add()`
+  had been an argument *inside* a multi-line `pr_debug()`, so its side effect
+  only happened with debug output enabled; it is now a statement.
+  **Still open before submission:** (1) the **wl12xx threaded-IRQ recovery loop**
+  the session-95 bench exposed (17 `wlcore/main.c:880` warnings — a nonzero IRQ
   return makes `wlcore` reload the firmware; our CAM/4-sr fixes cover the ELP and
-  5-sr-panic bugs, not this one).  **Closes when:** the production series is only
-  (a)+(b)+(c)+display, it boots, the debug patch can be dropped with no
-  capability lost, and the operator has approved a from-scratch
-  bare-7.3.3 + fresh-postmarketOS cycle (`SAFETY.md`, trap 353, hd3 `5d3eac8f…`
-  as the way back).
+  5-sr-panic bugs, not this one, trap 487); (2) a **boot of the built image** —
+  the build proves it compiles, not that it boots, and that is a flash cycle.
+  **Closes when:** the production series is only (a)+(b)+(c)+display, **it
+  boots**, the debug patch can be dropped with no capability lost, and the
+  operator has approved a from-scratch bare-7.3.3 + fresh-postmarketOS cycle
+  (`SAFETY.md`, trap 353, hd3 `5d3eac8f…` as the way back).
 
 
 * **(7a-cpu) attach the CPU supply, or confirm 1.35 V for all OPPs and settle the

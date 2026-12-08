@@ -20,14 +20,15 @@ kept unchanged; this directory is the split.
 | `kernel/0002-new-drivers.patch` | 19 | +3567/−0 | **New drivers written for this board:** `playbook-munin` (touchscreen), `playbook-wm8994` (audio card), `isl9519` (charger), `cm3217` (ambient light), `leds-fan5702` (backlight fan), `pbmon` (the panel-monitor misc device), and their Kconfig/Makefile lines. |
 | `kernel/0003-generic-fixes.patch` | 8 | +101/−9 | **Generic fixes that are submittable as they are:** `u_ether` TX alignment for musb HSDMA, the `omap2430` mailbox mutex, `phy-twl6030-usb` comparator lifetime, `phy-omap-usb2` phy refcount, the `wl12xx` CAM/firmware-floor change, and an `omap-mcbsp` stream-reconfiguration fix. |
 | `kernel/0004-display.patch` | 4 | +1202/−58 | **The display chain:** `dsi.c`, `pll.c`, `dss.c` and the `tc358764` bridge. This is the largest *real* work item — the reference-OS DSI timing/PHY register set, the TC358764 programming order and self-test, and the PLL words. |
-| `kernel/0005-board-hacks.patch` | 8 | +226/−5 | **Board hacks and vendor enablement, deliberately quarantined:** `omap4-common.c` (DRAM barrier off), `clk-twl.c` (clk32kg force-enable), `twl-core.c` (watchdog reload), `wm8994-core.c` (runtime-PM forbid), `omap_hsmmc.c` (the WLAN power-cycle work plus the CMD0-spin fix), `io.c` (the DEBUG_LL ring mapping) and the `pvrsgx` Kconfig/Makefile hooks. **None of these should go upstream as they are**; each needs a proper fix, and they are separated here so they cannot hide inside the real patches. **Its `pb_event()` tracing has been removed** (session 95), which is what makes `0900` optional — see below. |
+| `kernel/0005-board-hacks.patch` | 8 | +111/−3 | **Board hacks and vendor enablement, deliberately quarantined:** `omap4-common.c` (DRAM barrier off), `clk-twl.c` (clk32kg force-enable), `twl-core.c` (watchdog reload), `wm8994-core.c` (runtime-PM forbid), `omap_hsmmc.c` (the CMD0 stray-stat fix plus a runtime-PM device link to its ti-sysc parent), `io.c` (the DEBUG_LL ring mapping) and the `pvrsgx` Kconfig/Makefile hooks. **None of these should go upstream as they are**; each needs a proper fix, and they are separated here so they cannot hide inside the real patches. **Functional only** — all PB tracing is gone (session 95 and 96) — and **compile-checked**. |
 | `kernel/0900-debug-instrumentation.patch` | 22 | +904/−8 | **Bring-up instrumentation, debug only.** `pb_event`/`pb_state` checkpoints across `mm/`, `init/`, `kernel/async.c`, `base/power/runtime.c`, `base/dd.c`, `bus/ti-sysc.c`, `gpio-omap.c`, `mmc/core`, `irqchip/irq-gic.c`, the DEBUG_LL ring (`omap4bc.S`, `uncompress.h`) and the early-entry markers in `head.S`/`compressed/*`. **Never ship this.** |
 
-Totals: **67 files** — the same file set as the original patch, all accounted
-for.  The line total is **+7542/−84** rather than the original **+7546/−84**:
-the four missing added lines are the `pb_event()` tracing that
-`0005-board-hacks.patch` no longer carries (see below), which is a deliberate
-change, not a split error.
+Totals: **67 files, +7403/−85** — the same file set as the original patch, all
+accounted for.  Against the original **+7546/−84** the difference is the
+bring-up tracing that `0005` no longer carries: 30 `pb_event()` lines (session
+95) and the `PBX`/`PBIRQ`/`PBREQ`/`PBSIO`/`PBM`/`PBINI` `pr_debug()`/`pr_info()`
+tracing plus its `pb_trace` parameter and `pb_mmc_state()` helper (session 95, continued).
+That is a deliberate change, not a split error.
 
 ## The hard fact, and how it was resolved
 
@@ -39,25 +40,40 @@ it.**  `0005-board-hacks.patch` carried **30 lines** of `pb_event()` tracing
 therefore did **not** build, which made "the debug patch can be dropped without
 losing a capability" false.
 
-**Resolved in session 95: the 30 tracing lines were removed from `0005`.**  They
-are tracing, not behaviour — the functional content of that patch (the DRAM
-barrier, clk32kg, the watchdog reload, the runtime-PM forbid, the CMD0-spin fix,
-the DEBUG_LL aliases) is untouched.  **Verified**: the five production patches
-now apply to a pristine 7.3.3 tree with **no `0900`**, the resulting tree contains
-**no `pb_event` reference at all**, and `0900` still applies cleanly on top for a
-debug build.
+**Resolved in session 95: first the `pb_event` calls, then everything else.**  `0005` is now **functional only**: no `pb_event()`, no `pb_trace`
+module parameter, no `pb_mmc_state()`, no `PB*` `pr_debug()`/`pr_info()`.  What
+remains is behaviour.  **Verified four ways:**
 
-One consequence is visible in the diff and should not be "fixed": in
-`twl-core.c` the watchdog code keeps an empty `else { }` branch where a
-`pb_event()` used to be.  That is harmless C and preserves the original
-structure; removing the branch is cosmetic and belongs with the proper rewrite
-of that hack.
+1. the five production patches apply to a pristine 7.3.3 tree with **no `0900`**
+   and contain no `pb_` reference;
+2. the resulting `omap_hsmmc.c` **compiles with no warnings and no errors**
+   (`make ARCH=arm CROSS_COMPILE=arm-linux- drivers/mmc/host/omap_hsmmc.o`);
+3. **the whole series builds a bootable kernel** — pristine 7.3.3 + `0001`–`0005`
+   (no `0900`) + `kernel/winchester-7.3.3.config` + the vendored pvrsgx drop
+   produces `arch/arm/boot/zImage` at **7 462 920 B**, against the running
+   kernel's 7 472 136 B (a 9 KB difference — the tracing that is no longer
+   there), and `omap4-winchester.dtb` at 96 507 B with the board's own nodes
+   present;
+4. `0900` still applies cleanly on top for a debug build.
 
-**Next under `7a-port-clean`:** `0005` still carries ordinary `pr_debug()` /
-`printk` tracing (the `PBX`/`PBIRQ`/`PBREQ`/`PBSIO`/`PBM`/`PBINI` lines in
-`omap_hsmmc.c`).  Those use only mainline facilities, so they are not a build
-dependency — but they are still instrument, and they belong in `0900` before any
-upstream submission.
+(The kernel build was done out-of-tree in a scratch copy, since removed; the bench
+kernel tree was not modified, verified by md5.)
+
+**The tracing is recoverable from git** — the previous version of
+`0005-board-hacks.patch` (commit `74d52eb`) has all of it, should MMC bring-up
+ever need those `PBREQ`/`PBIRQ` dumps again.  It is deliberately *not* carried
+into `0900`: that patch does not touch `omap_hsmmc.c`, and re-adding it there
+would be a different, larger change than the brief asked for.
+
+Two consequences in the diff should not be "fixed":
+
+* in `twl-core.c` the watchdog code keeps an empty `else { }` branch where a
+  `pb_event()` used to be — harmless C, and removing it belongs with the proper
+  rewrite of that hack;
+* in `omap_hsmmc.c`'s probe path the `device_link_add()` was previously an
+  *argument inside* a `pr_debug()`, so its side effect only happened when debug
+  output was enabled.  It is now a real statement, which is what the comment
+  always claimed.  **This is a behaviour change, and a fix.**
 
 ## Applying it
 

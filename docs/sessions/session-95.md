@@ -1,4 +1,4 @@
-# Session 95 (absolute; Linux-era 89) — the system stack restored, the renderer question re-measured properly, and the port split by purpose
+# Session 95 (absolute; Linux-era 89) — the system stack restored, Wi-Fi fixed, the renderer re-measured, and the port split and cleaned
 
 > Numbering: absolute `95` (the project's chronological scheme — see
 > `NUMBERING.md`); the reports call this **Linux-era 89**
@@ -9,8 +9,8 @@
 Date: 2026-12-08.  Unit state at the end: **Linux 7.3.3** on hd3, region 0
 `0x02C1DDC2` (no flash), the closed `pvrsrvkm` (vendor stock, unchanged),
 **Cheip OS is the session** on the **software** renderer, **the system stack is
-restored and the unit is online** (`wlan0` on `TeleCentro-AW`), 0
-`PVR_K:(Error)`.
+restored and the unit is online** (`wlan0` on `TeleCentro-AW`, reliably — trap
+487 fixed), 0 `PVR_K:(Error)`.
 
 ## Goal of this session
 
@@ -88,41 +88,68 @@ host's link); `apk update` reaches all four mirrors (34 292 packages);
 `aplay -l` lists the WM8994; Bluetooth, elogind, polkit, chrony and plymouth
 start.
 
-### Wi-Fi works, but NOT reliably — and the cause is now named (trap 487)
+### Wi-Fi: FIXED — the cause was NetworkManager, not the firmware (trap 487)
 
-Once associated the link is stable, but **association itself frequently fails**,
-and this is the "Wi-Fi is a hassle" the operator described.  Characterised:
+Once associated the link is stable, but association itself frequently failed, and
+this was the "Wi-Fi is a hassle" the operator described.  **The cause turned out
+to be userspace**, and finding it changed what the symptom meant:
 
-* NM loops `supplicant interface state: authenticating -> disconnected` in ~20 ms
-  and retries every ~10 s, ending in `state change: config -> failed (reason
-  'ssid-not-found')` — **even when `nmcli dev wifi list` shows that SSID at
-  signal 97–100**.  The supplicant's own debug log says `SME: Authentication
-  timed out`.
-* `dmesg` shows the firmware dying: **`wlcore: Hardware recovery in progress.
-  FW ver: Rev 7.3.5.0.98`**, `pc: 0xc0011d80, hint_sts: 0x00000000`, then
-  `wlcore: down` / `firmware booted`.  **The same PC every time** (22–24
-  recoveries in the session), so it is a deterministic firmware fault, and every
-  recovery is a full firmware reload — which is why scans are slow and the first
-  scan after boot misses nearby APs.
-* **The PSK is correct.**  A hand-run `wpa_supplicant` against `TeleCentro-AW`
-  completed the **full 4-way handshake** and reported `CTRL-EVENT-CONNECTED`; it
-  only dropped because the test killed the process.
-* **It is not the bugs our patch already fixes.**  `sta_sleep_auth =
-  WL1271_PSM_CAM` and the 4-sr/7.3.5.0.98 firmware floor (report 235) are both in
-  the running kernel *and* the firmware is 7.3.5.0.98.  This is a distinct
-  fault in the IRQ/recovery path.
-* **5 GHz is unusable, and that is RF, not a bug:** channels 149–153 are `NO_IR`
-  under `country=00`, and there is no `regulatory.db` in `/lib/firmware`, so
-  `TeleCentro-AW-5G` is visible-but-unusable.  Only the 2.4 GHz `TeleCentro-AW`
-  (channel 11) can associate.
-* **Workaround, and the order matters:** leave `wlan0` in a clean
-  **`disconnected`** state (`nmcli dev disconnect wlan0`, wait ~4 s), then
-  `nmcli dev wifi connect <SSID> password <psk> ifname wlan0`.  Activating while
-  the device is stuck in `connecting (configuring)` always fails with
-  `ssid-not-found`, and **that state does not clear** with `con down`, `dev
-  disconnect`, an NM restart or a radio off/on — only `reboot -f` clears it.
-  The final state was reached exactly that way: `wlan0:connected:TeleCentro-AW`,
-  `192.168.0.232/24`, `connected:full`.
+* NM's default is **`wifi.scan-rand-mac-address=yes`**, and the unit had **no
+  `/etc/NetworkManager/NetworkManager.conf`**, so it set a **new Wi-Fi MAC for
+  every scan**: `set-hw-addr: set MAC address to 66:B0:B9:DD:BF:8D (scanning)`.
+* On `wl12xx` a MAC change is a firmware operation, and the firmware then trips
+  **its own watchdog** — `wlcore: ERROR HW watchdog interrupt received! starting
+  recovery.` → `Hardware recovery ... pc: 0xc0011d80` → `down` → `firmware
+  booted`.  The reload kills whichever association was in flight, and it is why
+  scans felt slow and the first scan after boot missed nearby APs.
+* So **`pc: 0xc0011d80` was a symptom, not a firmware bug to reverse-engineer.**
+  That misreading is what made the earlier part of this session record it as an
+  unexplained deterministic panic; the tell was in the log all along
+  (`set MAC address ... (scanning)` immediately preceding each recovery).
+
+**The fix is one config file**, deployed and tracked as
+`rootfs/cheip/99-playbook-wifi.conf`:
+
+```ini
+[device]
+wifi.scan-rand-mac-address=no
+[connection]
+wifi.cloned-mac-address=permanent
+```
+
+**Measured, five-plus association cycles per arm:**
+
+| arm | associations | firmware panics |
+|---|---|---|
+| default (`rand-mac-address=yes`) | **2/5** | 7 |
+| fixed | **11/11** | 1 |
+
+and a rescan no longer changes the MAC (`14:74:11:8F:9C:C3` before and after).  A
+deliberate mid-flight `disconnect`/`up` wedge now **recovers without `reboot -f`**,
+which withdraws the earlier note that only a reboot clears that state.
+
+**Two things checked and rejected as the cause**, so they are not re-tried:
+`802-11-wireless.powersave=disable` changed nothing (2/5 with powersave off, and
+5/5 later with it back at `default` and only the MAC fix in place); and the PSK
+was always correct — a hand-run `wpa_supplicant` completes the full 4-way
+handshake.
+
+**Verified across a reboot:** the fix persists (it is in `/etc`, NM is enabled at
+boot, and **no MAC change is logged at all** now).
+
+**Residual, and a different fault — do not conflate the two.**  A cold boot still
+takes **~2 minutes** to associate unattended: `wlan0` sits `disconnected` for
+~60 s, then fails `authenticating -> disconnected` four times, then connects and
+stays solid.  **The ordering reverses an earlier reading in this session:** the
+one remaining firmware panic on that boot occurred at **83 s, eight seconds after
+an auth timeout at 75 s** — so the panic is a *consequence* of a failed
+association, not its cause.  That fits the MAC fix removing the dominant failure
+mode and leaving a rarer one behind, and it is why the session-95 note "the first
+scan misses nearby APs" still reads true.
+
+**Still true and separate:** **5 GHz is unusable** — channels 149–153 are `NO_IR`
+under `country=00` and there is no `regulatory.db` in `/lib/firmware` — so only
+the 2.4 GHz `TeleCentro-AW` (channel 11) associates.
 
 ## Step 0 — the renderer question, re-measured properly (and the old numbers were wrong)
 
@@ -342,6 +369,6 @@ de-traced `0005` is the one in the tree; the regeneration path is recorded in th
 | session | **Cheip OS** via tinydm, up from a cold boot with no manual steps |
 | renderer | **`linuxkms-software`**, `SLINT_SCALE_FACTOR=1.0`, `SLINT_DRM_FLIP=1` — unchanged |
 | net | `usb0` `169.254.0.1/16` UP, dropbear; **`wlan0` connected** `192.168.0.232/24` on **`TeleCentro-AW`** (2.4 GHz, ch 11), default route, DNS working; `apk update` reaches 4 mirrors |
-| Wi-Fi defect | **open** — trap 487 (firmware panic `pc: 0xc0011d80`; 5 GHz `NO_IR`; workaround = activate from a clean `disconnected` state) |
+| Wi-Fi | **FIXED** — trap 487; NM was randomising the MAC per scan and each change made the firmware trip its own watchdog. `rootfs/cheip/99-playbook-wifi.conf`. 2/5 → 11/11 associations. 5 GHz still unusable (`NO_IR`, `country=00`) |
 | panel | `card0-LVDS-1` connected, `1024x600`, `bl_power` 0 |
 | battery | `Full`, 100 %, **4.146 V** |
