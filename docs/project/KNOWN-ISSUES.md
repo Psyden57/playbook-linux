@@ -5381,25 +5381,86 @@ report 121 §3/§11/§12.
            that was read as harmless, and `tinydm` was the only casualty checked
            (it broke loudly by refusing to start).  `apk` names every package it
            removes as it removes it — **read that list, do not skim it.**
-           **Recovery (NOT yet performed — the operator chose to defer, session 94
-           close):** the unit had no DNS (its resolver is NetworkManager's), so
-           restore offline from the host cache: push the needed `*.apk` files from
-           `local/work/nura/work/cache_apk_armv7/` and
-           `apk add --allow-untrusted /path/*.apk` — one closure at a time
-           (`dbus` + `dbus-openrc` first, then `networkmanager` +
-           `networkmanager-wifi`/`-openrc` + `wpa_supplicant` +
-           `wpa_supplicant-openrc`), then `rc-update add dbus default`,
-           `rc-update add NetworkManager default`, start them, and check
-           `nmcli dev wifi list`.  **All of those are in the host cache**
-           (verified session 94: `dbus-1.16.2-r4`, `networkmanager-1.58.1-r1` and
-           its `-wifi`/`-openrc`, `wpa_supplicant-2.11-r4`).  **`iw` is NOT
-           needed** — it was never installed and was not purged; `nmcli` talks to
-           the daemon.  Installing the `postmarketos-base-ui-*` metapackages
-           instead drags in the rest of the 215.
+           **RECOVERED IN SESSION 95 — the recipe below was executed and the
+           unit is online again.**  It needed **one package the session-94 recipe
+           did not name: `dbus-daemon-launch-helper`**, and that omission is the
+           whole story of why "dbus is running" is not enough:
+
+           * With `dbus` + `dbus-openrc` installed and `dbus` started, the system
+             bus comes up (`/run/dbus/system_bus_socket` exists) and `nmcli`
+             works — but **`wlan0` stays `unavailable`** and `nmcli dev wifi
+             list` is empty.  The log says, every 10 s,
+             `Activated service 'fi.w1.wpa_supplicant1' failed: Failed to execute
+             program fi.w1.wpa_supplicant1: No such file or directory`.
+           * That message is **not** about the binary: `/sbin/wpa_supplicant`
+             exists and runs (`/sbin` -> `usr/bin`).  D-Bus activates services
+             through `<servicehelper>/usr/libexec/dbus-daemon-launch-helper`, and
+             **that file, which is its own package `dbus-daemon-launch-helper`,
+             was purged too** (item 8/215).  Without it every D-Bus *activation*
+             fails with ENOENT, so NetworkManager can never start the supplicant
+             and never gets past `authenticating -> disconnected` (72 ms).
+           * **Install it first, before restarting NetworkManager.**
+
+           **The rest of the recipe, as executed (all verified on the unit):**
+           offline from the host cache `local/work/nura/work/cache_apk_armv7/`,
+           with the unit's repo list bypassed so apk does not try a download —
+           `printf "" > /tmp/empty.repo` then
+           `apk --repositories-file /tmp/empty.repo add --allow-untrusted
+           /tmp/apk95/<file>.apk`.  Closures in order, **20 packages / 5.5 MiB**:
+
+           1. `dbus` + `dbus-openrc` + **`dbus-daemon-launch-helper`**.
+           2. `networkmanager` + `-wifi`/`-cli`/`-tui`/`-wwan`/`-openrc`,
+              `wpa_supplicant` + `wpa_supplicant-openrc`, and their libs
+              (`libnm`, `libbpf`, `libndp`, `libnl3`, `libmm-glib`, `jansson`,
+              `newt`, `slang`, `pcsc-lite-libs`, `libelf`).
+           3. `iproute2*`, `util-linux` + `findmnt`/`flock`/`hexdump`/`lsblk`/
+              `dmesg`/`setpriv`/`shadow`/`sfdisk`/`wipefs`/`partx`/`cfdisk`/
+              `fstrim`/`logger`/`lscpu`/`mcookie` — the bench command reference
+              uses these and busybox's `ip` has no `-br`.
+
+           Then `rc-update add dbus default`, `rc-update add networkmanager
+           default`, `rc-service dbus start`, `rc-service networkmanager start`.
+           **The OpenRC service is `networkmanager`, lowercase** — `rc-service
+           NetworkManager` is "service does not exist" even though the binary and
+           the D-Bus name are `NetworkManager`.
+           **Once DNS works, the rest goes online** — `apk update` then
+           `apk add chrony chrony-openrc` (time), and the audio/Bluetooth/polkit/
+           elogind/plymouth closure.  `chrony` was purged and **left a dangling
+           `/etc/runlevels/default/chronyd`**, as did `haveged`,
+           `iio-sensor-proxy`, `sleep-inhibitor`, `routewrangler` — reinstall the
+           providers rather than deleting the links.
+
+           **`/etc/runlevels/default/rfkill` is dangling for a different reason
+           and must be deleted, not repaired:** the kernel has
+           `# CONFIG_RFKILL is not set`, so there is no `rfkill` class, no
+           `/dev/rfkill`, and no service can ever satisfy it.  This is also why
+           `wpa_supplicant` prints `rfkill: Cannot open RFKILL control device` —
+           harmless, the radio is not blocked, the interface is simply not
+           rfkill-managed.
+
+           **`iw` is NOT needed** — it was never installed and was not purged;
+           `nmcli` talks to the daemon.  Installing the `postmarketos-base-ui-*`
+           metapackages instead drags in the rest of the 215.  **The `1 error`
+           apk prints at the end of every transaction is the
+           `postmarketos-mkinitfs` trigger** — it runs `boot-deploy`, finds no
+           kernel in `/boot` (ours boots from region 0), and exits 1.  It
+           pre-dates the purge, prints with nothing to do, and is harmless; **do
+           not read it as the transaction failing.**
            **Do not** assume `apk` can reach a mirror to fix it.
            (Session 94; the mistake was made by the session, at the operator's
            direction to remove catacomb — the removal itself was right, the
-           unexamined dependency closure was the error.)
+           unexamined dependency closure was the error.  Restored session 95.)
+
+           **A Wi-Fi note that is NOT this trap, learned restoring it:** the
+           wl12xx scan is slow and the first scan after boot misses nearby APs;
+           `nmcli dev wifi rescan` then a ~10 s wait converges (33→41 APs).  The
+           5 GHz APs sit on channels 149–153, which are `NO_IR` under
+           `country=00` (no `regulatory.db` in `/lib/firmware`), so **only 2.4 GHz
+           is actually usable** and `TeleCentro-AW-5G` is visible-but-unusable.
+           The 2.4 GHz `TeleCentro-AW` associates correctly — a hand-run
+           `wpa_supplicant` completed the full 4-way handshake and reported
+           `CTRL-EVENT-CONNECTED` — so a failure to connect is NetworkManager's
+           state machine, not the driver or the key.
 
 484. **A probe that reports 100 % wrong, uniformly, is usually the probe — not
            the device.**  A first run of the GL texture-atlas probe reported all
@@ -5459,21 +5520,100 @@ report 121 §3/§11/§12.
            Cheip's FemtoVG GL path renders the UI at **3 fps using ~12 % of one
            core** (it is *waiting*, not computing) while the software renderer of
            the same scene does **30 fps at ~83 %**.  `tools/bench/gpu/pvr-gles-bench.c`
-           gives the reason: **fill rate is excellent** (20 full-screen quads,
-           12.3 Mpix of blended overdraw, in 5 ms) but **per-draw-call cost in the
-           closed DDK is ~0.16 ms** — 400 draws over a bound VBO take 63 ms, and
-           the *same geometry* in one indexed draw takes 0.1 ms.  FemtoVG emits
-           one draw per path and **two plus 2x16 uniform uploads for every
-           antialiased path** (`concave_fill` = stencil pass + cover pass), so a
-           few hundred UI elements cost ~0.3 s per frame.  The candidate fix is a
-           **batching** renderer (Skia's Ganesh), not a faster GPU — but confirm
-           the premise first (HANDOFF §4a): ROADMAP `7a-cheip-renderer`.
+           gives the reason: the cost is **per draw call and per state change**
+           in the closed DDK, and FemtoVG emits one draw per path and **two plus
+           2x16 uniform uploads for every antialiased path** (`concave_fill` =
+           stencil pass + cover pass), so a few hundred UI elements cost ~0.3 s
+           per frame.  The candidate fix is a **batching** renderer (Skia's
+           Ganesh), not a faster GPU — ROADMAP `7a-cheip-renderer`.
+           **The numbers below are the session-94 `glFinish`-timed set and are
+           SUPERSEDED (session 95) — `glFinish` is not a barrier for FBO work on
+           this DDK, so every "batched" figure here is a lower bound (trap 486).**
+           The session-95 barrier-corrected measurement over the same 400 quads
+           and the same VBO, median of 5 runs, is:
+
+           | arm | per frame | per element |
+           |---|---|---|
+           | femtovg's real `concave_fill` sequence | **427 ms** | **0.133 ms/path** |
+           | batched (one upload, one state set, one indexed draw) | **5.1 ms** | 0.012 ms |
+           | fill, 12.3 Mpix of blended overdraw | 30–40 ms | — |
+
+           `0.133 ms/path × ~2 500 paths ≈ 3 fps` reproduces session 94 from
+           first principles.  Superseded figures kept for the record: fill "5 ms",
+           400 VBO draws "63 ms" (0.16 ms/draw), one indexed draw "0.1 ms".
            **Measurement trap inside this one:** the first version of the
            benchmark reported 1.45 ms/draw because it used client-side vertex
            arrays instead of a VBO — 9x the real cost.  When benchmarking a
-           driver, replicate the *exact* API shape the real client uses.
-           Reproduced exactly at the session-94 wrap-up (63.1 ms / 0.158 ms per
-           draw), so the number is not a one-off.  (Session 94.)
+           driver, replicate the *exact* API shape the real client uses — and
+           prove the barrier (trap 486).  (Session 94; corrected session 95.)
+
+486. **`glFinish()` does not wait for FBO work on the closed PVR DDK — a
+           `glFinish`-timed benchmark of batched draws understates by orders of
+           magnitude, and always in the optimistic direction.**  Measured in
+           session 95 while re-running the renderer question: 20 full-screen
+           quads (12.3 Mpix of blended overdraw, ~30–40 ms of real work) issued
+           as **one** indexed draw and followed by `glFinish()` reported
+           **0.0 ms**.  12.3 Mpix cannot complete in zero time, so the timer saw
+           an elision.  A `glReadPixels` of a drawn pixel forces completion and
+           gives ~77 ms for the same work (the readback itself ~28 ms).
+           **Why it mattered here:** the session-94 conclusion "one indexed draw
+           = 0.1 ms" and the whole "batching gives 600×" claim rested on
+           `glFinish`, and the error pointed exactly the way that would have
+           blessed a Skia build without a prototype.  The corrected bench uses
+           `gpu_sync()` (`glFinish` + 1-pixel `glReadPixels`), **times the barrier
+           separately** (~33 ms) and runs each arm 8× inside one barrier so the
+           barrier is amortised and subtracted.
+           **The general rule:** for any timing whose result should include GPU
+           work, prove the barrier first — issue a workload whose cost you can
+           compute independently (here, the known fill rate) and check the timer
+           reports it.  If the control reports less than physics allows, the
+           barrier is wrong, not the GPU.  Trap 484 ("check the control") applied
+           to a *timing* rather than a comparison.  (Session 95; `pvr-gles-bench.c`
+           control arm, DECISIONS §148.)
+
+487. **The PlayBook's WL1283 firmware PANICS at a fixed PC and the driver
+           reloads it — this is the real reason "Wi-Fi is a hassle", and the
+           deterministic authentication failure is what it looks like from
+           NetworkManager.**  Restoring the purged network stack (trap 483) gives
+           a working, scanning radio, and the PSK is correct — a hand-run
+           `wpa_supplicant` completes the full **4-way handshake** and reports
+           `CTRL-EVENT-CONNECTED` when it gets that far.  But association to the
+           strongest AP frequently fails first:
+
+           * `nmcli`/NM loops `supplicant interface state: authenticating ->
+             disconnected` within ~20 ms and retries every ~10 s, ending in
+             `state change: config -> failed (reason 'ssid-not-found')` **even
+             when `nmcli dev wifi list` shows the SSID at signal 97–100**.  The
+             supplicant's own log says `SME: Authentication timed out`.
+           * `dmesg` shows the firmware dying with **`wlcore: Hardware recovery in
+             progress. FW ver: Rev 7.3.5.0.98`**, `pc: 0xc0011d80, hint_sts:
+             0x00000000`, then `wlcore: down` / `firmware booted` — the *same PC
+             every time* (22–24 recoveries in one session), so it is a
+             deterministic firmware fault, not a random wedge.  Each recovery is
+             a full firmware reload, which is why scans are slow and the first
+             scan after boot misses nearby APs.
+           * **It is NOT the ELP or 5-sr bugs our patch already fixes**
+             (`sta_sleep_auth = WL1271_PSM_CAM` and the 4-sr/7.3.5.0.98 floor,
+             report 235) — the running firmware *is* 7.3.5.0.98, i.e. the build
+             that was chosen because it scans.  This is a distinct fault in the
+             IRQ/recovery path.
+           * **Also not RF:** 5 GHz is unusable because channels 149–153 are
+             `NO_IR` under `country=00` and there is no `regulatory.db` in
+             `/lib/firmware` — so `TeleCentro-AW-5G` is *visible-but-unusable*,
+             and only the 2.4 GHz `TeleCentro-AW` (channel 11) can associate.
+
+           **Workaround that works, and the order matters:** leave `wlan0` in a
+           clean **`disconnected`** state before activating — `nmcli dev
+           disconnect wlan0`, wait ~4 s, then `nmcli dev wifi connect <SSID>
+           password <psk> ifname wlan0`.  Activating while the device is stuck in
+           `connecting (configuring)` always fails with `ssid-not-found`, and
+           **that state does not clear** with `con down`, `dev disconnect`, an NM
+           restart or a radio off/on — only `reboot -f` clears it.  Note this
+           against trap 481: a scan/assessment taken while the device is wedged
+           is measuring NM's state machine, not the radio.
+           **Settles with:** a firmware/IRQ fix (the `pc: 0xc0011d80` fault) —
+           it belongs to `7a-port-clean`'s Wi-Fi item, not to the GPU work.
+           (Session 95; observed from a cold boot, reproduced across a reboot.)
 
 ## 3. Corrections to older reports
 These corrections are preserved deliberately.

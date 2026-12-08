@@ -261,3 +261,79 @@ clang/libstdc++ for armv7).
 femtovg uses a VBO and a per-frame vertex upload, so the VBO form is the one that
 matches reality (0.16 ms/draw).  Compare like with like before drawing a
 conclusion from a microbenchmark.
+
+## Session 95 — the renderer decision, measured (and why glFinish lies here)
+
+The session-94 numbers above were all `glFinish`-timed.  **That is wrong on this
+DDK, and wrong in the direction that would have blessed a Skia build.**  This
+section is the corrected measurement, and it answers step 0 of
+`docs/sessions/session-95.md`: *is a batching renderer enough?*
+
+### The trap: `glFinish` does not wait for FBO work here
+
+The control arm (the same 12.3 Mpix of fill the `fill` case does in ~5–30 ms, but
+issued as **one** indexed draw) timed **0.0 ms** under `glFinish`.  12.3 Mpix of
+blending cannot complete in 0 ms, so the timing was measuring an elision.  A
+`glReadPixels` of a drawn pixel *does* force completion:
+
+| control, 12.3 Mpix in ONE indexed draw | time |
+|---|---|
+| `glDrawElements` + `glFinish` | **48.7 ms** |
+| + one `glReadPixels` (real barrier) | **77.3 ms** (the readback itself ~28 ms) |
+| the same pixels as 20 *separate* draws (`fill` case) | ~30–40 ms |
+
+So every earlier "one draw = 0.1 ms" is a **lower bound of unknown size**, not a
+measurement.  `pvr-gles-bench.c` now uses `gpu_sync()` (glFinish + a 1-pixel
+readback) and, because the readback alone costs ~33 ms, **each arm runs 8×
+inside one barrier** and the barrier is timed separately and subtracted.  The
+readback is the honest barrier; the barrier cost is reported so it can be judged.
+
+### The arms (median of 5 runs, barrier-corrected)
+
+| arm | ms / 400 elements | ms per element |
+|---|---|---|
+| **femtovg's real per-path sequence** (stencil + fill + cover: 2× `glUniform4fv(16)`, 3 texture binds, ~12 state changes, 3 draws per antialiased path) | **427 ms / frame** | **0.133** |
+| **batched** (same 400 quads, same uniforms uploaded once, one state set, **one** indexed draw) | **5.1 ms / frame** | **0.0126** |
+| fill rate, 12.3 Mpix of blended overdraw | 30–40 ms | — |
+| one `gpu_sync()` barrier (subtracted) | 33 ms | — |
+
+Runs: femtovg 0.132–0.141 ms/path (tight); batched 4.3–5.4 ms/frame.
+
+### What this decides
+
+**Batching helps about 11×, and femtovg's own number reproduces session 94's
+3 fps from first principles**: 0.133 ms/path × ~2 500 paths ≈ 333 ms/frame ≈
+3 fps.  That agreement is the reason to trust the corrected bench — two
+independent measurements of the same effect.
+
+But **the batched floor is ~5 ms/frame (≈200 fps) for 400 same-paint rects, and
+a real UI is not 400 same-paint rects.**  Split the 427 ms:
+
+* **per-path state + uniform + draw-call overhead** ≈ the 422 ms gap to batched —
+  this is what Skia removes;
+* **fill** ≈ 5 ms for 400 small quads at this size — cheap, not the problem.
+
+So the honest statement is: **the cost is per-draw/per-state, and batching is the
+right cure** — which is what a Ganesh build would do.  What this bench can *not*
+say is whether Skia's C++ CPU prep on a 2-core 1.0 GHz Cortex-A9 stays under the
+16 ms frame budget for a realistic element count; that needs a Ganesh prototype
+(a few hundred rects timed end-to-end), not this microbenchmark.
+
+**One caveat that must not be lost:** 400 elements at 0.133 ms/path is 53 ms
+*frame*, and a real Cheip screen has more paths than that.  Skia reduces the
+per-path cost but does not make the SGX fast; the target (30 fps, 33 ms/frame)
+leaves ~0 ms headroom at 400 paths if anything else is slow.  A Skia build is
+worth a **prototype measurement**, not a committed rebuild, and the glyph defect
+(`7a-cheip-gl`) is still open on the GL path regardless.
+
+### Also measured: the wl12xx firmware-recovery warnings are NOT the GPU
+
+The bench runs emit `WARNING ... wlcore/main.c:880 at
+wl12xx_queue_recovery_work` (17 times over the session).  That is the **Wi-Fi**
+driver: the threaded IRQ returns nonzero, `wlcore` decides the firmware is wedged
+and restarts it.  It is unrelated to rendering and does not affect any GPU
+number — but it is the mechanism behind "Wi-Fi is a hassle": each recovery is a
+firmware reload, which is why scans are slow and the first scan after boot
+misses APs.  Our kernel patch already sets `sta_sleep_auth = WL1271_PSM_CAM` and
+pins the 4-sr/7.3.5.0.98 firmware floor for exactly this class; these recoveries
+are a *residual* in the IRQ path, not the ELP or 5-sr bug the patch fixed.

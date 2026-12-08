@@ -1,21 +1,118 @@
 # Current state
 
-## Current state — 2026-12-08 (session 94 close: the desktop UI IS Cheip OS; software renderer; GPU measured slower)
+## Current state — 2026-12-08 (session 95: system stack restored, renderer decided by measurement, port split)
 
-**NEXT SESSION (95) = GPU rendering from the bottom up, and a clean, upstreamable
-port.**  Brief: `docs/sessions/session-95.md`.  Its two invariants: decide the
-renderer with one measurement before any Skia build, and inventory the 67-file
-kernel patch by purpose **before** rebuilding anything from scratch (the operator
-suggested bare Linux 7.3.3 + a fresh postmarketOS, which is the right goal but
-must come after that inventory).
+**The unit is whole again and online.**  Session 94's `apk del` had purged 215
+packages; session 95 **restored them offline** from
+`local/work/nura/work/cache_apk_armv7/` and then online, and the recipe's
+missing piece is now documented (trap 483): **`dbus-daemon-launch-helper`** —
+without it every D-Bus *activation* fails with ENOENT and `wlan0` never leaves
+`unavailable`, even with `wpa_supplicant` installed and running.  Verified from a
+**cold boot with no manual steps**: `nmcli -t -f RUNNING,STATE general` answers,
+the system bus exists, `wlan0` reaches `connected`, DNS resolves, and
+`apk update` reaches all four mirrors.  Audio (`aplay -l` shows the WM8994),
+Bluetooth, polkit, elogind, chrony and plymouth are installed and start.
 
-**The desktop UI is Cheip OS, installed and running as the session.**  Session 94
-did what session 93 directed: built `cheip-shell` for `armv7-unknown-linux-musleabihf`
-on the host, ran it out-of-session, installed it as the tinydm session, and
-**removed catacomb** (with `tabula` and `epitaph`, its only clients).  It draws
-through Slint's `i-slint-backend-linuxkms` — **direct DRM/KMS, no compositor** —
-so the Wayland/`wl_drm`/PRIME client path that carried every fault since session
-88 is not entered.
+**Wi-Fi works but is NOT reliable, and the cause is named (trap 487).**  The
+WL1283 firmware **panics at a fixed PC** (`wlcore: Hardware recovery ... pc:
+0xc0011d80`), and the driver reloads it — 22–24 times in a session — which is
+why scans are slow and the first scan misses nearby APs.  NetworkManager shows it
+as `authenticating -> disconnected` in ~20 ms, then `failed (reason
+'ssid-not-found')` **even when the SSID is in `nmcli dev wifi list` at signal
+97–100**.  The PSK is correct (a hand-run `wpa_supplicant` completes the 4-way
+handshake).  **5 GHz is unusable** — channels 149–153 are `NO_IR` under
+`country=00` with no `regulatory.db`.  **Workaround:** leave `wlan0` in a clean
+`disconnected` state (`nmcli dev disconnect wlan0`, wait ~4 s) then
+`nmcli dev wifi connect <SSID> password <psk> ifname wlan0`; a device stuck in
+`connecting (configuring)` does not clear without `reboot -f`.
+
+**NEXT (96): finish `7a-port-clean` and decide the renderer on a Ganesh
+prototype.**  Brief: this file's open items and `ROADMAP` `7a-port-clean` /
+`7a-cheip-renderer`.
+
+**STEP 0 ANSWERED — the GPU cost is per draw/state, so batching is the cure, and
+the desktop stays on software until a Ganesh prototype is measured (DECISIONS
+§148).**  Session 94's numbers had to be redone: **`glFinish` is not a barrier for
+FBO work on this DDK** (12.3 Mpix "finished" in 0.0 ms — trap 486), so every
+batched figure was a lower bound in the direction that would have blessed Skia
+unexamined.  With a `glReadPixels` barrier, median of 5 runs, same 400 quads and
+same VBO:
+
+| arm | per frame | per element |
+|---|---|---|
+| femtovg's real `concave_fill` sequence | **427 ms** | **0.133 ms/path** |
+| batched (one upload, one state set, one indexed draw) | **5.1 ms** | 0.012 ms |
+| fill, 12.3 Mpix of blended overdraw | 30–40 ms | — |
+
+`0.133 ms/path × ~2 500 paths ≈ 3 fps` reproduces session 94 from first
+principles.  But ~5 ms/frame is a floor for *400 same-paint rects*; a real UI has
+many paint classes and text, and Skia still pays C++ prep on a 2-core 1 GHz A9.
+**So the next step is a prototype measurement, not a build.**
+
+**STEP 1 DONE — the kernel patch is split by purpose into
+`devices/blackberry-playbook/`** (67 files, all assigned, **disjoint**), in the
+shape `local/work/cheip-os/docs/PORTING.md` defines: `0001-board-dts`
+(+1518/−7), `0002-new-drivers` (+3567/−0), `0003-generic-fixes` (+101/−9),
+`0004-display` (+1202/−58), `0005-board-hacks` (+226/−5) and
+`0900-debug-instrumentation` (+904/−8, **never ship**).  **The production series
+(0001–0005) applies to pristine 7.3.3 with no `0900`** and contains no
+`pb_event` reference, and `0900` still layers on top — that required removing 30
+lines of `pb_event()` tracing from `0005`, which only `0900` defines and which
+had made the production series unbuildable without it.  **Still open:** move
+`0005`'s ordinary `pr_debug()` tracing into `0900`; fix the wl12xx recovery loop.
+
+**Bench at the session-95 close — read on the unit after a cold boot.**
+
+| item | value |
+|---|---|
+| OS | **Linux `7.3.3` (`7.3.3 #5 SMP`, `armv7l`)**, `Nura edge`.  **No restore required** |
+| region 0 | **`0x02C1DDC2`** — image FILE, verified at the session-94 wrap-up.  **Not re-read this session** (no flash, no media write) |
+| region 1 | `20a5edd3…` — **not re-read this session** |
+| hd3 | `5d3eac8f…` at `0x4915`, 62.5 G — **not re-read this session** (no media write) |
+| `BOOTCTR_FCTRY` | **`0x31`** — read fresh at the session-95 closing boot (`pbrpmb: topup: ... = 31000000`, `>= threshold 0x1e, no write`).  It was `0x1d` earlier in the session and several `reboot -f` were spent; the image's `/init` tops up below `0x1e` |
+| CPU | `nproc` 2 |
+| GPU | `56000000.gpu` → `/sys/bus/platform/drivers/pvrsrvkm`; `card0`/`renderD128` = **omapdrm**, `card1`/`renderD129` = the closed pvr driver; **0 `PVR_K:(Error)`** through the whole session, including the five bench runs |
+| module | **vendor-stock `56eac1ba…`** (unchanged this session — no module swap).  Restore `…ko.keep-s94-gem` (`1b561565…`) before any Kumo work |
+| **GLES lib** | **PATCHED** `libGLESv2_PVR_MESA.so.1.17.4948957` = `5727eaa7…` (the guard); stock `ce00fb37…`.  Unchanged |
+| Mesa | `libgbm.so.1.0.0` `3b95d1b8…` (the session-90 patched pair).  Unchanged |
+| libdbm | `fb3b3350…` (the patched build).  Unchanged |
+| **session** | **Cheip OS** via tinydm — up from a cold boot with no manual steps (`cheip-shell` holding `card0`) |
+| renderer | **`linuxkms-software`**, `SLINT_SCALE_FACTOR=1.0`, `SLINT_DRM_FLIP=1`.  **Unchanged** — step 0 says a Ganesh prototype comes first |
+| **net** | **RESTORED.**  `usb0` `169.254.0.1/16` UP, dropbear; **`wlan0` connected** at `192.168.0.232/24` on **`TeleCentro-AW`** (2.4 GHz, ch 11) with a default route and working DNS; `apk update` reaches 4 mirrors.  **Restored packages:** dbus (+`-openrc`, +`dbus-daemon-launch-helper`), NetworkManager (+wifi/cli/tui/wwan/openrc), wpa_supplicant (+openrc), iproute2\*, util-linux\* (+findmnt/flock/hexdump/lsblk/dmesg/setpriv/shadow/sfdisk/wipefs/partx/cfdisk/fstrim/logger/lscpu/mcookie), chrony, pulseaudio, pipewire, wireplumber, bluez, alsa-utils, polkit, elogind, plymouth, haveged, iio-sensor-proxy, sleep-inhibitor, routewrangler |
+| **Wi-Fi defect** | **OPEN — trap 487.**  Firmware panics at `pc: 0xc0011d80` and reloads; NM reports `authenticating -> disconnected` → `ssid-not-found` even at signal 97–100.  5 GHz unusable (`NO_IR`, `country=00`).  Workaround in trap 487 |
+| removed | `catacomb`, `epitaph`, `tabula` (session 94; APKs in `/root/retired-s94/`).  **Not reverted** |
+| rfkill | `/etc/runlevels/default/rfkill` **deleted** — the kernel has **no `CONFIG_RFKILL`**, so no service can satisfy it and `wpa_supplicant`'s `Cannot open RFKILL control device` is expected and harmless |
+| panel | `card0-LVDS-1` connected, `1024x600`, `bl_power` 0 |
+| battery | `Full`, 100 %, **4.146 V** at the close |
+
+**Device-side changes in session 95:** package installs only (the list in the
+`net` row, plus `dbus-daemon-launch-helper` from the host cache), the
+`/etc/runlevels/default/rfkill` link removed, the NetworkManager connection
+profiles given the correct PSK and the 5 GHz profile set `autoconnect no`.
+**No flash, no module change, no RPMB/NVRAM/MCT write, no renderer change.**
+
+**Superseded — session-94 close, kept below as the record.**
+
+**Superseded — session-94 close: the desktop UI became Cheip OS; software
+renderer; GPU measured slower.**  Session 94 did what session 93 directed: built
+`cheip-shell` for `armv7-unknown-linux-musleabihf` on the host, ran it
+out-of-session, installed it as the tinydm session, and **removed catacomb**
+(with `tabula` and `epitaph`, its only clients).  It draws through Slint's
+`i-slint-backend-linuxkms` — **direct DRM/KMS, no compositor** — so the
+Wayland/`wl_drm`/PRIME client path that carried every fault since session 88 is
+not entered.  **That removal purged 215 packages** — see the `net` row above and
+trap 483; session 95 restored them.
+
+## SUPERSEDED — the session-94 close, kept as the record
+
+> **Everything below this line is the session-94 snapshot and is NO LONGER the
+> current state.**  It is kept because the device-side change list and the
+> renderer reasoning are still useful history.  Where it disagrees with the
+> session-95 table above, **the session-95 table wins** — in particular the
+> `net` row below (which says `wlan0` is DOWN and the stack is purged) was
+> **fixed in session 95** (see the `net` row above and trap 483), and the
+> renderer numbers below are the `glFinish`-timed set that trap 486/485a
+> supersedes.
 
 **Renderer: SOFTWARE — and that is a measurement, not a fallback.**  On the
 SGX540 the GL path (FemtoVG) renders this UI at **3 fps** using ~12 % of one core,

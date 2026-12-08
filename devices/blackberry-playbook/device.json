@@ -1,0 +1,29 @@
+{
+  "name": "BlackBerry PlayBook",
+  "codename": "blackberry-playbook",
+  "arch": "armv7",
+  "pmos_device": "blackberry-playbook",
+  "status": "port",
+  "maintainer": "playbook-linux",
+  "works": [
+    "display",
+    "touch",
+    "usb",
+    "battery",
+    "charging",
+    "backlight",
+    "wifi",
+    "ambient-light",
+    "rotation",
+    "audio",
+    "bluetooth",
+    "gpu"
+  ],
+  "missing": [
+    "suspend",
+    "camera",
+    "gpu-ui"
+  ],
+  "install": "emmc",
+  "notes": "TI OMAP4430 ES2.2 (winchester), dual Cortex-A9 @ 1008 MHz, 1 GB RAM, 64 GB eMMC. Secure-boot device: our image is CRC-sealed (os_type 6) in media region 0 and boots on the factory/CRC path, which spends one BOOTCTR_FCTRY unit per boot (the image's own /init tops it up; SAFETY.md). The root is an ext4 postmarketOS/Nura filesystem on hd3, reached by a chainloader image plus an initramfs that hands PID 1 over; there is no U-Boot and no fastboot, and the only write path is the pre-OS 0xF7 reflash (bbusb.py). Display is a TC358764 DSI-to-LVDS bridge driving the 1024x600 panel through omapdrm. GPU is the closed PowerVR SGX540 DDK (pvrsrvkm) at card1/renderD129; the desktop runs the SOFTWARE renderer because the DDK charges ~0.13 ms per draw call and FemtoVG emits one draw per path (see kernel/*.patch class notes and DECISIONS 148). gpu-ui is listed missing because the GPU path is measured slower than the CPU for the renderer in use, not because the GPU does not work. Audio is the WM8994 codec. Wi-Fi is a WL1283 on SDIO, pinned to the 4-sr/7.3.5.0.98 firmware with sta_sleep_auth=CAM (report 235); 5 GHz is unusable (NO_IR under country=00) and the driver still reloads firmware on a nonzero threaded-IRQ return, which is the outstanding Wi-Fi defect."
+}

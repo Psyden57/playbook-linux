@@ -5079,3 +5079,76 @@ stock at the session-94 close.
 measurements (`tools/bench/gpu/pvr-gles-bench.c`); the patch inventory in
 `kernel/patches/0001-playbook-winchester-7.3.3.patch` (67 files, +7546/−84);
 `local/work/cheip-os/docs/PORTING.md`.
+
+---
+
+## 148. Step 0 answered: the GPU cost is per draw/state, so batching is the cure — but a Skia build needs a prototype number first (session 95)
+
+**Decision.**  The premise behind `7a-cheip-renderer` — "a batching renderer fixes
+the 3 fps" — is **supported by measurement**, and the measurement also shows the
+cause is per-draw/per-state overhead rather than fill or the GPU's throughput.
+But the session does **not** commit to the `device-skia` build on that basis
+alone: the next step is a **Ganesh prototype** (a few hundred rects timed
+end-to-end on the unit), not a rebuild.
+
+**Why the old numbers had to be redone first.**  Session 94 timed everything with
+`glFinish`, and on this DDK **`glFinish` does not wait for FBO work**: the same
+12.3 Mpix of blended fill that costs ~30–40 ms as 20 separate draws timed
+**0.0 ms** issued as one indexed draw and "finished" with `glFinish`.  12.3 Mpix
+cannot complete in 0 ms, so every batched number in the session-94 record —
+including "one indexed draw = 0.1 ms" — is a **lower bound of unknown size**, and
+the error is in the direction that would have made Skia look like a certain win.
+A `glReadPixels` of drawn pixels is a real barrier (it must return correct
+contents), so `pvr-gles-bench.c` now uses `gpu_sync()` = `glFinish` + 1-pixel
+readback, times the barrier separately (it is ~33 ms), runs each arm 8× inside
+one barrier, and subtracts the barrier.  This is trap 484 ("check the control")
+applied preventively — the control arm is what exposed it.
+
+**The corrected numbers** (median of 5 runs, barrier-corrected, over the *same*
+400 quads and the *same* VBO):
+
+| arm | per frame (400 elements) | per element |
+|---|---|---|
+| femtovg's real `concave_fill` sequence (2× `glUniform4fv(16)`, 3 texture binds, ~12 state changes, 3 draws per AA path) | **427 ms** | **0.133 ms** |
+| batched: same uniforms once, one state set, one indexed draw | **5.1 ms** | 0.012 ms |
+| fill, 12.3 Mpix of blended overdraw | 30–40 ms | — |
+
+**Two things follow, and they are different.**
+
+1. **The diagnosis is now quantitative and consistent.**  0.133 ms/path ×
+   ~2 500 paths ≈ 333 ms/frame ≈ **3 fps**, which reproduces session 94's result
+   from first principles — two independent measurements of the same effect, which
+   is why the corrected bench is trusted.
+2. **The batched floor is only a floor for one paint class.**  ~5 ms/frame is
+   400 *same-paint rects*; a real UI is many paint classes, many clips and text,
+   and Skia still pays C++ CPU prep on a 2-core 1.0 GHz Cortex-A9.  It reduces
+   the per-path cost; it does not make the SGX fast.  At 30 fps (33 ms/frame)
+   there is already no headroom at 400 paths.
+
+**Consequence for the roadmap.**  `7a-cheip-renderer` stays open with a sharper
+close criterion: **a Ganesh prototype timed end-to-end on the unit**, not the
+existence of a build.  If a few hundred rects through Skia come in under ~16 ms,
+build it; if not, the software renderer is the correct answer and the GPU route
+through GL is closed on this DDK.  **The desktop stays on
+`linuxkms-software` until that number exists** — nothing this session changes the
+session.
+
+**Also recorded, and not a GPU matter.**  The bench runs emit
+`wlcore/main.c:880 ... wl12xx_queue_recovery_work` (17×): the **Wi-Fi** driver's
+threaded IRQ returns nonzero, so `wlcore` treats the firmware as wedged and
+reloads it.  That is the mechanism behind "Wi-Fi is a hassle" — every recovery is
+a firmware reload, hence slow scans and a first scan that misses nearby APs.  Our
+kernel patch already sets `sta_sleep_auth = WL1271_PSM_CAM` and floors the
+firmware at the 4-sr/7.3.5.0.98 build for the ELP and 5-sr-panic bugs (both
+measured in report 235); these warnings are a **residual** in the IRQ path, a
+distinct defect and a `7a-port-clean` item, not a renderer one.
+
+**Constraints, unchanged.**  `SAFETY.md`; the agent never writes RPMB/NVRM/MCT;
+`tinydm` is not stopped without asking (trap 353) — none of this needed it,
+because the bench is a surfaceless EGL context, so the running session was never
+disturbed (trap 481 avoided).
+
+**Evidence.**  `tools/bench/gpu/pvr-gles-bench.c` (the corrected arms and
+`gpu_sync`), `tools/bench/gpu/README.md` ("Session 95" table and the
+`glFinish` trap), five runs at the session-95 bench, and
+`local/kernel-tree/drivers/net/wireless/ti/wlcore/main.c:876-886`.

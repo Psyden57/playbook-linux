@@ -1,0 +1,1614 @@
+Subject: [PATCH] playbook-winchester: board description (OMAP4 winchester DTS)
+
+Split from kernel/patches/0001-playbook-winchester-7.3.3.patch for
+upstream review.  6 files, +1518/-7.
+
+Files:
+  arch/arm/boot/dts/ti/omap/Makefile
+  arch/arm/boot/dts/ti/omap/omap4.dtsi
+  arch/arm/boot/dts/ti/omap/omap4-l4-abe.dtsi
+  arch/arm/boot/dts/ti/omap/omap4-l4.dtsi
+  arch/arm/boot/dts/ti/omap/omap4-winchester.dts
+  arch/arm/boot/dts/ti/omap/twl6030.dtsi
+
+--- a/arch/arm/boot/dts/ti/omap/Makefile
++++ b/arch/arm/boot/dts/ti/omap/Makefile
+@@ -82,6 +82,7 @@
+ 	omap4-var-stk-om44.dtb \
+ 	omap4-samsung-espresso7.dtb \
+ 	omap4-samsung-espresso10.dtb \
++	omap4-winchester.dtb \
+ 	omap4-xyboard-mz609.dtb \
+ 	omap4-xyboard-mz617.dtb
+ 
+--- a/arch/arm/boot/dts/ti/omap/omap4.dtsi
++++ b/arch/arm/boot/dts/ti/omap/omap4.dtsi
+@@ -302,7 +302,7 @@
+ 			};
+ 		};
+ 
+-		target-module@4c000000 {
++		emif1_target: target-module@4c000000 {
+ 			compatible = "ti,sysc-omap4-simple", "ti,sysc";
+ 			reg = <0x4c000000 0x4>;
+ 			reg-names = "rev";
+@@ -324,7 +324,7 @@
+ 			};
+ 		};
+ 
+-		target-module@4d000000 {
++		emif2_target: target-module@4d000000 {
+ 			compatible = "ti,sysc-omap4-simple", "ti,sysc";
+ 			reg = <0x4d000000 0x4>;
+ 			reg-names = "rev";
+@@ -512,7 +512,7 @@
+ 		 * DSS is only using l3 mapping without l4 as noted in the TRM
+ 		 * "10.1.3 DSS Register Manual" for omap4460.
+ 		 */
+-		target-module@58000000 {
++		dss_target: target-module@58000000 {
+ 			compatible = "ti,sysc-omap2", "ti,sysc";
+ 			reg = <0x58000000 4>,
+ 			      <0x58000014 4>;
+--- a/arch/arm/boot/dts/ti/omap/omap4-l4-abe.dtsi
++++ b/arch/arm/boot/dts/ti/omap/omap4-l4-abe.dtsi
+@@ -258,7 +258,7 @@
+ 			};
+ 		};
+ 
+-		target-module@30000 {			/* 0x40130000, ap 14 0e.0 */
++		wdt3_target: target-module@30000 {		/* 0x40130000, ap 14 0e.0 */
+ 			compatible = "ti,sysc-omap2", "ti,sysc";
+ 			reg = <0x30000 0x4>,
+ 			      <0x30010 0x4>,
+--- a/arch/arm/boot/dts/ti/omap/omap4-l4.dtsi
++++ b/arch/arm/boot/dts/ti/omap/omap4-l4.dtsi
+@@ -1126,6 +1126,15 @@
+ 					<SYSC_IDLE_SMART>,
+ 					<SYSC_IDLE_SMART_WKUP>;
+ 			ti,syss-mask = <1>;
++			/*
++			 * PlayBook: leave the bootloader-armed WDT2 untouched.
++			 * The watchdog driver is a module and never loads during
++			 * bring-up, so the sysc layer must not idle or reset this
++			 * module; otherwise a hung kernel never self-resets and
++			 * the DRAM ring can never be read back.
++			 */
++			ti,no-idle;
++			ti,no-reset-on-init;
+ 			/* Domains (V, P, C): wakeup, wkup_pwrdm, l4_wkup_clkdm */
+ 			clocks = <&l4_wkup_clkctrl OMAP4_WD_TIMER2_CLKCTRL 0>;
+ 			clock-names = "fck";
+@@ -1545,7 +1554,7 @@
+ 			ranges = <0x0 0x40000 0x10000>;
+ 		};
+ 
+-		target-module@55000 {			/* 0x48055000, ap 15 0c.0 */
++		gpio2_target: target-module@55000 {	/* 0x48055000, ap 15 0c.0 */
+ 			compatible = "ti,sysc-omap2", "ti,sysc";
+ 			reg = <0x55000 0x4>,
+ 			      <0x55010 0x4>,
+@@ -2286,7 +2295,7 @@
+ 			};
+ 		};
+ 
+-		target-module@b4000 {			/* 0x480b4000, ap 67 46.0 */
++		mmc2_target: target-module@b4000 {	/* 0x480b4000, ap 67 46.0 */
+ 			compatible = "ti,sysc-omap4", "ti,sysc";
+ 			reg = <0xb4000 0x4>,
+ 			      <0xb4010 0x4>;
+--- a/arch/arm/boot/dts/ti/omap/omap4-winchester.dts
++++ b/arch/arm/boot/dts/ti/omap/omap4-winchester.dts
+@@ -0,0 +1,1501 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * BlackBerry PlayBook (RIM "winchester", OMAP4430 ES2.2 HS).
++ *
++ * The first bring-up was reverse-engineered from the 2.0.0.4869 era (the
++ * register map and the OS 2.0 IFS buildfile).  Since then every functional
++ * node has been re-derived from OS 2.1.0.1917: the live reference unit
++ * (pidin/pidin irq/register reads), the 1917 /base QNX6 image, the 1917 IFS
++ * tree, and the shipped 1917 blobs (e.g. devnp-ti1283.so DATE=2013/01/17,
++ * graphics.conf, sensor_config.xml).  Per-node citations are in
++ * docs/reports/195-1917-truth-dts-audit-2026-11-09.md.
++ *
++ * SoC constants (memory map, PL310, reserved rings) are from the TRM and the
++ * boot chain; no vendor DT exists.  Booted from the CRC-path chainloader
++ * (r0=0, r1=0xffffffff, r2=DTB), not by the stock boot ROM.
++ */
++
++/dts-v1/;
++
++#include <dt-bindings/gpio/gpio.h>
++
++#include "omap443x.dtsi"
++
++/ {
++	model = "BlackBerry PlayBook (winchester)";
++	compatible = "blackberry,omap4-winchester", "ti,omap4430", "ti,omap4";
++
++	/*
++	 * The internal eMMC is soldered to a fixed 3.3 V rail (QNX keeps the
++	 * TWL vmmc rail off - that one is the SD slot).  The MMC core takes
++	 * host->ocr_avail from the vmmc-supply regulator's constraints, so
++	 * without a supply it stays 0 and mmc_select_voltage() rejects the
++	 * card with "no support for card's volts" (-EINVAL) even though the
++	 * eMMC answers CMD1 with OCR 0xc0ff8080.
++	 */
++	vemmc: regulator-emmc {
++		compatible = "regulator-fixed";
++		regulator-name = "vemmc";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		regulator-always-on;
++	};
++
++	/*
++	 * WL1283 OCR window (1917-truth re-derivation, report 195 §3.3).  This
++	 * is NOT a rail: the reference has no host-side supply and the chip is
++	 * powered by the bootloader (VIO measured 1.8 V).  The fixed regulator
++	 * exists only so the MMC core gets a non-zero ocr_avail; its value is
++	 * the measured VIO.
++	 */
++	vwl1283: regulator-wl1283 {
++		compatible = "regulator-fixed";
++		regulator-name = "vwl1283";
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <1800000>;
++		regulator-always-on;
++	};
++
++	/*
++	 * WL_EN (gpio 54 = GPIO2_22) as an MMC power sequence: the reference
++	 * drives it low -> 50 ms -> high -> 120 ms before it touches the chip,
++	 * and wlcore needs the same cold power cycle for *every* firmware
++	 * boot (omap_hsmmc has no card_hw_reset, so its "brute force HW
++	 * reset" is a no-op).  GPIO_ACTIVE_LOW makes the pwrseq's "reset
++	 * asserted" the physical LOW = EN off.  VIO (vwl1283) stays on.
++	 */
++	wl1283_pwrseq: wl1283-pwrseq {
++		compatible = "mmc-pwrseq-simple";
++		reset-gpios = <&gpio2 22 GPIO_ACTIVE_LOW>;
++		reset-delay-us = <50000>;
++		post-power-on-delay-ms = <120>;
++	};
++
++	chosen {
++		/* No stdout-path: it makes the 8250 driver register ttyS2 as a
++		 * second console.  That console writes to the (dead) UART3 THR
++		 * and would also split the capture between two writers.  The
++		 * earlyprintk earlycon is the only console and writes every
++		 * character into the DRAM ring. */
++		/* clk_ignore_unused: keep the bootloader-armed WDT2's clock alive
++		 * so a hung kernel still self-resets (the omap_wdt driver is a
++		 * module and never loads, so clk_disable_unused would otherwise
++		 * gate WD_TIMER2 and the bootrom window would never reappear). */
++		/* loglevel=0: only KERN_EMERG reaches the console.  The boot
++		 * prints are the only heavy DRAM writer; silencing them tells
++		 * the DRAM event log/heartbeat whether the CPU survives past
++		 * the ~1.5 s stall on its own. */
++		bootargs = "earlyprintk keep_bootcon ignore_loglevel console=ttyGS0,115200 clk_ignore_unused panic=0 fw_devlink=permissive";
++	};
++
++	/* CRC/chainloader path: the zImage is entered at 0x84000000, so the
++	 * decompressor lands the kernel at zreladdr = PHYS_OFFSET + 0x8000 =
++	 * 0x80008000 (CONFIG_PHYS_OFFSET default 0x80000000).  The 64 GB
++	 * PlayBook reports 1024 MB of Elpida DRAM at 0x80000000-0xBFFFFFFF
++	 * (CFP `info`: two 512 MB banks), so the single 1 GB bank below is
++	 * the one that contains the running kernel.  (The old 0xa0000000
++	 * bank was sized for the kexec decompressor bucket and is wrong for
++	 * this entry path.) */
++	memory@80000000 {
++		device_type = "memory";
++		reg = <0x80000000 0x40000000>;
++	};
++
++	reserved-memory {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		ranges;
++
++		/* DEBUG_LL capture rings (scatter-proven survivor pages); read
++		 * back from the QNX side after the WDT2 warm reset.  no-map:
++		 * they are never allocated and deliberately NOT in the linear
++		 * map.  The kernel-proper writes them through the dedicated
++		 * non-cacheable aliases installed in omap44xx_io_desc
++		 * (0xFE800000/0xFE900000/0xFEA00000), so no cacheable alias
++		 * exists and no cache maintenance is needed. */
++		kexec_bc@88000000 {
++			reg = <0x88000000 0x8000>;
++			no-map;
++		};
++		kexec_bc@90000000 {
++			reg = <0x90000000 0x8000>;
++			no-map;
++		};
++		kexec_bc@94000000 {
++			reg = <0x94000000 0x8000>;
++			no-map;
++		};
++		kexec_bc@9fe00000 {
++			reg = <0x9fe00000 0x8000>;
++			no-map;
++		};
++
++		/* pbmon's 0x12 address-oracle pages (session 20).  The monitor
++		 * may write a 16-byte nonce into any of the addresses these can
++		 * resolve to, so each candidate is a page we own: the "low" page,
++		 * its -0x10000000 shadow and its +0x10000000 shadow. */
++		pbmon-low@a0200000 {
++			reg = <0xa0200000 0x1000>;
++			no-map;
++		};
++		pbmon-shadow@90200000 {
++			reg = <0x90200000 0x1000>;
++			no-map;
++		};
++		pbmon-high@b0200000 {
++			reg = <0xb0200000 0x1000>;
++			no-map;
++		};
++	};
++
++	/* PL310 L2 — the payload keeps QNX's enabled L2 in whatever state it
++	 * was left; the kernel's l2x0 driver reprograms aux/latency/prefetch
++	 * through omap4_l2c310_write_sec (monitor SMCs 0x102/0x109/0x113).
++	 * Latencies are the conservative 3-cycle values (QNX's 1-cycle
++	 * config is the prime suspect for the session's wedges/corruption). */
++	l2-cache@48242000 {
++		compatible = "arm,pl310-cache";
++		reg = <0x48242000 0x1000>;
++		cache-unified;
++		cache-level = <2>;
++		arm,tag-latency = <3 3 3>;
++		arm,data-latency = <3 3 3>;
++	};
++};
++
++/* PMIC — TWL6030 on I2C1 (0x48070000), slave 0x48, IRQ_SYS_1N */
++&i2c1 {
++	clock-frequency = <400000>;
++
++	twl: twl@48 {
++		reg = <0x48>;
++		interrupts = <GIC_SPI 7 IRQ_TYPE_LEVEL_HIGH>;
++	};
++
++	/*
++	 * Intersil ISL9519 narrow-VDC charger, 7-bit 0x09 (report 183).  This
++	 * is the board's real charger: the stock 1917 OS leaves it here and
++	 * drives it, while the TWL6030 BCI stays at its bootloader reset
++	 * values.  The driver writes 0x14/0x15 non-zero (the output is
++	 * disabled while both are zero) and refreshes them every 5 s for the
++	 * part's 175 s watchdog.
++	 */
++	charger@9 {
++		compatible = "intersil,isl9519";
++		reg = <0x9>;
++	};
++
++	/*
++	 * Backlight LED driver, same bus, 7-bit 0x38 (report 111 §4.2 — this is
++	 * NOT the TC358764; the bridge is programmed over DSI generic writes,
++	 * not I2C).
++	 *
++	 * The chip is *gated* by GPIO2_16 (OMAP gpio_48, ball gpmc_a24,
++	 * CONTROL_CORE_PAD0_G 0x4A100070[15:0]) — measured on the bench
++	 * 2026-10-27 (report 120): with that line low 0x38 NAKs ("Remote I/O
++	 * error"); driving it high makes 0x38 ACK immediately, and taking it
++	 * low again removes it.  The reference OS leaves the line high; the
++	 * Linux boot path resets GPIO2's OE/DATAOUT and leaves the pad in safe
++	 * mode (mux 7), which is why every earlier probe failed and why binding
++	 * the driver without the rail hung the bus.
++	 *
++	 * `vin-supply` orders the enable before the driver's first transfer
++	 * (leds-lm3532 calls regulator_enable() before any I2C access).
++	 */
++	lm3532: led-controller@38 {
++		compatible = "ti,lm3532";
++		reg = <0x38>;
++		vin-supply = <&panel_vdd>;
++		status = "okay";
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		bl_led: led@0 {
++			reg = <0>;
++			led-sources = <0>;
++			ti,led-mode = <0>;
++			label = ":backlight";
++			led-max-microamp = <20000>;
++		};
++	};
++
++	/*
++	 * TI TMP103 thermal sensor at 0x77 (QNX `ti_tmp103.so`, the
++	 * `omap4_lpddr_temp_monitor`).  The address is one of its four pin
++	 * strappings (0x77..0x7a); this unit answers at 0x77.
++	 */
++	temperature-sensor@77 {
++		compatible = "ti,tmp103";
++		reg = <0x77>;
++	};
++
++	/*
++	 * BQ27541-class fuel gauge at 0x55 (QNX `battery_win`).  The bq27xxx
++	 * driver reads the standard command set; capacity/voltage/temperature
++	 * need no profile.  The charger's `monitored-battery` must NOT point
++	 * here: power_supply_get_battery_info() only accepts a node whose
++	 * compatible is "simple-battery" (or a static Samsung battery), so it
++	 * returned -ENODEV with this node (session 31).  See the battery
++	 * profile at the end of the file.
++	 */
++	battery@55 {
++		compatible = "ti,bq27541";
++		reg = <0x55>;
++	};
++};
++
++/*
++ * I2C2 (0x48072000) is the Cypress touch bus.  QNX names it /dev/i2c1 and the
++ * touch driver (`libmtouch-munin`, selected by graphics.conf `driver = munin`)
++ * opens exactly that node at slave 0x65.  Its pads are NOT muxed by our boot
++ * path: QNX's startup-playbook does that, and our chainloader never runs it.
++ * Read live on the session-36 boot, `0x4A100126`/`0x4A100128` (i2c2_scl/sda)
++ * were `0x011F` = safe mode, so every transaction on i2c-1 timed out; writing
++ * them to `0x0110` (mux 0, input, pull-up — the value the bootloader leaves on
++ * the working I2C1 pads) made 0x65 ACK immediately.
++ *
++ * The rest of the Munin wiring, from `libmtouch-munin` (`winchester_tp_init` /
++ * `winchester_tp_reset`): power = GPIO1_14 (cleared then set, 500 ms each),
++ * reset = GPIO4_8 (active low: clear, then set after the power pulse), and the
++ * interrupt is graphics.conf `tp_intr=1035` (QNX 1000 + gpio 35 = GPIO2_3, an
++ * inference from the 1000+gpio convention).  Both control lines read
++ * output-high under Linux already (the GPIO1 hogs below plus the bootloader),
++ * so no pulse is needed to make the part answer.  The node below binds the
++ * Munin driver; the bus pinctrl is the only pad change.
++ */
++&i2c2 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&i2c2_pins>;
++	clock-frequency = <400000>;
++	status = "okay";
++
++	/*
++	 * Cypress CY8CTMA3 Gen3 running RIM's Munin protocol.  The driver
++	 * boots the resident application (report 194) and reads the 18-byte
++	 * report.  The IRQ is graphics.conf `tp_intr=1035` = gpio 35 = GPIO2_3
++	 * (pad 0x056, gpmc_ad11); the 1917 gpio_config has it input/falling
++	 * with pull, the same class as WL_IRQ.  The four-point calibration is
++	 * the 1917 `scaling.conf` `1024x600:mode=calib` line.
++	 */
++	touchscreen@65 {
++		compatible = "rim,playbook-munin";
++		reg = <0x65>;
++		interrupt-parent = <&gpio2>;
++		interrupts = <3 IRQ_TYPE_EDGE_FALLING>;
++		/* The line is asserted low for a whole gesture, not one edge. */
++		irq-gpios = <&gpio2 3 GPIO_ACTIVE_LOW>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&touch_irq_pins>;
++		poll-interval-ms = <20>;
++		touchscreen-size-x = <1024>;
++		touchscreen-size-y = <600>;
++		rim,x-calibration = <172 1108 102 922>;
++		rim,y-calibration = <110 658 60 540>;
++	};
++};
++/*
++ * I2C3 (0x48060000) is not the touch bus (see the contradiction resolution) and
++ * QNX does not instantiate it.  It is left enabled-and-unmuxed as before; its
++ * pads stay in safe mode.
++ */
++&i2c3 {
++	clock-frequency = <400000>;
++	status = "okay";
++};
++
++/*
++ * I2C4 (0x48350000) is the sensor bus.  QNX names it /dev/i2c3 and every
++ * motion sensor, the ambient-light sensor, the FAN5702 and the WM8994 answer
++ * there (report 176).  QNX does NOT instantiate I2C3 (0x48060000): it is not
++ * the touch bus (that is I2C2 — report 193, DECISIONS §44), so it stays
++ * enabled but empty.  (Session 28, trap 91.)
++ */
++&i2c4 {
++	clock-frequency = <400000>;
++	status = "okay";
++
++	/*
++	 * Bosch BMA150 accelerometer: QNX sensor_config.xml, board Winchester
++	 * rev 0, i2c_addr 0x38, int gpio 34 = GPIO2_2.  The driver polls when
++	 * no interrupt is described, so the IRQ is left out for this bring-up.
++	 */
++	accelerometer@38 {
++		compatible = "bosch,bma150";
++		reg = <0x38>;
++	};
++
++	/* Honeywell HMC5883L magnetometer, 0x1e; int gpio 59 = GPIO2_27. */
++	magnetometer@1e {
++		compatible = "honeywell,hmc5883l";
++		reg = <0x1e>;
++	};
++
++	/* InvenSense MPU-3050 gyroscope, 0x68; int gpio 50 = GPIO2_18. */
++	gyroscope@68 {
++		compatible = "invensense,mpu3050";
++		reg = <0x68>;
++	};
++
++	/*
++	 * Capella CM3217 ambient light sensor, 0x10 (and 0x11 for the other
++	 * half of the count).  Not a cm32181: no register file, two slave
++	 * addresses, bare one-byte transfers - see report 181 and
++	 * drivers/iio/light/cm3217.c.  QNX drives it from `winchester-lc -d
++	 * ls-cm3217` at 400 kHz on this bus.
++	 */
++	light-sensor@10 {
++		compatible = "capella,cm3217";
++		reg = <0x10>;
++	};
++
++	/*
++	 * Fairchild FAN5702 status LED, 0x36.  GENERAL (0x10) bits
++	 * 1/2/3 = red/green/blue; EN = GPIO1_13 (low resets, a low->high
++	 * pulse enables).  From the QNX led-fan5702.so and LED-RE.md.
++	 */
++	status_led: led-controller@36 {
++		compatible = "fairchild,fan5702";
++		reg = <0x36>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		enable-gpios = <&gpio1 13 GPIO_ACTIVE_HIGH>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&fan5702_pins>;
++
++		led@0 {
++			reg = <0>;
++			label = "red:status";
++		};
++		led@1 {
++			reg = <1>;
++			label = "green:status";
++		};
++		led@2 {
++			reg = <2>;
++			label = "blue:status";
++		};
++	};
++};
++
++#include "twl6030.dtsi"
++#include "twl6030_omap4.dtsi"
++
++/*
++ * VAUX3 is ON in the reference OS — live `pmic-twl6030-ctl get_state vaux3`
++ * on TabletOS reports "APP: ON, LDO: ON" (REGEN1 likewise; REGEN2 off).  It is
++ * the most likely panel/backlight rail, and the LM3532 on I2C 0x38 holding the
++ * bus looks exactly like an unpowered slave.  Force it on; read the result
++ * back from /sys/class/regulator before trusting it.
++ *
++ * (This block must come AFTER the twl6030.dtsi include: dtc does not allow a
++ * forward reference to a label that is only defined later in the tree.)
++ */
++/* VAUX1/VAUX2 are also ON at 2800 mV in the reference OS; Linux had both
++ * enabled-but-unprogrammed, exactly like VAUX3.  One of the three is the
++ * backlight/panel rail, so give all of them the reference voltage. */
++&vaux1 {
++	regulator-min-microvolt = <2800000>;
++	regulator-max-microvolt = <2800000>;
++	regulator-always-on;
++	regulator-boot-on;
++};
++
++&vaux2 {
++	regulator-min-microvolt = <2800000>;
++	regulator-max-microvolt = <2800000>;
++	regulator-always-on;
++	regulator-boot-on;
++};
++
++&vaux3 {
++	/*
++	 * The reference OS reports VAUX3 at 2800 mV, APP:ON, LDO:ON
++	 * (pmic-twl6030-ctl get_state/get_vout on TabletOS).  Linux had it
++	 * enabled but with NO voltage at all, i.e. VSEL never programmed.
++	 * A fixed min==max makes the regulator core apply it at registration
++	 * (apply_uV), which programs VSEL to selector 19 = 2.8 V.
++	 * 2.8 V is inside the LM3532's 2.7-5.5 V range, and QNX also
++	 * configures the TWL's PWM block (slave 0x49 reg 0x92 <- 0x30), so
++	 * this is the backlight rail.
++	 */
++	regulator-min-microvolt = <2800000>;
++	regulator-max-microvolt = <2800000>;
++	regulator-always-on;
++	regulator-boot-on;
++};
++
++/*
++ * VDAC and VANA are the only two rails the reference and Linux disagree about
++ * (session 14, measured live on both):
++ *
++ *   reference (pmic-twl6030-ctl get_state/get_vout):  VDAC ON 1800 mV,
++ *                                                     VANA ON 2100 mV
++ *   Linux (/sys/class/regulator/*\/state):            VDAC disabled,
++ *                                                     VANA disabled
++ *
++ * VANA/VDAC are analog supplies, and the one subsystem that does not work is
++ * the analog end of the display chain (the DSI PHY's transmit path and the
++ * bridge).  Only the enable is set here — get_vout reports both rails already
++ * at their reference voltages, so there is nothing to program.
++ */
++&vdac {
++	regulator-always-on;
++	regulator-boot-on;
++};
++
++&vana {
++	regulator-always-on;
++	regulator-boot-on;
++};
++
++/*
++ * Wolfson WM8994 audio codec on I2C4 at 0x1a (report 176/199).  The 1917 QNX
++ * stack is `deva-ctrl-omap4abe-wm8994` (ABE + McBSP); the codec answers its
++ * ID register as 0x8994.  This block must come after the twl6030 include,
++ * which defines the regulator labels.
++ *
++ * Supplies: 1.8 V for the core/I/O/AVDD1, 2.1 V for AVDD2/CPVDD.  SPKVDD is
++ * provisional — the speaker rail is not identified yet.
++ */
++&i2c4 {
++	wm8994: audio-codec@1a {
++		compatible = "wlf,wm8994";
++		reg = <0x1a>;
++		#sound-dai-cells = <0>;
++
++		/*
++		 * MCLK1 = SCRM AUXCLK1 (SYS_CLK / 3 = 12.8 MHz), fref_clk2_out.
++		 *
++		 * The divider must be forced.  AUXCLK1 is not reset by a warm
++		 * reset, and a cold boot leaves it at 0x00000100 -- divider field
++		 * 0, i.e. /1 = 38.4 MHz, which is far outside the WM8994 FLL's
++		 * 0.032-13.5 MHz reference range, so FLL1 can never lock (measured
++		 * on a battery-pulled boot, report 205 §5h).  The reference's
++		 * startup-playbook writes 0x00020100 (/3) before anything else
++		 * runs; assigned-clock-rates is the supported way to say the same.
++		 */
++		clocks = <&auxclk1_ck>;
++		clock-names = "MCLK1";
++		assigned-clocks = <&auxclk1_ck>;
++		assigned-clock-rates = <12800000>;
++
++		DBVDD-supply = <&v1v8>;
++		DCVDD-supply = <&v1v8>;
++		AVDD1-supply = <&v1v8>;
++		AVDD2-supply = <&v2v1>;
++		CPVDD-supply = <&v2v1>;
++		SPKVDD1-supply = <&v2v1>;
++		SPKVDD2-supply = <&v2v1>;
++	};
++};
++
++/*
++ * PlayBook bring-up: keep the MMC2 interconnect target out of idle.
++ *
++ * The first MMC2 register access after a short idle window stalls
++ * (timing-dependent: the 1 ms mmc_delay in mmc_go_idle, the STAT poll in
++ * send_init_stream).  The target normally programs SIDLE/MIDLE to
++ * SMART_WKUP (fls of the four listed modes), so the module is allowed to
++ * request idle and l3_init_clkdm may gate the interface clock.  Force
++ * SIDLE/MIDLE to NO so the module never asks to idle, and hold the ti-sysc
++ * parent's runtime-PM usage count (ti,no-idle) so the module clock
++ * (CLKCTRL MODULEMODE=ENABLED) is never dropped.  Bring-up only; this
++ * should become a proper clkdm/power-domain policy once PM is up.
++ */
++&mmc2_target {
++	ti,no-idle;
++	ti,sysc-sidle = <SYSC_IDLE_NO>;
++	ti,sysc-midle = <SYSC_IDLE_NO>;
++};
++
++/* Internal eMMC (Samsung, 64 GB class) on MMC2 @ 0x480B4000 — 8-bit, fixed */
++&mmc2 {
++	vmmc-supply = <&vemmc>;
++	bus-width = <8>;
++	ti,non-removable;
++	/* eMMC only: do not send SDIO CMD52 or SD commands during rescan */
++	no-sdio;
++	no-sd;
++	status = "okay";
++};
++
++/*
++ * USB: the OMAP4 OTG/MUSB controller in peripheral (gadget) mode.  The DT
++ * (omap4-l4.dtsi) already wires usb_otg_hs to the OMAP USB2 PHY and the
++ * CONTROL USB mailbox; on the bench both were already live and in device role
++ * (DPLL_USB locked, MUSB_DEVCTL=0x80 BSESSVLD, USBOTGHS_CONTROL=0x15), so no
++ * PHY or VBUS work is expected - see report 112.
++ */
++&usb_otg_hs {
++	status = "okay";
++	/*
++	 * The OMAP musb glue (omap2430.c) parses the *legacy* property `mode`,
++	 * not `dr_mode`: extra it as a u32 and hands it to musb as plat->mode.
++	 * Without it musb->port_mode stays 0 and the controller fails with
++	 * "unsupported port mode 0" (no UDC, so no gadget).
++	 * 0 = UNDEFINED, 1 = HOST, 2 = PERIPHERAL, 3 = OTG.
++	 */
++	mode = <2>;
++	/*
++	 * OMAP4430's OTG port uses the internal UTMI+ PHY, not ULPI (Panda
++	 * uses interface-type = <1> too).  Without it the glue programs the
++	 * ULPI path and the UTMI PHY is left in the wrong mode.
++	 */
++	interface-type = <1>;
++	power = <50>;
++};
++
++/*
++ * The VBUS/ID comparators live in the TWL6030, not in the OMAP PHY, so musb
++ * only sees a session once this driver is probed with its rail.  Without it
++ * the UDC binds but reports "not attached" (report 112 / bench run 2).
++ * QNX keeps vusb alive across power transitions, so enabling it is expected.
++ */
++&twl_usb_comparator {
++	usb-supply = <&vusb>;
++};
++
++/*
++ * UART2 (0x4806C000) is the WL1283 combo's Bluetooth transport: QNX runs
++ * `devc-seromap-winbt ... 0x4806c000^2,105` on it.  Enable it only to probe the
++ * chip's BT core with `pbhci` — a reply to HCI_Reset proves the chip is powered
++ * and its digital core runs, which is what the silent SDIO side cannot tell us
++ * (session 29, report 180 §6).  Pad values are the reference's own readback.
++ *
++ * The CTS/RTS half of the pair is NOT optional: with `0x118`/`0x11A` left in
++ * the bootloader's safe mode (mux 7) the chip answers nothing, and it starts
++ * answering HCI_Reset the moment they are muxed to UART2.  The reference's
++ * idle value for the 32-bit pad is `0x0000_0118` (session 52, report 237).
++ */
++&omap4_pmx_core {
++	uart2_pins: uart2-pins {
++		pinctrl-single,pins = <
++			OMAP4_IOPAD(0x118, 0x0118)	/* uart2_cts  (in, pull-up) */
++			OMAP4_IOPAD(0x11a, 0x0000)	/* uart2_rts  (out) */
++			OMAP4_IOPAD(0x11c, 0x4118)	/* uart2_rx  (in, pull-up) */
++			OMAP4_IOPAD(0x11e, 0x0000)	/* uart2_tx  (out) */
++		>;
++	};
++};
++
++&uart2 {
++	status = "okay";
++	pinctrl-names = "default";
++	pinctrl-0 = <&uart2_pins>;
++};
++
++/* no external SD slot, and the combos are not on MMC1 (see MMC5 below) */
++&mmc1 {
++	status = "disabled";
++};
++
++/*
++ * Leave WDT2 exactly as the bootloader armed it.  The omap_wdt driver is a
++ * module and never loads during bring-up, so nothing kicks it; with
++ * clk_ignore_unused above its clock keeps running and the bootloader's
++ * ~58 s timeout still resets a hung kernel, giving the recovery tool its
++ * bootrom window without a power-cycle.
++ */
++&mmc3 {
++	status = "disabled";
++};
++&mmc4 {
++	status = "disabled";
++};
++
++/*
++ * MMC5 (0x480D5000) is the TI WL1283 combo's SDIO bus.  This is the
++ * 1917-truth minimal host (report 195 §3.4): the sdmmc5 pads, WL_EN (gpio 54
++ * / pad 0x07c) and WL_IRQ (gpio 53 / pad 0x07a, already muxed by bridge_pins);
++ * NO OCR quirk, NO FREF enable, NO WL_EN reset pulse, NO mmc-pwrseq — the
++ * reference has none of these (its driver only raises EN and delays 120 ms).
++ * QNX enumerates at 24 MHz with CMD0 -> CMD5(0x00FFFF00) -> CMD3 -> CMD7, so
++ * max-frequency is 24 MHz and SD/MMC probes are disabled.
++ */
++&omap4_pmx_core {
++	sdmmc5_pins: sdmmc5-pins {
++		pinctrl-single,pins = <
++			OMAP4_IOPAD(0x148, PIN_INPUT_PULLUP | MUX_MODE0) /* sdmmc5_clk  */
++			OMAP4_IOPAD(0x14a, PIN_INPUT_PULLUP | MUX_MODE0) /* sdmmc5_cmd  */
++			OMAP4_IOPAD(0x14c, PIN_INPUT_PULLUP | MUX_MODE0) /* sdmmc5_dat0 */
++			OMAP4_IOPAD(0x14e, PIN_INPUT_PULLUP | MUX_MODE0) /* sdmmc5_dat1 */
++			OMAP4_IOPAD(0x150, PIN_INPUT_PULLUP | MUX_MODE0) /* sdmmc5_dat2 */
++			OMAP4_IOPAD(0x152, PIN_INPUT_PULLUP | MUX_MODE0) /* sdmmc5_dat3 */
++		>;
++	};
++
++	wl1283_ctrl_pins: wl1283-ctrl-pins {
++		pinctrl-single,pins = <
++			OMAP4_IOPAD(0x07c, 0x0003)	/* gpmc_nwp = gpio_54 (WL_EN) */
++		>;
++	};
++};
++
++&mmc5 {
++	status = "okay";
++	pinctrl-names = "default";
++	pinctrl-0 = <&sdmmc5_pins>;
++	vmmc-supply = <&vwl1283>;
++	mmc-pwrseq = <&wl1283_pwrseq>;
++	bus-width = <4>;
++	non-removable;
++	ti,non-removable;
++	no-sd;
++	no-mmc;
++	max-frequency = <24000000>;
++	/*
++	 * Runtime PM for the card/functions is only enabled when the host
++	 * advertises MMC_CAP_POWER_OFF_CARD; wl12xx_sdio_power_on() calls
++	 * pm_runtime_resume_and_get(&card->dev) and otherwise gets -EACCES.
++	 */
++	cap-power-off-card;
++	#address-cells = <1>;
++	#size-cells = <0>;
++
++	/*
++	 * The WLAN is SDIO function 2 (function 1 is the BT half).  The
++	 * wlcore_sdio driver matches this node by `reg` (the function
++	 * number) and needs the interrupt and the clock frequencies; without
++	 * the node it returns -ENODEV before it can load firmware.
++	 * WL_IRQ = gpio 53 = GPIO2_21 (pad 0x4A100078 bits 31:16), falling,
++	 * the reference's own detect setting.
++	 */
++	wl1283: wlan@2 {
++		compatible = "ti,wl1283";
++		reg = <2>;
++		interrupt-parent = <&gpio2>;
++		interrupts = <21 IRQ_TYPE_EDGE_FALLING>;
++		ref-clock-frequency = <26000000>;
++		tcxo-clock-frequency = <26000000>;
++	};
++};
++
++/*
++ * The crypto engines live in l4_secure_clkdm (DES3DES, AES1/AES2,
++ * SHA2MD5, RNG) and are behind the L3 firewall.  The ti-sysc revision
++ * read at probe time is a non-secure access: on this unit it raises
++ * "L3 Custom Error: MASTER MPU TARGET L4PER2 (Read)" and then an
++ * imprecise external abort (0x1406) that kills the probe worker.
++ * Keep them disabled until the secure world/firewall is understood.
++ */
++&des_target {
++	status = "disabled";
++};
++&rng_target {
++	status = "disabled";
++};
++&sham_target {
++	status = "disabled";
++};
++&aes1_target {
++	status = "disabled";
++};
++&aes2_target {
++	status = "disabled";
++};
++
++/*
++ * ABE (audio back end): the McBSP audio targets live here.  The WD_TIMER3
++ * target (0x40130000) hangs in the ti-sysc enable/softreset path right after
++ * its revision read, so keep that one target off and enable the rest of the
++ * segment (report 199, trap 148).
++ */
++&l4_abe {
++	status = "okay";
++
++	/*
++	 * CM_ABE_PLL_REF_CLKSEL (PRM 0x4A30610C) resets to SYS_32K, and the
++	 * OMAP4 clock init forces it there too (clk-44xx.c: "lock the ABE DPLL
++	 * on boot ... to avoid issues with audio", set to 98.304 MHz from
++	 * 32 kHz).  The 1917 reference runs DPLL_ABE from SYS_CLK.  Reparent it
++	 * here and re-apply the same output rate, so the DPLL's M/N are
++	 * recomputed for the 38.4 MHz reference instead of keeping the values
++	 * that were programmed for 32 kHz -- reparenting alone leaves the DPLL
++	 * unable to lock (measured session 44).
++	 */
++	assigned-clocks = <&abe_dpll_refclk_mux_ck>, <&dpll_abe_ck>;
++	assigned-clock-parents = <&sys_clkin_ck>;
++	assigned-clock-rates = <0>, <98304000>;
++};
++
++&wdt3_target {
++	status = "disabled";
++};
++
++/*
++ * SPI controllers are not needed for bring-up.  The MCSPI4 child probe
++ * (0x480ba000) stalls right after its target is enabled, before the next
++ * target is probed; keep all four off until the SPI/DMA path is debugged.
++ */
++&mcspi1 {
++	status = "disabled";
++};
++&mcspi2 {
++	status = "disabled";
++};
++&mcspi3 {
++	status = "disabled";
++};
++/*
++ * MCSPI4 = the panel's TCON control port.  QNX calls it /dev/spi3 and drives it
++ * at 450 kHz to send the 9-word Hitachi init table (report 111 §3.5); without
++ * that table the panel is lit but shows no image (report 120).
++ *
++ * Its four signals are on OMAP "Type 2" (SMART3IO) pads, CONTROL_CORE_PAD0_M,
++ * and the reference muxes only three of them (somi is left in safe mode — the
++ * TCON is write-only):
++ *
++ *   0x4A100070+…   0x154[15:0]  mcspi4_clk   0x1700  (mux 0 + off-mode bits)
++ *                  0x154[31:16] mcspi4_simo  0x1700
++ *                  0x158[31:16] mcspi4_cs0   0x1708
++ *                  0x158[15:0]  mcspi4_somi  0x000f  (safe mode, unused)
++ *
++ * The values are the reference's own readback, not a decoding of the pad
++ * fields (§18.4.12.9.4 is opaque enough that copying is safer).
++ */
++/*
++ * The reference leaves the TWL6030 MSECURE ball on fref_clk0_out in
++ * MUX_MODE2 (0x000F0003), not in safe mode.  mainline's twl6030_omap4.dtsi
++ * claims this pin for exactly that mux, so it has to be expressed as a pad
++ * setting rather than folded into the group above (the pin is single-owner).
++ */
++&omap4_pmx_wkup {
++	playbook_twl_wkup_pins: twl-wkup-pins {
++		pinctrl-single,pins = <
++			0x014 0x000F0003	/* fref_clk0_out / fref_clk3_req */
++		>;
++	};
++
++	/*
++	 * pad 0x4A31E058 low half = gpio_wk31 (GPIO1_31).  The reference
++	 * holds it as a GPIO output driven low (report 218); we left it at
++	 * the reset value, so the line was undriven and its input buffer off,
++	 * i.e. unreadable and uncontrolled (trap 134).  Report 220.
++	 */
++	gpio1_wk31_pins: gpio1-wk31-pins {
++		pinctrl-single,pins = <
++			0x018 0x010B0003	/* gpio_wk31 (0x4A31E058): mux 3, pull down */
++		>;
++	};
++};
++
++/* Give the TWL's MSECURE pad setting a consumer on a device that always probes. */
++&twl {
++	pinctrl-names = "default";
++	pinctrl-0 = <&twl6030_pins &playbook_twl_wkup_pins>;
++};
++
++&omap4_pmx_core {
++	mcspi4_pins: mcspi4-pins {
++		pinctrl-single,pins = <
++			OMAP4_IOPAD(0x154, 0x1700)	/* mcspi4_clk  (gpio_151) */
++			OMAP4_IOPAD(0x156, 0x1700)	/* mcspi4_simo (gpio_152) */
++			OMAP4_IOPAD(0x15a, 0x1708)	/* mcspi4_cs0  (gpio_154) */
++		>;
++	};
++};
++
++&mcspi4 {
++	status = "okay";
++	pinctrl-names = "default";
++	pinctrl-0 = <&mcspi4_pins>;
++
++	/* spidev so the initramfs console can send the TCON table; replace with a
++	 * real panel driver once the sequence is confirmed on the bench. */
++	tcon@0 {
++		compatible = "rohm,dh2228fv";
++		reg = <0>;
++		spi-max-frequency = <450000>;
++	};
++};
++
++/* predictable /dev/spidev3.0, matching QNX's /dev/spi3 */
++/ {
++	aliases {
++		spi3 = &mcspi4;
++	};
++};
++
++/*
++ * EMIF1/EMIF2 are the DRAM controllers (0x4c000000 / 0x4d000000).  They
++ * are already set up by the bootloader/QNX and must not be reset from the
++ * non-secure kernel: probing EMIF2 stalls right after its revision read
++ * (and touching a live DRAM controller is not something bring-up should
++ * do).  The memory node describes the RAM; the ti,emif driver is optional.
++ * clk_ignore_unused keeps their clock alive.
++ */
++&emif1_target {
++	status = "disabled";
++};
++&emif2_target {
++	status = "disabled";
++};
++
++/*
++ * DSS (display) and IVA-HD sit in powered-off domains left by QNX.  Their
++ * ti-sysc reset path polls SYSSTATUS and stalls; skip the init-time reset
++ * for now (the child DSS/IPU drivers stay disabled until display bring-up).
++ */
++&dss_target {
++	ti,no-reset-on-init;
++};
++
++/* GPU (SGX540) comes up through the out-of-tree pvrsgx driver. */
++&sgx_module {
++	status = "okay";
++};
++&iva_hd_target {
++	status = "disabled";
++};
++
++/* ---------------------------------------------------------------- display */
++/*
++ * DSI1 -> TC358764 (DSI/LVDS) -> the panel's LVDS input, 1024x600 @ 60 Hz.
++ *
++ * Every number here was measured from the running reference OS, not inferred
++ * (report 118): HBP/HFP/HSW = 138/162/20, VBP/VFP/VSW = 12/12/1, Htotal 1344,
++ * Vtotal 625, pixel clock 50.400 MHz, no sync inversion, pixel data on the
++ * rising edge.  The DSI link runs FOUR data lanes of RGB888: 1024x600x24bpp at
++ * 60 Hz is 1.2096 Gbps, i.e. 302.4 Mbps/lane and a 37.8 MHz byte clock, which is
++ * exactly the reference's TL 1008.  (An earlier two-lane build ran 75.6 MHz and
++ * was wrong — report 121 §11.)
++ *
++ * The panel itself is an LVDS panel with an SPI control port (MCSPI4, QNX's
++ * /dev/spi3) and an LM3532 backlight on I2C 0x38.  Neither has a driver yet:
++ * until they do, the DSS/DSI pipeline can run but the panel stays dark
++ * (report 118 §6.1 proved that on the reference OS itself).
++ */
++&dss {
++	status = "okay";
++};
++
++&dsi1 {
++	status = "okay";
++
++	port {
++		dsi1_out: endpoint {
++			remote-endpoint = <&tc358764_in>;
++			/*
++			 * lane pairs: clock + DATA1..DATA4.  The reference uses
++			 * FOUR data lanes, not two: DSI_COMPLEXIO_CFG1 reads
++			 * 0x2A054321 on QNX (CLK=1 DATA1=2 DATA2=3 DATA3=4
++			 * DATA4=5) against 0x2A000321 for a two-lane build.
++			 * With 4 lanes, 1024x600x24bpp at 50.4 MHz is
++			 * 1.2096 Gbps total = 302 Mbps/lane = a 37.8 MHz byte
++			 * clock, which is exactly QNX's PLL (REGM 756/REGN 95,
++			 * txbyteclkhs 37.8 MHz).  The two-lane build forced a
++			 * 75.6 MHz byte clock instead.
++			 */
++			lanes = <0 1 2 3 4 5 6 7 8 9>;
++		};
++	};
++
++	bridge@0 {
++		compatible = "toshiba,tc358764";
++		reg = <0>;		/* DSI virtual channel, not an address */
++		/*
++		 * TC358764 RESETN = GPIO2_24 (gpio_56, pad 0x4A100080).  Report
++		 * 122 proved it from winch_lcdctl: CLEARDATAOUT 0x01000000 at
++		 * vaddr 0x192d4, usleep(20000), SETDATAOUT at 0x19338,
++		 * usleep(20000) - i.e. a 20 ms active-LOW pulse, taken after the
++		 * DSI programming and before the panel strap read.  Holding the
++		 * line statically high (as we did) never gives the bridge a
++		 * reset edge, which is why it never answered SYS_ID.
++		 */
++		reset-gpios = <&gpio2 24 GPIO_ACTIVE_LOW>;
++
++		/*
++		 * The QNX boot set never writes a pad mux (report 122), so on
++		 * the reference the RIM bootloader has already muxed these
++		 * balls; our chainloader does not.  Two of them are the
++		 * bridge's own GPIO status balls, wired back into the OMAP and
++		 * used by QNX as its bridge self-test ("GPIO status good
++		 * (GPIO36 and GPIO171 high)"): they must be muxed as GPIO for
++		 * the diagnostic to mean anything.
++		 */
++		pinctrl-names = "default";
++		pinctrl-0 = <&bridge_pins>;
++
++		lanes = <4>;
++		hs-rate = <604800000>;
++		/*
++		 * 10.08 MHz is the reference's LP escape clock: with the
++		 * reference's 100.8 MHz DSI functional clock (clkdco / 6)
++		 * that is DSI_CLK_CTRL.LP_CLK_DIVISOR = 5, exactly QNX's
++		 * 0xA0346005 word.  The old 10 MHz made the divisor 6.
++		 */
++		lp-rate = <10080000>;
++
++		ports {
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			port@0 {
++				reg = <0>;
++				tc358764_in: endpoint {
++					remote-endpoint = <&dsi1_out>;
++				};
++			};
++
++			port@1 {
++				reg = <1>;
++				tc358764_out: endpoint {
++					remote-endpoint = <&panel_in>;
++				};
++			};
++		};
++	};
++};
++
++/*
++ * Panel/display enables on GPIO2.
++ *
++ * The reference OS drives six GPIO2 lines high and holds them:
++ * `GPIO2_DATAOUT = 0x31013200` (bits 9, 12, 13, 16, 28, 29), with those bits
++ * output (`GPIO2_OE = 0xce3ecd5f`) — report 118 §10.1.  Linux's boot path
++ * resets GPIO2 (`OE = 0xffffffff`, `DATAOUT = 0`) and leaves the pads in safe
++ * mode, so none of them is driven.
++ *
++ * Bit 16 is the LM3532's gate (measured causally, report 120 §0.3).  The other
++ * five are held high by the reference and have never been validly tested (every
++ * earlier attempt was made with the backlight dark, so a panel-side change was
++ * invisible).  They are hogged here, matching the reference.
++ *
++ * It is a HOG, not a regulator GPIO: the lines have to be up *before* the
++ * devices probe, and a regulator-fixed only drives its GPIO at
++ * regulator_init_complete (late_initcall_sync), which lost the race with async
++ * probing (report 120 §1.1).  Hogs are applied at gpiochip registration.
++ *
++ * Pad values are the reference's own 16-bit readbacks for the pads in these
++ * words (CONTROL_CORE_PAD0_G 0x4A100060/0x068/0x070/0x088); writing both
++ * halves keeps the paired pad on the same function QNX leaves it on.
++ */
++&omap4_pmx_core {
++	panel_en_pins: panel-en-pins {
++		pinctrl-single,pins = <
++			OMAP4_IOPAD(0x060, 0x410b)	/* gpio_41  (GPIO2_9)  */
++			OMAP4_IOPAD(0x062, 0x0003)
++			OMAP4_IOPAD(0x068, 0x0003)	/* gpio_45  (GPIO2_13) */
++			OMAP4_IOPAD(0x06a, 0x0003)
++			OMAP4_IOPAD(0x070, 0x0003)	/* gpio_48  (GPIO2_16) */
++			OMAP4_IOPAD(0x072, 0x4103)
++			OMAP4_IOPAD(0x088, 0x0003)	/* gpio_60/61 (2_28/2_29) */
++			OMAP4_IOPAD(0x08a, 0x0003)
++		>;
++	};
++
++	/* bridge reset + the bridge's two status balls (report 122) */
++	bridge_pins: bridge-pins {
++		pinctrl-single,pins = <
++			OMAP4_IOPAD(0x080, 0x4003)	/* gpio_56  (GPIO2_24) RESETN */
++			OMAP4_IOPAD(0x058, 0x011b)	/* gpio_36  (GPIO2_4)  in */
++			OMAP4_IOPAD(0x17c, 0x0103)	/* gpio_171 (GPIO6_11) in */
++			/*
++			 * gpmc_ncs2 / gpmc_ncs3.  The reference drives both as
++			 * GPIO outputs, low: pad word 0x4A100078 reads
++			 * 0x410B4103 on TabletOS against 0x011F011F here
++			 * (safe mode, pulled high).  These two words were the
++			 * only ones in the display group never captured — the
++			 * earlier comparison used 0x060/0x068/0x070/0x088
++			 * only.  The GPIO outputs are set low by the hogs
++			 * below, matching the reference's GPIO2_DATAOUT.
++			 */
++			OMAP4_IOPAD(0x078, 0x4103)	/* gpio_52  (GPIO2_20) out */
++			OMAP4_IOPAD(0x07a, 0x410b)	/* gpio_53  (GPIO2_21) out */
++		>;
++	};
++};
++
++/*
++ * Do not reset the GPIO2 module at probe.  Its DATAOUT holds the reference's
++ * steady-state display outputs, and the reset drops every one of them to 0 for
++ * the duration of the probe.  ti-sysc's reset is skipped so the hogs below can
++ * re-assert the same values without a glitch.
++ */
++&gpio2_target {
++	ti,no-reset-on-init;
++};
++
++&gpio2 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&panel_en_pins &wl1283_ctrl_pins>;
++
++	/* LM3532 / panel I2C gate — measured (report 120) */
++	panel-en-hog {
++		gpio-hog;
++		gpios = <16 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "panel-enable";
++	};
++
++	/* the other six lines the reference holds high (bits 9, 12, 13, 24, 28, 29) */
++	disp-en-9-hog {
++		gpio-hog;
++		gpios = <9 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "disp-en-9";
++	};
++	/*
++	 * GPIO2_12 is NOT a display enable: the reference's board table and
++	 * audio driver call it `spk` (hwio signal 0x93, pad 0x068 low half) and
++	 * drive it LOW to enable the speaker amplifier while it plays.  The
++	 * machine driver owns it through `spk-gpios` (session 47).
++	 */
++	disp-en-13-hog {
++		gpio-hog;
++		gpios = <13 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "disp-en-13";
++	};
++	disp-en-28-hog {
++		gpio-hog;
++		gpios = <28 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "disp-en-28";
++	};
++	disp-en-29-hog {
++		gpio-hog;
++		gpios = <29 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "disp-en-29";
++	};
++
++	/*
++	 * gpio_52 (GPIO2_20): the reference configures it as a GPIO output and
++	 * its GPIO2_DATAOUT does not set the bit, so it is driven LOW.  We used
++	 * to leave it in safe mode, i.e. high.  See bridge_pins above.
++	 *
++	 * gpio_53 (GPIO2_21) is NOT an output: it is the WL1283's interrupt
++	 * line (session 29, report 180 — the QNX driver sets it as an input
++	 * with a falling-edge detect, `omap4_gpio_set_direction(53, 1)`).
++	 * Driving it low fights the chip's own driver; leave it to the MMC
++	 * pwrseq/DT and do not hog it.
++	 */
++	disp-en-20-hog {
++		gpio-hog;
++		gpios = <20 GPIO_ACTIVE_HIGH>;
++		output-low;
++		line-name = "gpio2-20";
++	};
++
++	/*
++	 * WL1283 enable, gpio_54 = GPIO2_22 (pad gpmc_nwp 0x07c).  It is
++	 * driven by the wl1283-pwrseq power sequence (above), not a hog: the
++	 * pwrseq must own the line to power-cycle the chip for every wlcore
++	 * firmware boot.
++	 */
++
++};
++
++/*
++ * GPIO4_5 / _8 / _28 / _31: the reference drives all four high
++ * (`GPIO4_OE = 0x6ffffe1c`, `GPIO4_DATAOUT = 0x90000120`, report 118 §10.1,
++ * re-measured session 29), and our boot leaves the whole bank at its reset
++ * state (`OE = 0xffffffff`, `DATAOUT = 0`) — the only GPIO output difference
++ * from the reference that the readable banks do not explain.  Report 118 §10.1
++ * listed them as untested display candidates; the display works now, so they
++ * are more likely the combo's board-level enables.  Mirror the reference.
++ */
++&gpio4 {
++	ref-hog-5 {
++		gpio-hog;
++		gpios = <5 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "gpio4-5";
++	};
++	ref-hog-8 {
++		gpio-hog;
++		gpios = <8 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "gpio4-8";
++	};
++	ref-hog-28 {
++		gpio-hog;
++		gpios = <28 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "gpio4-28";
++	};
++	/*
++	 * GPIO4_31 is NOT hogged: it is the audio "ldo" line (hwio signal 0x92,
++	 * report 210 §3) and the machine driver owns it -- it pulses it low for
++	 * 100 ms and leaves it high, exactly as the reference's codec_gpio_init
++	 * does.  It was only ever a mirror of the reference's boot DATAOUT, and
++	 * the live OE bit is 0 (an input) anyway.
++	 */
++};
++
++/*
++ * The reference also drives four GPIO1 lines high: `GPIO1_DATAOUT = 0x00006044`
++ * (bits 2, 6, 13, 14) with OE bits 2/6/13/14 output.  Linux's boot path resets
++ * GPIO1 outright (`DATAOUT = 0`), so on every boot so far these have been low
++ * while the reference holds them high.
++ *
++ * The TC358764's reset line is still unidentified and the bridge's supplies are
++ * dummy regulators (`supply vddlvds not found`), so a line here is a plausible
++ * RESETN / bridge-power enable — and an unreset bridge cannot answer the DSI
++ * bus turnaround, which is exactly what the log shows ("bta sync failed",
++ * "ID: 0x0").  Only the pads the reference actually muxes as GPIO are set
++ * (gpio_2 at 0x190, gpio_14 at 0x1b4; gpio_13's pad 0x1b0 is in safe mode on
++ * the reference too, and gpio_6's pad is not in the TRM's CORE table).
++ */
++&omap4_pmx_core {
++	/* I2C2 SCL/SDA = pads 0x126/0x128: the touch bus (see &i2c2). */
++	i2c2_pins: i2c2-pins {
++		pinctrl-single,pins = <
++			OMAP4_IOPAD(0x126, 0x0110)	/* i2c2_scl */
++			OMAP4_IOPAD(0x128, 0x0110)	/* i2c2_sda */
++		>;
++	};
++
++	/* Touch IRQ: gpmc_ad11 = gpio_35 = GPIO2_3, input/falling (1917). */
++	touch_irq_pins: touch-irq-pins {
++		pinctrl-single,pins = <
++			OMAP4_IOPAD(0x056, 0x410b)
++		>;
++	};
++
++	/*
++	 * McBSP2 (inside the ABE segment) is the codec's I2S bus.  The pads
++	 * are the OMAP4 ABE McBSP2 balls, as used by omap4-epson-embt2ws.dts.
++	 * Since session 45 (E5) the McBSP is the bit/frame PROVIDER again, so
++	 * clkx and fsx are outputs (PIN_OUTPUT); dr stays an input and dx an
++	 * output -- the McBSP drives both the clock/frame and the data.  The
++	 * 1917 reference is the mirror image (codec master, pads 0x0100 = in).
++	 */
++	mcbsp2_pins: mcbsp2-pins {
++		pinctrl-single,pins = <
++			OMAP4_IOPAD(0x0f6, 0x0000)	/* abe_mcbsp2_clkx, out */
++			OMAP4_IOPAD(0x0f8, 0x0100)	/* abe_mcbsp2_dr, in */
++			OMAP4_IOPAD(0x0fa, 0x0000)	/* abe_mcbsp2_dx, out */
++			OMAP4_IOPAD(0x0fc, 0x0000)	/* abe_mcbsp2_fsx, out */
++		>;
++	};
++
++	/*
++	 * McBSP1 is NOT the codec's port: the reference drives abe_mcbsp1_dx
++	 * (pad 0x102) for another path (the driver's AIF4/MCBSP1 route), and
++	 * its clock pads are inputs.  Keep it disabled; the reference's pad
++	 * values are recorded here for completeness.
++	 */
++	mcbsp1_pins: mcbsp1-pins {
++		pinctrl-single,pins = <
++			OMAP4_IOPAD(0x0fe, 0x0100)	/* abe_mcbsp1_clkx, in */
++			OMAP4_IOPAD(0x100, 0x0100)	/* abe_mcbsp1_dr, in */
++			OMAP4_IOPAD(0x102, 0x0000)	/* abe_mcbsp1_dx, out */
++			OMAP4_IOPAD(0x104, 0x0100)	/* abe_mcbsp1_fsx, in */
++		>;
++	};
++
++	/*
++	 * The WM8994's AIF1 is on **McBSP3** (session 46: the oracle's routing
++	 * log is "AIF 0 Downlink: MM_DL_PORT->MM_EXT_OUT_PORT->MCBSP3", and
++	 * McBSP3 is the only McBSP whose L4_ABE target is active and whose
++	 * registers read while it plays).  The pads are the ABE/PDM group in
++	 * mode 1, with the reference's live values: 0x0109 = mode 1 + input
++	 * enable (clock/frame/data inputs), 0x0009 = mode 1 output (DX).
++	 * McBSP3 is a clock *consumer* of the BCLK/LRCLK net McBSP2 drives.
++	 */
++	mcbsp3_pins: mcbsp3-pins {
++		pinctrl-single,pins = <
++			OMAP4_IOPAD(0x106, 0x0109)	/* abe_mcbsp3_dr, in */
++			OMAP4_IOPAD(0x108, 0x0009)	/* abe_mcbsp3_dx, out */
++			OMAP4_IOPAD(0x10a, 0x0109)	/* abe_mcbsp3_clkx, in */
++			OMAP4_IOPAD(0x10c, 0x0109)	/* abe_mcbsp3_fsx, in */
++		>;
++	};
++
++	/*
++	 * The codec's MCLK1 is the SoC's SCRM AUXCLK1 output (SYS_CLK / 3 =
++	 * 12.8 MHz) on fref_clk2_out, CORE pad 0x19c.  The 1917 driver maps
++	 * AUXCLK1 and locks FLL1 from MCLK1 at 12.8 MHz (report 200).
++	 */
++	codec_mclk_pins: codec-mclk-pins {
++		pinctrl-single,pins = <
++			OMAP4_IOPAD(0x19c, 0x0000)	/* fref_clk2_out */
++		>;
++	};
++
++	/*
++	 * The reference audio driver's codec_gpio_init (hwio signals 0x92/0x93/
++	 * 0x94, report 210 §3): hdq_sio = gpio_127 ("ldo"), gpmc_a20 =
++	 * gpio_44 ("spk"), gpmc_a25 = gpio_49 ("hp").  The pads are already in
++	 * GPIO mode at boot (0x120 = 0x0003) or in panel_en_pins (0x068/0x072),
++	 * so there is deliberately no pinctrl group here: pinctrl-single pins
++	 * are exclusive, and the gpio2 hog already claims 0x068.
++	 */
++
++	gpio1_en_pins: gpio1-en-pins {
++		pinctrl-single,pins = <
++			OMAP4_IOPAD(0x190, 0x0003)	/* gpio_2  (GPIO1_2)  */
++			OMAP4_IOPAD(0x1b4, 0x0003)	/* gpio_14 (GPIO1_14) */
++			/*
++			 * The reference drives these three low as GPIO (reports
++			 * 218/220): our board left them at mode 0, so gpiolib
++			 * could not drive them at all (trap 21) and each pad
++			 * drove its alternate function — 0x050 mode 0 is
++			 * gpmc_ad0..ad1 and 0x074 mode 0 is gpmc_ncs0/1, i.e.
++			 * GPMC bus lines, on a board with no GPMC device.  0x058
++			 * is the same story but its low half is GPIO2_4, owned by
++			 * bridge_pins (trap 229), and 0x088 is already mux 3.
++			 */
++			OMAP4_IOPAD(0x050, 0x0103)	/* gpmc_ad0/1  = gpio_32/33 */
++			OMAP4_IOPAD(0x074, 0x0103)	/* gpmc_ncs0/1 = gpio_50/51 */
++		>;
++	};
++
++	/* FAN5702 EN = GPIO1_13, pad 0x1b0 (TRM mux 3 = gpio_13) */
++	fan5702_pins: fan5702-pins {
++		pinctrl-single,pins = <
++			OMAP4_IOPAD(0x1b0, 0x0003)
++		>;
++	};
++};
++
++&gpio1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&gpio1_en_pins &gpio1_wk31_pins>;
++
++	/*
++	 * GPIO1_0/4/18/28/31: the reference drives these five low and holds
++	 * them (report 218's live capture, report 220).  We left them
++	 * unclaimed, so three of them stayed in mode 0 with their GPMC
++	 * alternate function driving the pad.  Claim them as outputs-low.
++	 */
++	gpio1-ref-low-0 {
++		gpio-hog;
++		gpios = <0 GPIO_ACTIVE_HIGH>;
++		output-low;
++		line-name = "gpio1-0";
++	};
++	gpio1-ref-low-18 {
++		gpio-hog;
++		gpios = <18 GPIO_ACTIVE_HIGH>;
++		output-low;
++		line-name = "gpio1-18";
++	};
++	gpio1-ref-low-28 {
++		gpio-hog;
++		gpios = <28 GPIO_ACTIVE_HIGH>;
++		output-low;
++		line-name = "gpio1-28";
++	};
++	gpio1-ref-low-31 {
++		gpio-hog;
++		gpios = <31 GPIO_ACTIVE_HIGH>;
++		output-low;
++		line-name = "gpio1-31";
++	};
++	gpio1-en-2-hog {
++		gpio-hog;
++		gpios = <2 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "regen1-gpio";
++	};
++	gpio1-en-6-hog {
++		gpio-hog;
++		gpios = <6 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "gpio1-6";
++	};
++	gpio1-en-14-hog {
++		gpio-hog;
++		gpios = <14 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "gpio1-14";
++	};
++};
++
++/ {
++	/*
++	 * The panel rail itself is always on (the LM3532 keeps its register
++	 * state across an OMAP reset, so it is not switched by us); only the
++	 * enable line above is under software control.  Kept as a regulator so
++	 * the LM3532 can name it as `vin-supply` and probe after it.
++	 */
++	panel_vdd: regulator-panel-vdd {
++		compatible = "regulator-fixed";
++		regulator-name = "panel_vdd";
++		regulator-always-on;
++		regulator-boot-on;
++	};
++
++	/*
++	 * Audio "ldo": hwio signal 0x92, hdq_sio / gpio_127 (GPIO4_31).  It must
++	 * be high before the rcS-loaded codec module probes (two boots with it
++	 * left as an input failed the WM8994 ID read with -121), and the
++	 * reference's codec_gpio_init then pulses it low for 100 ms (report 210
++	 * §3).  A boot-on fixed regulator (not always-on) gives both: enabled at
++	 * late_initcall, and the machine driver can force it off/on.
++	 */
++	audio_ldo: regulator-audio-ldo {
++		compatible = "regulator-fixed";
++		regulator-name = "audio-ldo";
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <1800000>;
++		gpio = <&gpio4 31 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		regulator-boot-on;
++	};
++
++	/*
++	 * Backlight: the LM3532 sits at 7-bit 0x38 on the TWL's bus
++	 * (0x48070000 = &i2c1 = /dev/i2c-0), and nothing else drives it at
++	 * splash time on the reference OS either (report 111 §4.3 / 118 §6.1:
++	 * a correct DSS+DSI mode still leaves the panel DARK until this is on).
++	 * default-brightness-level is non-zero on purpose: an LED class device
++	 * otherwise comes up at 0 and nothing lights.
++	 */
++	backlight: backlight {
++		compatible = "led-backlight";
++		leds = <&bl_led>;
++		default-brightness-level = <255>;
++		/*
++		 * default-brightness-level is non-zero on purpose: an LED class
++		 * device otherwise comes up at 0 and nothing lights.  The panel
++		 * node names this as its backlight, so drm_panel unblanks it.
++		 */
++		status = "okay";
++	};
++
++	lcd0: panel-lvds {
++		compatible = "panel-lvds";
++		/* the TC358764 LV_MX map is written as VESA-24 by its driver */
++		data-mapping = "vesa-24";
++		width-mm = <153>;
++		height-mm = <90>;
++		/* drm_panel enables/unblanks this at panel-enable time;
++		 * without the link the backlight stays at bl_power=4 (report 120). */
++		backlight = <&backlight>;
++
++		panel-timing {
++			clock-frequency = <50400000>;
++			hactive = <1024>;
++			vactive = <600>;
++			hback-porch = <138>;
++			hfront-porch = <162>;
++			hsync-len = <20>;
++			vback-porch = <12>;
++			vfront-porch = <12>;
++			vsync-len = <1>;
++			hsync-active = <1>;
++			vsync-active = <1>;
++			de-active = <1>;
++			pixelclk-active = <1>;
++		};
++
++		port {
++			panel_in: endpoint {
++				remote-endpoint = <&tc358764_out>;
++			};
++		};
++	};
++};
++
++/*
++ * TWL6030 BCI charger.  The board carried no charger child at all, so
++ * CONFIG_CHARGER_TWL6030=m built but never probed and the pack ran flat on
++ * USB (session 30, trap 108).  The mainline binding needs the two charger
++ * interrupts and the monitored battery; VBUS voltage is GPADC channel 10 (the
++ * channel the TWL6032 mainline board uses too).  QNX's power service owns the
++ * BCI on the reference, so the charge limits the bootloader left in
++ * CHARGERUSB_CTRLLIMIT1/2 are the fallback when the profile reports none.
++ */
++&twl {
++	charger {
++		compatible = "ti,twl6030-charger";
++		interrupts = <2>, <5>;
++		io-channels = <&twl_gpadc 10>;
++		io-channel-names = "vusb";
++		monitored-battery = <&battery>;
++	};
++};
++
++/*
++ * Battery profile for the charger, deliberately separate from the bq27541
++ * gauge node: power_supply_get_battery_info() resolves `monitored-battery` and
++ * requires compatible = "simple-battery", otherwise the BCI probe fails with
++ * -ENODEV (measured in session 31).  No properties on purpose: the driver then
++ * falls back to the bootloader's CHARGERUSB_CTRLLIMIT1/2, measured on this
++ * unit as 0x21 -> 4.16 V and 0x08 -> 900 mA, both inside its accepted ranges.
++ */
++/ {
++	battery: battery {
++		compatible = "simple-battery";
++	};
++};
++
++/*
++ * Audio: the WM8994 codec on ABE/McBSP2.  The ABE segment is enabled in
++ * omap4-l4-abe.dtsi with WD_TIMER3 off (report 199).  Since session 45 (E5)
++ * the McBSP2 is the bit/frame clock provider and the codec is the AIF1 slave
++ * (the non-reference design: the codec's MCLK1 does not clock under our
++ * image, reports 206/209).
++ */
++&mcbsp2 {
++	#sound-dai-cells = <0>;
++	pinctrl-names = "default";
++	pinctrl-0 = <&mcbsp2_pins>;
++	status = "okay";
++};
++
++/*
++ * McBSP1 is not the codec's port; the reference drives its DX for another
++ * path (AIF4/MCBSP1).  Leave it disabled.
++ */
++&mcbsp1 {
++	#sound-dai-cells = <0>;
++	pinctrl-names = "default";
++	pinctrl-0 = <&mcbsp1_pins>;
++	status = "disabled";
++};
++
++/*
++ * McBSP3 is the WM8994's AIF1 port (the ABE's MCBSP3).  It is a clock
++ * consumer of the BCLK/LRCLK net McBSP2 drives, transmitting PCM on its DX.
++ */
++&mcbsp3 {
++	#sound-dai-cells = <0>;
++	pinctrl-names = "default";
++	pinctrl-0 = <&mcbsp3_pins>;
++	status = "okay";
++};
++
++/ {
++	/*
++	 * The board machine driver owns the DAI link (McBSP2 <-> wm8994-aif1).
++	 * Since E5 the McBSP2 is the bit/frame provider and the codec's FLL1 is
++	 * locked from the BCLK it generates, so the codec's MCLK1 (AUXCLK1) is
++	 * no longer on the audio path -- the pad stays muxed only because the
++	 * reference has it and it is harmless.  Replaces the generic
++	 * simple-audio-card, which cannot drive the codec's clock.
++	 */
++	sound {
++		compatible = "blackberry,playbook-wm8994";
++		pinctrl-names = "default";
++		pinctrl-0 = <&codec_mclk_pins>;
++
++		/*
++		 * Board audio enables, from the reference's codec_gpio_init
++		 * (report 210 §3): pulse the "ldo" line low for 100 ms and
++		 * leave it high; hp is an input; spk is the speaker amplifier
++		 * enable, driven by the machine driver (active low).
++		 */
++		ldo-supply = <&audio_ldo>;
++		hp-gpios = <&gpio2 17 GPIO_ACTIVE_HIGH>;
++		/*
++		 * The speaker amplifier enable (the reference's `spk`, hwio
++		 * signal 0x93 / pad 0x068 / GPIO2_12).  Active LOW: the driver
++		 * drives it high while idle and low while the speakers play.
++		 */
++		spk-gpios = <&gpio2 12 GPIO_ACTIVE_HIGH>;
++		/*
++		 * The audio "boost" enable (GPIO1_15, the reference's QNX-only
++		 * output; the startup table leaves it low and the running OS
++		 * raises it).  The speaker stays silent without it, so it is the
++		 * amplifier rail/enable the QNX audio stack asks powerman for
++		 * ("audio_boost").  Confirmed on the bench in session 47.
++		 */
++		boost-gpios = <&gpio1 15 GPIO_ACTIVE_HIGH>;
++	};
++};
+--- a/arch/arm/boot/dts/ti/omap/twl6030.dtsi
++++ b/arch/arm/boot/dts/ti/omap/twl6030.dtsi
+@@ -97,7 +97,7 @@
+ 		#pwm-cells = <2>;
+ 	};
+ 
+-	gpadc {
++	twl_gpadc: gpadc {
+ 		compatible = "ti,twl6030-gpadc";
+ 		interrupts = <3>;
+ 		#io-channel-cells = <1>;

@@ -1,0 +1,275 @@
+Subject: [PATCH] playbook-winchester: generic driver fixes (submittable upstream)
+
+Split from kernel/patches/0001-playbook-winchester-7.3.3.patch for
+upstream review.  8 files, +101/-9.
+
+Files:
+  drivers/net/wireless/ti/wl12xx/main.c
+  drivers/net/wireless/ti/wl12xx/wl12xx.h
+  drivers/phy/ti/phy-omap-usb2.c
+  drivers/usb/gadget/function/u_ether.c
+  drivers/usb/musb/musb_gadget.c
+  drivers/usb/musb/omap2430.c
+  drivers/usb/phy/phy-twl6030-usb.c
+  sound/soc/ti/omap-mcbsp.c
+
+--- a/drivers/net/wireless/ti/wl12xx/main.c
++++ b/drivers/net/wireless/ti/wl12xx/main.c
+@@ -234,7 +234,14 @@
+ 		.forced_ps                   = false,
+ 		.keep_alive_interval         = 55000,
+ 		.max_listen_interval         = 20,
+-		.sta_sleep_auth              = WL1271_PSM_ILLEGAL,
++		/*
++		 * PlayBook/WL1283: ELP is unusable on this board.  When the
++		 * chip is allowed to enter ELP the first FW-status read after
++		 * wake times out (CMD53 to 0x1efc0, 84 bytes, byte mode) and
++		 * wlcore recovery-loops.  Keep the chip in CAM (always awake);
++		 * dynamic PS while associated is unaffected.
++		 */
++		.sta_sleep_auth              = WL1271_PSM_CAM,
+ 		.suspend_rx_ba_activity      = 0,
+ 	},
+ 	.itrim = {
+@@ -590,7 +597,13 @@
+ #define WL127X_PLT_FW_NAME	"ti-connectivity/wl127x-fw-5-plt.bin"
+ 
+ #define WL128X_FW_NAME_MULTI	"ti-connectivity/wl128x-fw-5-mr.bin"
+-#define WL128X_FW_NAME_SINGLE	"ti-connectivity/wl128x-fw-5-sr.bin"
++/*
++ * PlayBook/WL1283: the 5-sr service pack boots but panics on the first scan,
++ * so the single-role firmware is the older 4-sr one (report 235).  The floor
++ * in wl12xx.h is lowered to match; keep both files installed so the choice is
++ * a one-line change.
++ */
++#define WL128X_FW_NAME_SINGLE	"ti-connectivity/wl128x-fw-4-sr.bin"
+ #define WL128X_PLT_FW_NAME	"ti-connectivity/wl128x-fw-5-plt.bin"
+ 
+ static int wl127x_prepare_read(struct wl1271 *wl, u32 rx_desc, u32 len)
+--- a/drivers/net/wireless/ti/wl12xx/wl12xx.h
++++ b/drivers/net/wireless/ti/wl12xx/wl12xx.h
+@@ -33,9 +33,17 @@
+ #define WL128X_CHIP_VER		7
+ /* minimum single-role FW version for wl128x */
+ #define WL128X_IFTYPE_SR_VER	3
+-#define WL128X_MAJOR_SR_VER	10
++/*
++ * PlayBook/WL1283: the SR firmware floor is 7.3.5.0, not upstream's
++ * 7.3.10.133, because the newer service pack does not work on this board:
++ * wl128x-fw-5-sr.bin (7.3.10.0.142) boots but PANICS on the first scan
++ * (no scan-complete event, then WL1271_SCAN_TIMEOUT and an unintended
++ * recovery), whereas wl128x-fw-4-sr.bin (7.3.5.0.98) scans normally
++ * (~20 BSS per scan, no errors).  Report 235.
++ */
++#define WL128X_MAJOR_SR_VER	5
+ #define WL128X_SUBTYPE_SR_VER	WLCORE_FW_VER_IGNORE
+-#define WL128X_MINOR_SR_VER	133
++#define WL128X_MINOR_SR_VER	0
+ /* minimum multi-role FW version for wl128x */
+ #define WL128X_IFTYPE_MR_VER	5
+ #define WL128X_MAJOR_MR_VER	7
+--- a/drivers/phy/ti/phy-omap-usb2.c
++++ b/drivers/phy/ti/phy-omap-usb2.c
+@@ -109,6 +109,7 @@
+ 
+ 	phy = phy_to_omapusb(x);
+ 	phy->comparator = comparator;
++	usb_put_phy(x);
+ 	return 0;
+ }
+ EXPORT_SYMBOL_GPL(omap_usb2_set_comparator);
+--- a/drivers/usb/gadget/function/u_ether.c
++++ b/drivers/usb/gadget/function/u_ether.c
+@@ -553,6 +553,23 @@
+ 		}
+ 	}
+ 
++	/*
++	 * Some controllers' DMA engines (e.g. musb HSDMA on RTL >= 1.80)
++	 * refuse buffers that are not 4-byte aligned and silently fall back
++	 * to programmed I/O.  The network stack's skb data is commonly
++	 * 2 mod 4, so copy such frames into an aligned allocation.
++	 */
++	if ((unsigned long)skb->data & 3) {
++		struct sk_buff *aligned;
++
++		aligned = netdev_alloc_skb(dev->net, skb->len);
++		if (aligned) {
++			skb_put_data(aligned, skb->data, skb->len);
++			dev_kfree_skb_any(skb);
++			skb = aligned;
++		}
++	}
++
+ 	length = skb->len;
+ 	req->buf = skb->data;
+ 	req->context = skb;
+--- a/drivers/usb/musb/musb_gadget.c
++++ b/drivers/usb/musb/musb_gadget.c
+@@ -1786,6 +1786,13 @@
+ 	musb->g.name = musb_driver_name;
+ 	/* don't support otg protocols */
+ 	musb->g.is_otg = 0;
++	/*
++	 * The HSDMA engine (RTL >= 1.80) refuses buffers that are not 4-byte
++	 * aligned, and u_ether's default NET_IP_ALIGN reserve makes every RX
++	 * buffer 2 mod 4 -- i.e. every transfer silently falls back to PIO.
++	 * Tell u_ether not to reserve, so buffer addresses stay aligned.
++	 */
++	musb->g.quirk_avoids_skb_reserve = 1;
+ 	INIT_DELAYED_WORK(&musb->gadget_work, musb_gadget_work);
+ 	musb_g_init_endpoints(musb);
+ 
+--- a/drivers/usb/musb/omap2430.c
++++ b/drivers/usb/musb/omap2430.c
+@@ -33,6 +33,7 @@
+ 	struct platform_device	*musb;
+ 	enum musb_vbus_id_status status;
+ 	struct work_struct	omap_musb_mailbox_work;
++	struct mutex		set_mailbox_lock;
+ 	struct device		*control_otghs;
+ 	unsigned int		is_runtime_suspended:1;
+ 	unsigned int		needs_resume:1;
+@@ -93,6 +94,15 @@
+ 	struct musb *musb = glue_to_musb(glue);
+ 	int error;
+ 
++	/*
++	 * Two contexts call this: the VBUS/ID work item (the intended owner)
++	 * and musb_start() via omap2430_musb_enable().  On SMP they can run
++	 * at the same time and corrupt the OTG state machine, so serialize
++	 * them.  Both are sleepable contexts and the body already sleeps in
++	 * pm_runtime_get_sync().
++	 */
++	mutex_lock(&glue->set_mailbox_lock);
++
+ 	pm_runtime_get_sync(musb->controller);
+ 
+ 	dev_dbg(musb->controller, "VBUS %s, devctl %02x\n",
+@@ -154,6 +164,7 @@
+ 	pm_runtime_put_autosuspend(musb->controller);
+ 	atomic_notifier_call_chain(&musb->xceiv->notifier,
+ 			musb->xceiv->last_event, NULL);
++	mutex_unlock(&glue->set_mailbox_lock);
+ }
+ 
+ 
+@@ -392,6 +403,7 @@
+ 	_glue	= glue;
+ 
+ 	INIT_WORK(&glue->omap_musb_mailbox_work, omap_musb_mailbox_work);
++	mutex_init(&glue->set_mailbox_lock);
+ 
+ 	ret = platform_device_add_resources(musb, pdev->resource, pdev->num_resources);
+ 	if (ret) {
+--- a/drivers/usb/phy/phy-twl6030-usb.c
++++ b/drivers/usb/phy/phy-twl6030-usb.c
+@@ -154,7 +154,7 @@
+ 
+ 	twl->usb3v3 = regulator_get(twl->dev, "usb");
+ 	if (IS_ERR(twl->usb3v3))
+-		return -ENODEV;
++		return PTR_ERR(twl->usb3v3);
+ 
+ 	/* Program the USB_VBUS_CTRL_SET and set VBUS_ACT_COMP bit */
+ 	twl6030_writeb(twl, TWL_MODULE_USB, 0x4, USB_VBUS_CTRL_SET);
+@@ -326,6 +326,11 @@
+ 	return 0;
+ }
+ 
++static void twl6030_usb_clear_comparator(void *data)
++{
++	omap_usb2_set_comparator(NULL);
++}
++
+ static int twl6030_usb_probe(struct platform_device *pdev)
+ {
+ 	struct twl6030_usb	*twl;
+@@ -361,6 +366,10 @@
+ 		return -EPROBE_DEFER;
+ 	}
+ 
++	ret = devm_add_action_or_reset(dev, twl6030_usb_clear_comparator, NULL);
++	if (ret)
++		return ret;
++
+ 	/* init spinlock for workqueue */
+ 	spin_lock_init(&twl->lock);
+ 
+--- a/sound/soc/ti/omap-mcbsp.c
++++ b/sound/soc/ti/omap-mcbsp.c
+@@ -37,6 +37,12 @@
+ 
+ static void omap_mcbsp_dump_reg(struct omap_mcbsp *mcbsp)
+ {
++	/*
++	 * Off by default: this runs on every stream start, and the console is
++	 * fbcon, so an info-level dump is 14 synchronous writes per stream
++	 * (traps 52/293).  Enable it on the bench with dynamic debug when the
++	 * L4_ABE target cannot be read from userspace (trap 158).
++	 */
+ 	dev_dbg(mcbsp->dev, "**** McBSP%d regs ****\n", mcbsp->id);
+ 	dev_dbg(mcbsp->dev, "DRR2:  0x%04x\n", MCBSP_READ(mcbsp, DRR2));
+ 	dev_dbg(mcbsp->dev, "DRR1:  0x%04x\n", MCBSP_READ(mcbsp, DRR1));
+@@ -815,7 +821,8 @@
+ 	if (mcbsp->latency[stream2])
+ 		cpu_latency_qos_update_request(&mcbsp->pm_qos_req,
+ 					       mcbsp->latency[stream2]);
+-	else if (mcbsp->latency[stream1])
++	else if (mcbsp->latency[stream1] &&
++		 cpu_latency_qos_request_active(&mcbsp->pm_qos_req))
+ 		cpu_latency_qos_remove_request(&mcbsp->pm_qos_req);
+ 
+ 	mcbsp->latency[stream1] = 0;
+@@ -823,6 +830,8 @@
+ 	if (!snd_soc_dai_active(cpu_dai)) {
+ 		omap_mcbsp_free(mcbsp);
+ 		mcbsp->configured = 0;
++		mcbsp->active_rate = 0;
++		mcbsp->active_width = 0;
+ 	}
+ }
+ 
+@@ -972,8 +981,23 @@
+ 
+ 	dma_data->maxburst = pkt_size;
+ 
+-	if (mcbsp->configured) {
+-		/* McBSP already configured by another stream */
++	format = mcbsp->fmt & SND_SOC_DAIFMT_FORMAT_MASK;
++
++	/*
++	 * The OSS layer opens a stream at its defaults and re-negotiates on
++	 * every SNDCTL_DSP_* ioctl, so the first hw_params can be mono at the
++	 * final rate and width; a later stereo call would then be skipped by a
++	 * rate/width comparison alone.  That leaves XPHASE clear (one word per
++	 * frame): the left channel plays and the right slot is silent.
++	 * Compare the channel layout the register shadow was programmed for as
++	 * well -- XPHASE is what the driver sets for 2-channel I2S/LEFT_J.
++	 */
++	if (mcbsp->configured && mcbsp->active_rate == params_rate(params) &&
++	    mcbsp->active_width == params_width(params) &&
++	    !!(mcbsp->cfg_regs.xcr2 & XPHASE) ==
++	    (channels > 1 && (format == SND_SOC_DAIFMT_I2S ||
++			      format == SND_SOC_DAIFMT_LEFT_J))) {
++		/* McBSP already configured by another stream, same format */
+ 		return 0;
+ 	}
+ 
+@@ -981,7 +1005,6 @@
+ 	regs->xcr2	&= ~(RPHASE | XFRLEN2(0x7f) | XWDLEN2(7));
+ 	regs->rcr1	&= ~(RFRLEN1(0x7f) | RWDLEN1(7));
+ 	regs->xcr1	&= ~(XFRLEN1(0x7f) | XWDLEN1(7));
+-	format = mcbsp->fmt & SND_SOC_DAIFMT_FORMAT_MASK;
+ 	wpf = channels;
+ 	if (channels == 2 && (format == SND_SOC_DAIFMT_I2S ||
+ 			      format == SND_SOC_DAIFMT_LEFT_J)) {
+@@ -1050,6 +1073,8 @@
+ 
+ 	omap_mcbsp_config(mcbsp, &mcbsp->cfg_regs);
+ 	mcbsp->wlen = wlen;
++	mcbsp->active_rate = params_rate(params);
++	mcbsp->active_width = params_width(params);
+ 	mcbsp->configured = 1;
+ 
+ 	return 0;

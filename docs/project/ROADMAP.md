@@ -238,20 +238,33 @@ command, the three states, the A/B),
   `epitaph` draw counters (`render=`/`swap=`) are already in the tinydm log and
   are the cheap instrument.  Also the cosmetic-glitch item (trap 350).
 
-* **(7a-restore) RESTORE THE PURGED SYSTEM STACK — do this first** — the
-  session-94 catacomb removal (`apk del postmarketos-ui-catacomb …`) **purged 215
-  packages**, because that UI package was the dependency hub for the whole Nura
-  stack: `networkmanager` (+ wifi/cli/tui/wwan), `wpa_supplicant`, **`dbus`**,
-  `polkit`, `elogind`, `pipewire`, `pulseaudio`, `alsa-utils`, `bluez`,
-  `plymouth`, and basics like `dmesg`/`lsblk`/`findmnt`.  On the unit that is
-  **no Wi-Fi** (Cheip's page drives `nmcli`, absent; no system D-Bus), no audio,
-  no Bluetooth, and **no DNS**, so it cannot fetch anything to repair itself.
-  **Closes when** `nmcli -t -f RUNNING,STATE general` answers, `nmcli dev wifi
-  list` returns networks, `wlan0` is `state UP`, and (if wanted) audio and
-  Bluetooth work.  **Recipe:** trap 483 — offline from the host cache
-  `local/work/nura/work/cache_apk_armv7/` (all verified present), closures in
-  order (dbus first, then NetworkManager/wpa_supplicant — **not `iw`**, which was
-  never installed), then the OpenRC runlevels.
+* **(7a-restore) DONE (session 95) — the purged system stack is restored and the
+  unit is online again.**  The session-94 catacomb removal (`apk del
+  postmarketos-ui-catacomb …`) had **purged 215 packages**, because that UI
+  package was the dependency hub for the whole Nura stack: `networkmanager`
+  (+ wifi/cli/tui/wwan), `wpa_supplicant`, **`dbus`**, `polkit`, `elogind`,
+  `pipewire`, `pulseaudio`, `alsa-utils`, `bluez`, `plymouth`, `chrony`, and
+  basics like `dmesg`/`lsblk`/`findmnt`/`iproute2`.  That left **no Wi-Fi** (no
+  `nmcli`, no system D-Bus), no audio, no Bluetooth, no boot splash, **no DNS**,
+  and no way to repair itself online.
+  **Restored offline in session 95** from the host cache
+  `local/work/nura/work/cache_apk_armv7/` — 20 packages in the dbus/NetworkManager/
+  wpa_supplicant/util-linux closures, then the rest online once DNS returned
+  (chrony, the audio/Bluetooth/polkit/elogind/plymouth closure).
+  **The recipe's missing piece was `dbus-daemon-launch-helper`** — without it
+  every D-Bus *activation* fails with ENOENT and `wlan0` never leaves
+  `unavailable`, even though `wpa_supplicant` itself runs.  **Full recipe, the
+  trap, and the three red herrings (the lowercase `networkmanager` service name,
+  the harmless `1 error` mkinitfs trigger, and the `NO_IR` 5 GHz channels under
+  `country=00`): trap 483.**
+  **Verified on the unit:** `nmcli -t -f RUNNING,STATE general` ->
+  `running:connected`; `nmcli dev wifi list` returns 33–41 networks (non-empty);
+  `wlan0` is `connected` with `192.168.0.231/24` and a default route; DNS
+  resolves; `apk update` reaches all four mirrors (34 292 packages); audio
+  enumerates (`aplay -l` shows the WM8994); Bluetooth, elogind, polkit, chrony
+  and plymouth are installed and their services start.  **`rfkill`'s dangling
+  runlevel link was deleted** — `CONFIG_RFKILL` is not in the kernel, so that
+  service can never exist.
 
 * **(7a-cheip) DONE (session 94) — the desktop UI is Cheip OS and catacomb is
   removed.**  Full history, settings and traps in
@@ -301,43 +314,64 @@ command, the three states, the A/B),
   **Closes with:** the lock screen's icon and small text clean on the GL
   renderer across repeated runs.
 
-* **(7a-cheip-renderer) a BATCHING GL renderer for the GPU back** — **the
-  measured answer to "render on the GPU".**  The operator's principle is right —
-  CPU raster is wasted cycles — but FemtoVG is the wrong renderer for this DDK:
-  it emits one draw per path (two per antialiased path), and per-draw cost in the
-  closed driver is ~0.16 ms, so the GL path does **3 fps at 12 % CPU** against the
-  software renderer's **30 fps** (`tools/bench/gpu/pvr-gles-bench.c`: fill rate is
-  excellent — 12.3 Mpix of blended overdraw in 5 ms — and 400 batched quads take
-  0.1 ms against 63 ms for 400 separate draws).  **Closes when** the shell holds
-  ~30 fps on the GPU with geometry batched into few draw calls.  **Candidate:**
-  the `device-skia` feature — Skia's Ganesh batches — which needs a heavy armv7
-  build (skia-safe compiles with clang and wants libstdc++ in the sysroot; the
-  upstream `scripts/cross-sysroot.sh` list already includes what Skia needs).
-  Verify first that Skia's per-draw cost is not the same 0.16 ms — draw a few
-  hundred rects through it and time it — before committing to the build.
+* **(7a-cheip-renderer) a BATCHING GL renderer for the GPU back — the premise is
+  now MEASURED, and the next step is a Ganesh prototype, not a build.**  Step 0
+  of session 95 re-ran the question with a real barrier (trap 484: session 94's
+  `glFinish` timings were lower bounds — `glFinish` does not wait for FBO work on
+  this DDK, and 12.3 Mpix "finished" in 0.0 ms).  Corrected, over the same 400
+  quads and the same VBO, median of 5 runs:
 
-* **(7a-port-clean) a CLEAN, UPSTREAMABLE PORT** — **session 95's other half**
-  (operator).  `kernel/patches/0001-playbook-winchester-7.3.3.patch` is **67
-  files, +7546/−84**, and a large part is bring-up instrumentation (`pb_event`
-  checkpoints across `mm/vmalloc.c`, `init/`, `kernel/async.c`,
-  `base/power/runtime.c`, `base/dd.c`, `gpio-omap.c`, `bus/ti-sysc.c`,
-  `do_mounts.c`, `main.c`, `head.S`/`compressed/*`, plus `PBC`/`PBS`/`PBG`
-  `pr_debug`s) and one-off board hacks (`omap4-common.c` DRAM barrier off,
-  `clk-twl.c` clk32kg enable, `twl-core.c` watchdog reload).
-  **Split by purpose:** (a) board description — the DTS is the real upstream
-  vehicle; (b) new drivers (`playbook-munin`, `playbook-wm8994`, `isl9519`,
-  `cm3217`, `leds-fan5702`, `pbmon`); (c) generic, submittable driver fixes
-  (`u_ether` TX alignment for musb HSDMA, `omap2430` mailbox mutex,
-  `phy-twl6030-usb` comparator lifetime, `wl12xx` CAM + firmware floor); (d)
-  instrumentation + board hacks.  **Deliverable:** line counts per class, and a
-  `devices/blackberry-playbook/` layout mirroring
-  `local/work/cheip-os/docs/PORTING.md` (`kernel/*.patch` numbered with a header,
-  `device.json`, `ucm/`), with class (d) as a separate debug patch.
-  **Closes when:** the production patch is only (a)+(b)+(c), it boots, and the
-  debug patch can be dropped without losing a capability.  The operator's
-  suggestion — bare Linux 7.3.3 + a fresh postmarketOS — is the way to *prove*
-  it; do it after the inventory, as a deliberate flash cycle (`SAFETY.md`,
-  trap 353, operator approval, hd3 `5d3eac8f…` as the way back).
+  | arm | per frame | per element |
+  |---|---|---|
+  | femtovg's real `concave_fill` sequence | **427 ms** | **0.133 ms/path** |
+  | batched (one upload, one state set, one indexed draw) | **5.1 ms** | 0.012 ms |
+  | fill, 12.3 Mpix of blended overdraw | 30–40 ms | — |
+
+  `0.133 ms/path × ~2 500 paths ≈ 3 fps`, reproducing session 94 from first
+  principles.  So **the cost is per-draw/per-state and batching is the cure** —
+  but ~5 ms/frame is a floor for *400 same-paint rects*, and a real UI is many
+  paint classes plus text; Skia still pays C++ prep on a 2-core 1 GHz Cortex-A9.
+  **Closes when** a Ganesh/`device-skia` **prototype times a realistic element
+  set end-to-end on the unit**: under ~16 ms and it is worth building; if not,
+  the software renderer is the answer and the GL route is closed on this DDK.
+  **The desktop stays on `linuxkms-software` until that number exists**
+  (DECISIONS §148).  Numbers and the `glFinish` trap: `tools/bench/gpu/README.md`,
+  `pvr-gles-bench.c`.
+
+* **(7a-port-clean) the split is DONE; two things remain before submission
+  (session 95).**  `kernel/patches/0001-playbook-winchester-7.3.3.patch` (**67
+  files, +7546/−84**) is now split by purpose into
+  **`devices/blackberry-playbook/kernel/`**, in the shape
+  `local/work/cheip-os/docs/PORTING.md` defines — numbered patches with headers,
+  a `device.json`, and a README saying what each part is for.  Every file is
+  assigned and the assignments are **disjoint**:
+
+  | patch | files | + | − | purpose |
+  |---|---|---|---|---|
+  | `0001-board-dts` | 6 | 1518 | 7 | board description (the real upstream vehicle) |
+  | `0002-new-drivers` | 19 | 3567 | 0 | munin, wm8994, isl9519, cm3217, fan5702, pbmon |
+  | `0003-generic-fixes` | 8 | 101 | 9 | u_ether, omap2430, twl6030-usb, omap-usb2, wl12xx, mcbsp |
+  | `0004-display` | 4 | 1202 | 58 | dsi, pll, dss, tc358764 |
+  | `0005-board-hacks` | 8 | 226 | 5 | DRAM barrier, clk32kg, watchdog, runtime-PM, hsmmc, pvrsgx |
+  | `0900-debug` | 22 | 904 | 8 | pb_event/DEBUG_LL checkpoints — **never ship** |
+
+  **The brief's key requirement is met:** the production series (0001–0005)
+  applies to a pristine 7.3.3 tree **with no `0900`**, the result contains no
+  `pb_event` reference, and `0900` still layers on top for a debug build.  That
+  took real work — `0005` originally carried 30 lines of `pb_event()` tracing
+  that only `0900` defines, so the production series **did not build** without
+  the debug patch.  Those lines were tracing, not behaviour, and were removed
+  (verified: every board hack's functional marker is still present).
+  **Still open before submission:** (1) move the ordinary `pr_debug()`/`printk`
+  tracing (`PBX`/`PBIRQ`/`PBREQ`/`PBSIO`/`PBM`/`PBINI`) out of `0005`'s
+  `omap_hsmmc.c` into `0900`; (2) the **wl12xx threaded-IRQ recovery loop** the
+  session-95 bench exposed (17 `wlcore/main.c:880` warnings — a nonzero IRQ
+  return makes `wlcore` reload the firmware; our CAM/4-sr fixes cover the ELP and
+  5-sr-panic bugs, not this one).  **Closes when:** the production series is only
+  (a)+(b)+(c)+display, it boots, the debug patch can be dropped with no
+  capability lost, and the operator has approved a from-scratch
+  bare-7.3.3 + fresh-postmarketOS cycle (`SAFETY.md`, trap 353, hd3 `5d3eac8f…`
+  as the way back).
 
 
 * **(7a-cpu) attach the CPU supply, or confirm 1.35 V for all OPPs and settle the
