@@ -5350,16 +5350,42 @@ report 121 §3/§11/§12.
            for offscreen FBOs** (femtovg `framebuffer.rs`) — so with a
            stencil-less config the clipped fills come out wrong.  Slint's linuxkms
            GBM backend did not ask glutin for depth or stencil
-           (`display/gbmdisplay.rs`, `config_template_builder`); the fix is
-           `.with_depth_size(24).with_stencil_size(8)`.  Distinguish this from a
-           *texture upload* fault: the SGX's upload path is measured faithful
-           (`tools/bench/gpu/pvr-gles-{upload,atlas,filter}.c`), so a damaged
-           **icon** (a path fill) is this, while damaged **glyphs** may be the
-           atlas sampling below.  (Session 94.)
-           **However: requesting the stencil was BUILT, INSTALLED and looked at,
-           and it did NOT change the visible damage.**  It remains a correct
-           config request (the fills genuinely have no stencil without it) but it
-           is not the cause of the artifact — see trap 485.  (Session 94.)
+           (`display/gbmdisplay.rs`, `config_template_builder`).
+           **This was tried and does NOT fix the observable artifact:**
+           `.with_depth_size(24).with_stencil_size(8)` was built, installed and
+           looked at, and the lock icon was still damaged.  It is kept as a
+           *correctness* request (without it the fills genuinely have no stencil),
+           not as a fix.  Distinguish it from a texture fault: the SGX's upload
+           path is measured faithful (`tools/bench/gpu/pvr-gles-{upload,atlas,filter}.c`).
+           The visible defect is **open and intermittent** — trap 485.  (Session 94.)
+
+483. **Removing a UI meta-package can remove the SESSION MANAGER, and
+           reinstalling it resets its config file.**  `apk del
+           postmarketos-ui-catacomb` also removed **`tinydm`**, because that UI
+           package depends on it; the unit then booted with **no session at all**
+           (`ps` showed no `tinydm`, no shell).  Reinstalling `tinydm` from the
+           pmbootstrap APK cache then **reset `/etc/conf.d/tinydm`**, putting
+           `AUTOLOGIN_UID` back to the commented default **1000** while `playbook`
+           is **10000**, so `tinydm` refused to start ("unable to find user with
+           uid 1000").  Two rules: **read the reverse dependencies before
+           removing a package**, and **re-check a package's `/etc/conf.d` (and
+           any other edited config it owns) after reinstalling it**.  Recover
+           offline with the host's cache at
+           `local/work/nura/work/cache_apk_armv7/` (`tinydm`, `tinydm-openrc`,
+           `setpriv`, `libcap-ng`, `autologin`) when the unit has no DNS.
+           (Session 94.)
+
+484. **A probe that reports 100 % wrong, uniformly, is usually the probe — not
+           the device.**  A first run of the GL texture-atlas probe reported all
+           12 cases `GARBLED (n/n wrong)`, including the aligned `x=0` ones, which
+           would be a bizarre driver defect.  The cause was the comparison: it
+           flipped the readback rows (`ATLAS-1-(y+oy)`) while `glReadPixels` row 0
+           is the framebuffer bottom and the fullscreen quad maps `v=0` to it, so
+           no flip was wanted — every sample read a zeroed row.  With the mapping
+           corrected, **all 12 cases passed**.  Before believing a sweep, check
+           that the *control* case (aligned/zero/trivial) passes; a uniform
+           failure is the tool.  (Session 94; cf. trap 473's "measure on the
+           target ABI" and trap 456's "a size match is not a content match".)
 
 485. **A rendering artifact shared by two INDEPENDENT clients on one driver is
            evidence about the driver, not proof against it — and the cheap
@@ -5413,41 +5439,15 @@ report 121 §3/§11/§12.
            the *same geometry* in one indexed draw takes 0.1 ms.  FemtoVG emits
            one draw per path and **two plus 2x16 uniform uploads for every
            antialiased path** (`concave_fill` = stencil pass + cover pass), so a
-           few hundred UI elements cost ~0.3 s per frame.  The fix is a
-           **batching** renderer (Skia's Ganesh), not a faster GPU:
-           ROADMAP `7a-cheip-renderer`.  **Measurement trap inside this one:** the
-           first version of the benchmark reported 1.45 ms/draw because it used
-           client-side vertex arrays instead of a VBO — 9x the real cost.  When
-           benchmarking a driver, replicate the *exact* API shape the real client
-           uses.  (Session 94.)
-
-483. **Removing a UI meta-package can remove the SESSION MANAGER, and
-           reinstalling it resets its config file.**  `apk del
-           postmarketos-ui-catacomb` also removed **`tinydm`**, because that UI
-           package depends on it; the unit then booted with **no session at all**
-           (`ps` showed no `tinydm`, no shell).  Reinstalling `tinydm` from the
-           pmbootstrap APK cache then **reset `/etc/conf.d/tinydm`**, putting
-           `AUTOLOGIN_UID` back to the commented default **1000** while `playbook`
-           is **10000**, so `tinydm` refused to start ("unable to find user with
-           uid 1000").  Two rules: **read the reverse dependencies before
-           removing a package**, and **re-check a package's `/etc/conf.d` (and
-           any other edited config it owns) after reinstalling it**.  Recover
-           offline with the host's cache at
-           `local/work/nura/work/cache_apk_armv7/` (`tinydm`, `tinydm-openrc`,
-           `setpriv`, `libcap-ng`, `autologin`) when the unit has no DNS.
-           (Session 94.)
-
-484. **A probe that reports 100 % wrong, uniformly, is usually the probe — not
-           the device.**  A first run of the GL texture-atlas probe reported all
-           12 cases `GARBLED (n/n wrong)`, including the aligned `x=0` ones, which
-           would be a bizarre driver defect.  The cause was the comparison: it
-           flipped the readback rows (`ATLAS-1-(y+oy)`) while `glReadPixels` row 0
-           is the framebuffer bottom and the fullscreen quad maps `v=0` to it, so
-           no flip was wanted — every sample read a zeroed row.  With the mapping
-           corrected, **all 12 cases passed**.  Before believing a sweep, check
-           that the *control* case (aligned/zero/trivial) passes; a uniform
-           failure is the tool.  (Session 94; cf. trap 473's "measure on the
-           target ABI" and trap 456's "a size match is not a content match".)
+           few hundred UI elements cost ~0.3 s per frame.  The candidate fix is a
+           **batching** renderer (Skia's Ganesh), not a faster GPU — but confirm
+           the premise first (HANDOFF §4a): ROADMAP `7a-cheip-renderer`.
+           **Measurement trap inside this one:** the first version of the
+           benchmark reported 1.45 ms/draw because it used client-side vertex
+           arrays instead of a VBO — 9x the real cost.  When benchmarking a
+           driver, replicate the *exact* API shape the real client uses.
+           Reproduced exactly at the session-94 wrap-up (63.1 ms / 0.158 ms per
+           draw), so the number is not a one-off.  (Session 94.)
 
 ## 3. Corrections to older reports
 These corrections are preserved deliberately.

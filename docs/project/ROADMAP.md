@@ -237,45 +237,12 @@ command, the three states, the A/B),
   `epitaph` draw counters (`render=`/`swap=`) are already in the tinydm log and
   are the cheap instrument.  Also the cosmetic-glitch item (trap 350).
 
-* **(7a-cheip) SWITCH THE DESKTOP UI FROM catacomb TO CHEIP OS** — **DONE
-  (session 94)**, with one cosmetic defect open (below).  Operator direction,
-  session 93 (report 299); executed in session 94: cross-built on the host,
-  run out-of-session, installed as the tinydm session, and **catacomb removed**.
-  Decision record: DECISIONS **§146**; evidence: `docs/sessions/session-94.md`.
-  The session launcher pins `SLINT_BACKEND=linuxkms-femtovg` (FemtoVG on the
-  SGX540 — **~2.7 %** of one core idle versus the software renderer's **~45 %**),
-  `SLINT_DRM_FLIP=1` (double-buffered flips; omapdrm implements `DIRTYFB`, so the
-  software path would render in place and tear), and `SLINT_SCALE_FACTOR=1.0`
-  (the full 1024x600 logical screen — a fractional scale breaks femtovg's AA,
-  see `7a-cheip-gl`).  Cheip
-  OS ([`cheipstudio-cmyk/cheip-os`](https://github.com/cheipstudio-cmyk/cheip-os),
-  GPL-3.0) is a Rust+Slint shell on mainline Linux + Nura/postmarketOS, shipped
-  as `cheip-shell` + `postmarketos-ui-cheip` in pmaports.
-  **Why it is expected to work where catacomb does not:** it draws through
-  Slint's `i-slint-backend-linuxkms` — **direct DRM/KMS, no compositor** — with
-  a FemtoVG/software fallback, so the Wayland/`wl_drm`/PRIME path that carries
-  every fault since session 88 (the type-3 render node, `gbm_bo_get_fd_for_plane`
-  −1, `EVENT_OBJECT_WAIT`, the SGX IRQ storm) **is never entered**; and on this
-  unit `card0`/`renderD128` is **omapdrm**, which already does dumb buffers.
-  **It is not an msm8x26-only project:** `devices/` has the Galaxy S4
-  (APQ8064, *plain KMS*, explicitly not the Lumia MDP backend), the Yoga Tab 3
-  (MSM8909 on stock `linux-postmarketos-qcom-msm8916`), and the Motorola
-  Backflip (**ARMv6, 256 MB, no KMS, no GPU**) — a much weaker target than
-  ours.  The shell has **no device checks**; device differences live in
-  `devices/<codename>/`.
-  **Order (from report 299 §5):** read the vendored linuxkms backend and check
-  its DRM needs against `omapdrm` *before* building; cross-build the shell on
-  the host (the cheap gate); run it out-of-session (a spare VT, or `tinydm`
-  stopped — trap 353, ask the operator) so a failed first frame cannot leave the
-  unit with no desktop; only then install it as the UI.  Keep catacomb
-  installed and revertible until Cheip runs.
-  **Close test — MET (session 94):** the shell comes up on the panel from a
-  normal boot, driven by `tinydm` as the session, with touch working, and
-  catacomb is no longer the session.  Kumo is **out of scope** for this item (it
-  is a Wayland client and would run in Cheip's own compositor — a different
-  path, report 299 §6).
+* **(7a-cheip) DONE (session 94) — the desktop UI is Cheip OS and catacomb is
+  removed.**  Full history, settings and traps in
+  `docs/history/ROADMAP-CLOSED.md` §7a-cheip, DECISIONS §146 and
+  `docs/sessions/session-94.md`.  Two threads stay open below.
 
-  **Open under it — the GL glyph/icon glitch (7a-cheip-gl).**  The FemtoVG
+* **(7a-cheip-gl) the GL glyph/icon defect — OPEN and INTERMITTENT.**  The FemtoVG
   renderer **damages small glyphs and icons** (seen on the lock icon); the same
   content is correct under the software renderer, so it is the GL renderer, not
   the app.  It is trap 350's class (cosmetic, pre-existing on the catacomb GPU
@@ -355,6 +322,7 @@ command, the three states, the A/B),
   suggestion — bare Linux 7.3.3 + a fresh postmarketOS — is the way to *prove*
   it; do it after the inventory, as a deliberate flash cycle (`SAFETY.md`,
   trap 353, operator approval, hd3 `5d3eac8f…` as the way back).
+
 
 * **(7a-cpu) attach the CPU supply, or confirm 1.35 V for all OPPs and settle the
   `twl6030_uv_to_vsel` clamp** (report 266 §2/§3).

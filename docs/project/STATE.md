@@ -34,10 +34,10 @@ GPU.  See ROADMAP **7a-cheip-renderer**.
 | item | value |
 |---|---|
 | OS | **Linux `7.3.3` (`7.3.3 #5 SMP`, `armv7l`)**, `PRETTY_NAME="Nura edge"` — **not** TabletOS.  **No restore required** |
-| region 0 | **`0x02C1DDC2`** — **not re-read in session 94** (no flash, no media write) |
-| region 1 | **`20a5edd3…`** — **not re-read in session 94** |
-| hd3 | `5d3eac8f…` at `0x4915`, 62.5 G — **not re-read in session 94** |
-| `BOOTCTR_FCTRY` | **`0x27`** at the session start (`pbrpmb: topup: 0x27 >= threshold 0x1e, no write`); several `reboot -f` spent through the session.  Health check only |
+| region 0 | **`0x02C1DDC2`** — **verified at the wrap-up** from the image FILE: `boot/chainloader/kernel.img` (10 450 520 B = `0x9F7658`), sha256 **`70474c01…`**, its own trailer CRC recomputes to `0x02C1DDC2`.  **Not re-read from media** (no flash, no media write this session) |
+| region 1 | **`20a5edd3…`** — **not re-read in session 94** (no flash, no media write) |
+| hd3 | `5d3eac8f…` at `0x4915`, 62.5 G.  **Freshly verified at the wrap-up**: the raw ext4 superblock magic `53 ef` is at `0x49000000 + 1024` (`/dev/mmcblk1` bs=4096 skip=299008, `od -j 1024`), and the mounted root is `/dev/loop0` ext4 rw, UUID `aed244ce-021b-4bd8-9031-05c4a56dd213` (`blkid`).  The hd3 **image** sha256 was not re-read (no media write) |
+| `BOOTCTR_FCTRY` | **`0x27`** logged at the session-94 start (`pbrpmb: topup: 0x27 >= threshold 0x1e, no write`); several `reboot -f` were spent through the session.  **NOT readable at the wrap-up** — dmesg had wrapped (uptime 2:39) — so **read it fresh next boot** (`dmesg | grep pbrpmb`) rather than inheriting a value; if the ring has wrapped it is UNREAD.  Health check, not a budget; the Linux `/init` tops it up below `0x1e` |
 | CPU | `nproc` 2 |
 | GPU | `56000000.gpu` → `/sys/bus/platform/drivers/pvrsrvkm`; `card0`/`renderD128` = **omapdrm** (scanout, LVDS-1 1024x600), `card1`/`renderD129` = the closed pvr driver (**no connector**); **0 `PVR_K:(Error)`** |
 | module | **vendor-stock `56eac1ba…` at the close** — the GEM build (`1b561565…`) was swapped out to test whether our kernel patch caused the glyph damage (it did not) and Cheip does not need it; **restore `…ko.keep-s94-gem` before any Kumo work** |
@@ -49,7 +49,7 @@ GPU.  See ROADMAP **7a-cheip-renderer**.
 | removed | `catacomb`, `epitaph`, `tabula`, `postmarketos-ui-catacomb(-openrc)`.  APKs kept in `/root/retired-s94/` and in `local/work/nura/work/packages/edge/armv7/` |
 | net | `usb0` `169.254.0.1/16` **UP** (the bench link); dropbear up.  `wlan0` was UP this boot (`192.168.0.231/24`) but **DNS was lost** later in the session (apk could not reach a mirror) — read it every time |
 | panel | `card0-LVDS-1` `connected`, `1024x600`, `bl_power` 0 |
-| battery | `Charging`, 74 %, 3.725 V at the mid-session read |
+| battery | `Full`, 100 %, **4.135 V** at the wrap-up read (mid-session it was `Charging`, 74 %, 3.725 V) |
 
 **No restore is required.**  The unit is on the image the project wants; the
 factory counter is above threshold and self-replenishes.
@@ -63,8 +63,22 @@ added to `tty`); `/etc/init.d/cheip-runtime-dir` (creates `/run/user/10000`);
 `screen_timeout=5` (never blank — this unit has **no power key**, trap 480);
 `MESA_LOADER_DRIVER_OVERRIDE=pvr` kept in `env-wayland.d/60-pvr.sh` (it is what
 puts Mesa on the DDK).
+**Deployed binaries:** `/usr/bin/cheip-shell` md5 **`8124437987d68a1df61035b844fe374f`**
+(the stencil-request rebuild), `/usr/local/bin/cheip-playbook-session` md5
+**`744eb559a6888a7d4b03e90fcfb87d2d`** (software renderer, scale 1.0).
+**The kernel module IS a device-side change this session:** the vendor-stock
+`pvrsrvkm_omap4_sgx540_120.ko` (`56eac1ba…`) replaced the GEM build for the glyph
+test — see the module row.
 
 **Superseded — session-93 close, the Kumo/SGX line (PARKED; kept below as the record).**
+
+**`local/work/nura/work/chroot_rootfs_blackberry-playbook/` matches the unit's
+Alpine release** (`/etc/alpine-release` is `3.25.0_alpha20260805` in **both**), so
+it is a usable stand-in for the unit's userland when a fact is version-shaped.
+It is a *build* tree, though — still compare the files that matter
+(`/lib/ld-musl-armhf.so.1` md5 `4ae6780857d487dcd9e3e80a60ff09e3` on the unit,
+`libdrm 2.134.0`, `libinput 10.13.0`, `libxkbcommon 0.13.2`) before relying on an
+ABI match, which is what the session-94 Cheip sysroot check did and passed.
 
 **No restore is required.**  The unit is on the image the project wants; the
 factory counter is above threshold and self-replenishes.

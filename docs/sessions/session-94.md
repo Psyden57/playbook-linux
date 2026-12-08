@@ -185,7 +185,17 @@ Read from the tree, not recalled: `shell/vendor/i-slint-backend-linuxkms-1.19.1/
   Rebuild with `rootfs/cheip/build-shell.sh`.  **Built and tried — it did NOT
   fix the damage.**  See below.
 
-### The glyph and icon damage — root cause: a FRACTIONAL Slint scale
+### The glyph and icon damage — a mechanism found, but NOT confirmed; the defect is INTERMITTENT
+
+> **Read this section as a lead, not a conclusion.**  Later in the session the
+> operator reported the lock icon **damaged again at `SLINT_SCALE_FACTOR=1.0`**,
+> so the "clean at 1.0" observation below was one draw of an intermittent
+> artifact, not a reproduction.  Every A/B in this section was **a single run per
+> arm** and therefore cannot settle an intermittent defect (trap 485).  The
+> exonerations are "not reproducibly the cause", not proof.  The state at the
+> close: **open**, needs a deterministic reproducer before any further verdict;
+> moot for now because the desktop runs the software renderer, where it does not
+> occur.
 
 The operator's datum that turned this around: **catacomb showed the same class
 of damage** (`trap 350`).  Two independent clients on one driver meant the shared
@@ -228,15 +238,21 @@ antialias fringes are computed on the wrong pixel grid — damaging precisely th
 antialiased edges of small text and icon outlines, which is what the operator
 saw, while the software renderer (no femtovg) was correct.
 
-**Verified on the panel:** at `SLINT_SCALE_FACTOR=1.0` — `ceil(1.0) == 1`, an
-exact match — **the lock icon is clean**, and the operator preferred the scale
-anyway (the full 1024×600 logical screen).  The launcher now pins **1.0**.
+**Observed once, and since contradicted:** at `SLINT_SCALE_FACTOR=1.0` —
+`ceil(1.0) == 1`, an exact match — **the lock icon looked clean**, and the
+operator preferred the scale anyway (the full 1024×600 logical screen).  The
+launcher pins **1.0** for that reason.  The same setting was later seen
+**damaged**, so this is not evidence that 1.0 fixes anything — only that the
+artifact does not appear on every frame.
 
 **The general lesson:** a rendering defect shared by two independent clients is
 *evidence about* the driver but is not *proof against* it — here two different
 damage trackers and two different AA paths produced a visually identical
 artifact.  The cheap discriminator is to change the consumer's scale/raster
-settings before rebuilding the stack.
+settings before rebuilding the stack.  **And the stronger lesson from the same
+afternoon:** a single look per arm is not a measurement of an intermittent
+defect — three separate "clean"/"damaged" verdicts in this session were later
+overturned by another run (trap 485).
 
 ### The other failures, and what each cost
 
@@ -315,15 +331,49 @@ settings before rebuilding the stack.
   Kumo/WebKit line (it is what lets the pvr node export a dumb buffer), so it
   stays until that line is finally retired.
 
+## Superseded / uncertain
+
+Three claims this session made and then had to withdraw or narrow.  The current
+statements are in the canonical docs; this section exists so the history is
+visible.
+
+* **"The GL renderer is clean at `SLINT_SCALE_FACTOR=1.0`, so the fractional-scale
+  `ceil()` dpi is the root cause."**  I had one look at 1.0 that showed a clean
+  lock icon, and committed it as a fix (commit `ca3f8ab`).  **The operator then
+  saw the icon damaged at 1.0 too, and again at 1.5** — an intermittent artifact
+  cannot be judged from one observation per arm (trap 485).  **Current:** the
+  `ceil()` mechanism is a *hypothesis*; the defect is **open**; no further A/B
+  without a deterministic reproducer.  `ROADMAP 7a-cheip-gl`, trap 485.
+* **"The glyph damage is the driver, or one of our patches."**  (The operator's
+  hypothesis, which I initially acted on.)  Every patched piece was swapped for
+  vendor stock and the damage persisted — but, as above, each swap was a single
+  run.  **Current:** "not reproducibly the cause", not proof.  Same references.
+* **"FemtoVG renders on the SGX at ~2.7 % of one core, so the GPU is the right
+  renderer."**  That was an **idle** CPU number, and I used it to justify the GPU
+  path — including against the operator's own point that CPU cost is what
+  matters.  Under a full redraw the GL path is **3 fps at 12 % CPU** against
+  software's **30 fps**, because the closed DDK charges ~0.16 ms per draw call.
+  **Current:** the launcher pins `linuxkms-software`; the GPU needs a batching
+  renderer.  `ROADMAP 7a-cheip-renderer`, trap 485a, DECISIONS §146.
+* **Uncertain, not superseded:** whether the `SGXKickTA: TA went out of Mem and
+  SPM occurred` message seen in the benchmark is benign (it did not stop the
+  test) or the explanation for the per-kick cost.  It is the first thing to
+  characterise in session 95.
+
 ## Artefacts produced
 
 * **`rootfs/cheip/build-shell.sh`** — the cross-build (Alpine edge armv7
   sysroot built unprivileged, host clang, `--features device`), reproducible.
 * **`rootfs/cheip/cheip-playbook-session`** — the session launcher: pins
-  `SLINT_BACKEND=linuxkms-femtovg`, `SLINT_DRM_FLIP=1`,
-  `SLINT_SCALE_FACTOR=1.0` (a fractional scale breaks femtovg's AA — see the
-  root-cause section), sets `XDG_RUNTIME_DIR`, and falls back to the upstream
-  launcher/binary.
+  **`SLINT_BACKEND=linuxkms-software`** (measured 30 fps against the GL path's 3),
+  `SLINT_DRM_FLIP=1`, `SLINT_SCALE_FACTOR=1.0`, sets `XDG_RUNTIME_DIR`, and falls
+  back to the upstream launcher/binary.  The GL path is one `export` away.
+* **`tools/bench/gpu/pvr-gles-{upload,atlas,filter,bench}.c`** — the four probes
+  that produced every number in this note; results table in that directory's
+  `README.md`.  `pvr-gles-bench.c` is the input to session 95's one experiment
+  (HANDOFF §4a), and its numbers **reproduced exactly at the wrap-up**:
+  fill 4.5 ms, 400 draws over a VBO 63.1 ms (0.158 ms/draw), one indexed draw
+  0.2 ms, 15.3 ms/50 kicks.
 * **`rootfs/cheip/cheip.desktop`** — the tinydm session entry.
 * **`rootfs/cheip/99-playbook-tty.rules`** — the `/dev/ttyN` group write+read
   mode the console helper needs.
@@ -334,24 +384,31 @@ settings before rebuilding the stack.
 * **`/tmp/egl-caps-probe.py`** (recorded here; not committed) — the EGL config
   and GL-extension probe that produced the stencil table.
 * **No device-side file was flashed.**  Changes on the unit: the shell binary
-  and launcher, the udev rule, the runtime-dir service, the tinydm session
-  link and `AUTOLOGIN_UID`, group `tty` membership, `/root/retired-s94/`
-  (catacomb APKs), and `~playbook/.local/share/cheip/data.json`
-  (`screen_timeout=5`).  `/etc/conf.d/tinydm` was reset by the tinydm
-  reinstall and re-edited.
+  (`81244379…`) and launcher (`744eb559…`), the udev rule, the runtime-dir
+  service, the tinydm session link and `AUTOLOGIN_UID`, group `tty` membership,
+  `/root/retired-s94/` (catacomb APKs), `~playbook/.local/share/cheip/data.json`
+  (`screen_timeout=5`), **and the kernel module** — the vendor-stock
+  `pvrsrvkm_omap4_sgx540_120.ko` (`56eac1ba…`) replaced the GEM build
+  (`1b561565…`, kept as `…ko.keep-s94-gem`) for the glyph test, then `depmod -a`.
+  **This is the one change that outlives the session and must be reverted before
+  any Kumo work.**  `/etc/conf.d/tinydm` was reset by the tinydm reinstall and
+  re-edited.
 
 ## Bench at the close
 
 | item | value |
 |---|---|
-| OS | Linux `7.3.3 #5 SMP` `armv7l`, `Nura edge` |
-| region 0 / 1 / hd3 | **not re-read this session** — no flash and no media write |
-| `BOOTCTR_FCTRY` | `0x27` at the session start (`pbrpmb: topup: 0x27 >= threshold 0x1e, no write`); several `reboot -f` were spent through the session |
-| GPU | `56000000.gpu` → `pvrsrvkm`; `card0`/`renderD128` = omapdrm, `card1`/`renderD129` = pvr; **0 `PVR_K:(Error)`** |
-| session | **Cheip OS** via tinydm; `cheip-shell` holds `card0` as master |
-| renderer | **FemtoVG on the SGX540** (`Using FemtoVG OpenGL renderer`), `SLINT_SCALE_FACTOR=1.0`; ~2.7 % of one core idle |
+| OS | Linux `7.3.3 #5 SMP` `armv7l`, `Nura edge` (`/etc/alpine-release` `3.25.0_alpha20260805`); uptime 2:39 |
+| region 0 | **`0x02C1DDC2`** — verified at the wrap-up **from the image file** (`boot/chainloader/kernel.img`, 10 450 520 B, sha256 `70474c01…`, trailer CRC recomputes to the same value).  **Not re-read from media** (no flash) |
+| region 1 / hd3 image | **not re-read this session** — no flash and no media write.  `20a5edd3…` / `5d3eac8f…` stand as session 92 read them |
+| hd3 (live) | ext4 superblock magic `53 ef` read at raw `0x49000000 + 1024`; root is `/dev/loop0` ext4 rw, UUID `aed244ce-021b-4bd8-9031-05c4a56dd213` |
+| `BOOTCTR_FCTRY` | `0x27` at the session start; **NOT readable at the close** (dmesg wrapped) — read it fresh next boot, do not quote an unread value |
+| GPU | `56000000.gpu` → `pvrsrvkm`; `card0`/`renderD128` = omapdrm, `card1`/`renderD129` = pvr (no connector); **0 `PVR_K:(Error)`** |
+| session | **Cheip OS** via tinydm; `cheip-shell` (pid 4436) holds `card0` as master |
+| renderer | **`linuxkms-software`**, `SLINT_SCALE_FACTOR=1.0`, `SLINT_DRM_FLIP=1` — 30 fps on a redraw, ~1 % of one core idle.  GL path measured 3 fps |
 | module | **vendor-stock at the close** (`56eac1ba…`) — the GEM/dumb/PRIME patch was swapped out for the glyph test and Cheip does not need it; restore `…ko.keep-s94-gem` (`1b561565…`) before any Kumo work |
-| removed | `catacomb`, `epitaph`, `tabula`, `postmarketos-ui-catacomb(-openrc)` — APKs kept in `/root/retired-s94/` |
-| net | `usb0` `169.254.0.1/16` UP, dropbear; **`wlan0` was UP this boot** (`192.168.0.231/24`) but the unit lost DNS later (apk could not reach a mirror) |
+| deployed | `/usr/bin/cheip-shell` `81244379…`; launcher `744eb559…`; udev rule, runtime-dir service, cheip.desktop, tinydm `AUTOLOGIN_UID=10000`, `screen_timeout=5`, group `tty` |
+| removed | `catacomb`, `epitaph`, `tabula`, `postmarketos-ui-catacomb(-openrc)` — APKs kept in `/root/retired-s94/`; **`tinydm` had to be reinstalled** (trap 483) |
+| net | `usb0` `169.254.0.1/16` UP, dropbear up; **`wlan0` DOWN** at both the mid-session and closing reads.  No door (`qconn` 9090 down) — the unit is on Linux |
 | panel | `card0-LVDS-1` connected, `1024x600`, `bl_power` 0 |
-| battery | `Charging`, 74 %, 3.725 V at the mid-session read |
+| battery | `Full`, 100 %, **4.135 V** at the wrap-up read |

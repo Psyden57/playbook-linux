@@ -727,3 +727,56 @@ and the kernel's debugfs EXT_CSD), so no `FLUSH_CACHE` is issued, and the
 session-58 stall is a plain WRITE (`flags 0x900000`).  DPMS auto-blank was
 removed because repeated resume wedges the DSI link.  Report 250 §1–§2b,
 DECISIONS §85, traps 298/299/300.
+
+## 7a-cheip — switch the desktop UI from catacomb to Cheip OS — **CLOSED 2026-12-08 (session 94)**
+
+Archived from `docs/project/ROADMAP.md` when the item closed.  Its two surviving
+open threads stay in the canonical roadmap as `7a-cheip-renderer` and
+`7a-cheip-gl`.
+
+**Operator direction, session 93** (report 299); executed in session 94.
+Cheip OS ([`cheipstudio-cmyk/cheip-os`](https://github.com/cheipstudio-cmyk/cheip-os),
+GPL-3.0) is a Rust + Slint 1.19 shell on mainline Linux + Nura/postmarketOS,
+shipped as `cheip-shell` + `postmarketos-ui-cheip` in pmaports and cross-built for
+`armv7-unknown-linux-musleabihf`.
+
+**Why it was expected to work where catacomb did not:** it draws through Slint's
+`i-slint-backend-linuxkms` — direct DRM/KMS, no compositor — with FemtoVG then
+software fallbacks, so the Wayland/`wl_drm`/PRIME path that carries every fault
+since session 88 (the type-3 render node, `gbm_bo_get_fd_for_plane` −1,
+`EVENT_OBJECT_WAIT`, the SGX IRQ storm) is never entered; and `card0`/`renderD128`
+here is omapdrm, which already does dumb buffers.  It is **not** an msm8x26-only
+project: `devices/` has the Galaxy S4 (APQ8064, plain KMS, explicitly not the
+Lumia MDP backend), the Yoga Tab 3 (MSM8909 on stock
+`linux-postmarketos-qcom-msm8916`) and the Motorola Backflip (ARMv6, 256 MB, no
+KMS, no GPU).  The shell has no device checks; device differences live in
+`devices/<codename>/`.
+
+**What was done.**  Read the vendored linuxkms backend against omapdrm before
+building; cross-built the shell on the host (Alpine-edge armv7 sysroot built
+unprivileged, host clang — `rootfs/cheip/build-shell.sh`); ran it out-of-session
+with `tinydm` stopped; installed it as the tinydm session and **removed
+catacomb** (with `tabula` and `epitaph`, its only clients).  Files and rationale
+in `rootfs/cheip/` and its `README.md`; DECISIONS §146; record
+`docs/sessions/session-94.md`.
+
+**Settings the launcher pins, and why:**
+* `SLINT_BACKEND=linuxkms-software` — see `7a-cheip-renderer`; the GL path is
+  10x slower here.
+* `SLINT_DRM_FLIP=1` — omapdrm implements `drm_framebuffer_funcs.dirty`, so
+  DIRTYFB succeeds and the software path would render in place into the
+  scan-out buffer and tear.
+* `SLINT_SCALE_FACTOR=1.0` — the full 1024x600 logical screen; a fractional
+  scale also gives femtovg a `ceil()`ed dpi (`7a-cheip-gl`).
+
+**Close test — MET:** the shell comes up on the panel from a normal boot, driven
+by `tinydm` as the session, with touch working, and catacomb is no longer the
+session.  Kumo was **out of scope** (a Wayland client would run in Cheip's own
+compositor — a different path, report 299 §6).
+
+**Traps this item produced:** 480 (no power key, so a screen timeout is
+permanent), 481 (a measurement under another DRM master proves nothing), 482
+(the SGX EGL offers a stencil only with depth), 483 (removing a UI meta-package
+removed the session manager), 484 (a probe that fails uniformly is the probe),
+485/485a (an intermittent artifact cannot be judged from one run per arm; the
+GPU is slower than the CPU for a per-path renderer here).

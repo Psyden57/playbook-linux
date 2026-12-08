@@ -398,10 +398,10 @@ for later.
 | item | value |
 |---|---|
 | OS | **Linux `7.3.3` `#5 SMP`**, `Nura edge` — not TabletOS.  **No restore required** |
-| region 0 | **`0x02C1DDC2`** — no flash.  **Not re-read in session 94** (no media write); stands as session 92 read it from media (`70474c01…`, identical to `boot/chainloader/kernel.img`) |
+| region 0 | **`0x02C1DDC2`** — **verified at the session-94 wrap-up from the image FILE**: `boot/chainloader/kernel.img`, 10 450 520 B (`0x9F7658`), sha256 `70474c01…`, trailer CRC recomputes to `0x02C1DDC2`.  **Not re-read from media** (no flash) |
 | region 1 | sha256 **`20a5edd3…`** — **not re-read in session 94**; session-92 read |
-| hd3 | `5d3eac8f…` at `0x4915`, 62.5 G — **not re-read in session 94**; session-92 read the ext4 magic `53ef` and UUID `aed244ce…` |
-| `BOOTCTR_FCTRY` | **`0x27`** at the session-94 start (`pbrpmb: topup: 0x27 >= threshold 0x1e, no write`); several `reboot -f` spent through the session.  Health check, not a budget; the Linux `/init` tops it up below `0x1e`.  **Read it, do not inherit** |
+| hd3 | `5d3eac8f…` at `0x4915`, 62.5 G.  **Freshly verified at the wrap-up**: ext4 superblock magic `53 ef` at raw `0x49000000 + 1024`, mounted root `/dev/loop0` ext4 rw UUID `aed244ce-021b-4bd8-9031-05c4a56dd213`.  The hd3 **image** sha256 was not re-read (no media write) |
+| `BOOTCTR_FCTRY` | **`0x27`** logged at the session-94 start.  **NOT readable at the wrap-up** — dmesg had wrapped (uptime 2:39) — so **read it fresh** (`dmesg \| grep pbrpmb`) on the next boot; an unread value is UNREAD.  Health check, not a budget; `/init` tops it up below `0x1e` |
 | CPU | `nproc` 2 |
 | GPU | **`card0`/`renderD128` = `omapdrm`** (scanout, `card0-LVDS-1` connected, 1024x600), **`card1`/`renderD129` = the CLOSED `pvrsrvkm`** (exposes no connector).  `56000000.gpu` → `/sys/bus/platform/drivers/pvrsrvkm`; **0 `PVR_K:(Error)`** |
 | **module** | **VENDOR STOCK `56eac1ba18d39dcad1088647ab13c709`** at the close — swapped in to test whether our kernel patch caused the glyph damage (it did not).  **Restore `…ko.keep-s94-gem` (`1b56156591cf0d10a54b4cced306b94c`, the GEM/dumb/PRIME build) before any Kumo work.**  Stock archive also at `…ko.stock-0x56e` |
@@ -412,7 +412,7 @@ for later.
 | WLAN | DHCP — **read it every time**.  **DOWN on the session-94 closing boot** (it has been UP, and was UP mid-session before DNS was lost, so — never inherit).  `usb0` `169.254.0.1/16` UP, dropbear up — **use usb0 for the bench** |
 | **Mesa** | `libgbm.so.1.0.0` **`3b95d1b8…`**, `libEGL_amber.so.0.0.0` **`a041c092…`** — the session-90 patched pair (restored after a full no-0002 rebuild was tested and found neutral) |
 | libdbm | **the patched build is deployed**: `/usr/lib/libdbm.so.1.17.4948957` = **`fb3b3350…`** (17 980 B), vendor stock beside it as `.stock` = `9a496937…`.  Verified 1.00× |
-| battery | `Full`, 100 %, **4.126 V** |
+| battery | `Full`, 100 %, **4.135 V** at the wrap-up |
 | browser | `wpewebkit-2.54.3-r1000`, `kumo-1.10.0-r1000` on the **live root only** (not in the hd3 image).  **Kumo not running** |
 | host | `tools/bench/gpu/` probes (Python/`ctypes` + C, results in that directory's `README.md` — **three added in session 94: `pvr-gles-upload.c`, `pvr-gles-atlas.c`, `pvr-gles-filter.c`, plus `pvr-gles-bench.c`**); `local/work/cheip-os/` (the GPL Cheip OS checkout, gitignored — **its `shell/vendor/` is what we build**); the PMOS chroot `local/work/nura/` (`run-build-*` scripts; the Mesa no-0002 build script is `run-build-mesa-nogbm.sh`); the shipped 1.17 KM source in `local/kernel-tree/drivers/gpu/drm/pvrsgx/1.17.4948957/eurasia_km/`; trees `local/kernel-tree` (closed) and `local/kernel-tree-sgx` (open) |
 
@@ -580,8 +580,54 @@ material was archived in session 88; `local/` and `local/work/` are gitignored.
   tree; keep it for reference, but it is not the active route.
 
 
-## 5. What could not be verified
+## 4a. THE ONE EXPERIMENT for session 95 — measure whether the GPU can be made fast
 
+**Question.**  Is the 3 fps GL result caused by *the number of draw calls* (fixable
+by a batching renderer such as Skia) or by a *fixed cost per kick/state change*
+that no renderer can avoid?
+
+**Inputs (all already on the host; nothing on the unit changes).**
+* Source: `tools/bench/gpu/pvr-gles-bench.c` (session 94; already measures
+  fill rate, 400 draws over a VBO, and one batched indexed draw).
+* Build: `cc-armv7 -O2 -o pvr-gles-bench pvr-gles-bench.c -lEGL -lGLESv2 -lm`,
+  where `cc-armv7` is the wrapper `rootfs/cheip/build-shell.sh` writes at
+  `/tmp/cheipbuild/wrap/cc-armv7` (it points clang at the Alpine armv7 sysroot).
+* Run on the unit as **root**, with the unit's own DDK selected:
+  `MESA_LOADER_DRIVER_OVERRIDE=pvr /tmp/pvr-gles-bench`.
+  **The display does not have to be free** — this is a surfaceless EGL context and
+  a unit test, so `tinydm` can stay up (no trap-353 risk).
+* Session-94 baseline to beat, from `tools/bench/gpu/README.md`: fill 20 quads
+  (12.3 Mpix) **5 ms**; 400 draws over a VBO **63 ms** (0.16 ms/draw); the same
+  400 quads in **one** indexed draw **0.1 ms**; 50 draw+`glFinish` **16 ms**
+  (0.32 ms/kick).
+
+**What to add.**  Two arms over the *same* VBO and the same 400 quads:
+1. **state-heavy arm** — between each draw upload femtovg's real per-draw
+   uniforms (2 blocks × 16 vec4 via `glUniform4fv`) and toggle its state
+   (`glEnable/Disable(STENCIL_TEST)`, `glColorMask`, `glStencilFunc`,
+   `glStencilOp`, blend), i.e. what `concave_fill` does.
+2. **batched arm** — the same quads in one indexed draw with those uniforms
+   uploaded once.
+
+**How to read the result.**
+* **state-heavy ≈ 63 ms/400 and batched ≈ 0.1 ms** → the cost is per draw call
+  and per uniform upload, i.e. **batching fixes it**: go to step 1 of
+  `docs/sessions/session-95.md` and evaluate Skia (`device-skia`), first timing a
+  few hundred rects through Ganesh before committing to the build.
+* **state-heavy ≫ 63 ms** (e.g. 300+ ms) → the *uniform uploads / state changes*
+  dominate, which Skia may also pay; measure a Ganesh prototype before building.
+* **batched is also slow** → the cost is per kick and unavoidable through GL on
+  this DDK: **keep the software renderer, say so in DECISIONS, and close
+  `7a-cheip-renderer` as answered** — the GPU path is then not worth pursuing for
+  the UI.
+* Any arm prints `PVR:(Error): SGXKickTA: TA went out of Mem and SPM occurred` →
+  record it; TA exhaustion per kick would explain a fixed per-kick cost and is a
+  lead for the GPU driver (a larger TA/parameter heap), independent of renderer.
+
+**Do not** start the Skia build, the bare-7.3.3 rebuild, or any glyph/icon A/B
+before this returns a number.  Each of those is expensive or invalid without it.
+
+## 5. What could not be verified
 Each item names what would settle it.  The open-stack questions moved with the
 archive (`local/open_powervr_sgx/canonical/DECISIONS-107-139.md`); what follows is
 what is still open **on the closed route**.
