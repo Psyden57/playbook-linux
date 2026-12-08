@@ -13,10 +13,11 @@ line is **parked**, not abandoned.
 **The reason to expect this to work where catacomb did not is structural, and it
 is not SoC-specific.**  Cheip's shell draws through Slint's
 **`i-slint-backend-linuxkms`** — *direct DRM/KMS, with no compositor in the
-path* — plus a software (FemtoVG) fallback.  Catacomb's entire fault is in the
-Wayland/`wl_drm`/PRIME path (a render node that cannot export a dmabuf, then a
-fence the compositor waits on); linuxkms never touches it.  On this unit
-`card0`/`renderD128` is **omapdrm**, which already does dumb-buffer scanout.
+path* — with Skia/FemtoVG first and, behind them, a **software raster that links
+no GL at all** (§3.2).  Catacomb's entire fault is in the Wayland/`wl_drm`/PRIME
+path (a render node that cannot export a dmabuf, then a fence the compositor
+waits on); linuxkms never touches it.  On this unit `card0`/`renderD128` is
+**omapdrm**, which already does dumb-buffer scanout.
 
 ## 1. What Cheip OS is (read from the project, not recalled)
 
@@ -68,10 +69,27 @@ Two facts from those folders matter more than any of the rest:
    type 3, `gbm_bo_get_fd_for_plane` returning −1, `EVENT_OBJECT_WAIT` on a fence
    that never advances, the SGX IRQ storm — is on the Wayland/`wl_drm` path and
    **is not reached**.
-2. **Renderer fallback is designed in.**  `shell/Cargo.toml`: Skia (GLES) first,
-   **FemtoVG** if Skia fails, CPU after two crashes in a row
-   (`system/cheip-session`).  A broken SGX GLES2 becomes a *degradation*, not a
-   blocker.
+2. **Renderer fallback is designed in, and the software one needs no GL at all.**
+   `system/cheip-session` picks, in order, Skia then FemtoVG and only then the
+   CPU, counting crashes in `$XDG_RUNTIME_DIR/gpu-ui-fails` (two starts in 120 s
+   ⇒ `CHEIP_FORCE_SW=1`).  Read from the vendored
+   `shell/vendor/i-slint-backend-linuxkms-1.19.1/Cargo.toml`: **the
+   `renderer-skia-software` and `renderer-software` features depend only on
+   `drm` + `memmap2`/`bytemuck` — no `gbm`, no `glutin`, no GL** — while
+   `renderer-femtovg`/`renderer-skia` pull in `gbm` + `glutin`.  So a broken
+   SGX GLES2 is a *degradation* to a software raster into omapdrm dumb buffers,
+   not a blocker, and that renderer is already compiled into the `device`
+   build.
+   * **The trap it sets for us:** the script prefers the **`-mdp`** backends when
+     `/dev/dri/renderD128` exists (`linuxkms-skia-mdp`, then
+     `linuxkms-femtovg-mdp`), and those are the **Lumia MDP display-pipe**
+     renderers — the Galaxy S4's own note says the MDP backends "write MSM8226
+     registers that do not exist on this SoC".  **Our unit has
+     `/dev/dri/renderD128`** (omapdrm's render node), so an unmodified
+     `cheip-session` takes that branch and is wrong here.  Force it with
+     `SLINT_BACKEND=linuxkms-software`, or use the plain KMS backend the S4
+     uses; `/var/lib/cheip/renderer` and `/var/lib/cheip/shell.env` (sourced
+     last) are the other two knobs.
 3. **The same packaging world we already have.**  This project already builds
    Nura/postmarketOS rootfs images and APKs from `local/work/nura/pmaports`
    (report 240), and Cheip ships exactly that way (`cheip-shell` +
@@ -112,13 +130,16 @@ Two facts from those folders matter more than any of the rest:
 
 ## 5. The plan for session 94 (in order, one variable per boot)
 
-0. **Read first, on the host, no bench time:** `shell/vendor/
-   i-slint-backend-linuxkms-1.19.1/` (what it asks of DRM/KMS — the single most
-   important file), `shell/src/wl.rs` (Cheip's own smithay compositor),
-   `shell/src/main.rs` (startup and the session it expects),
-   `packaging/postmarketos-ui-cheip/` (how the UI is selected).  Write down every
-   DRM ioctl/feature it needs and check each against `omapdrm` **before**
-   building.
+0. **Read first, on the host, no bench time.**  `shell/vendor/
+   i-slint-backend-linuxkms-1.19.1/` — specifically `renderer/sw.rs` and
+   `renderer/skia.rs` plus `drmoutput.rs`, which hold every DRM ioctl the
+   backend issues and the modifiers/format it expects; then `shell/src/wl.rs`
+   (Cheip's own smithay compositor), `shell/src/main.rs`, and
+   `packaging/postmarketos-ui-cheip/`.  `system/cheip-session` has already been
+   read (see §3.2) and gives the backend names and the forcing knobs.
+   **Check each requirement against `omapdrm` before building anything** — in
+   particular whether `sw.rs` takes a dumb buffer or a GEM/PRIME buffer, and
+   which `drmMode` modifiers it asks for.
 1. **Cross-build the shell on the host** for `armv7-unknown-linux-musleabihf`
    (`scripts/cross-sysroot.sh` + `scripts/cross-shell.sh`, or the Nura chroot's
    Rust).  The cheap gate: if it will not build, nothing else matters.
@@ -130,6 +151,10 @@ Two facts from those folders matter more than any of the rest:
 4. **Keep catacomb installed and revertible** until Cheip runs; the rollback is
    re-selecting the old session, exactly as `catacomb.desktop` was reverted in
    session 93.
+   **Force `SLINT_BACKEND=linuxkms-software` for the first attempt** — the
+   unmodified `cheip-session` would pick a Lumia `-mdp` backend because
+   `/dev/dri/renderD128` exists here (§3.2).  Only once the software path draws
+   is a GLES attempt meaningful.
 
 **Do not** touch the SGX work to make this happen.  If Cheip uses the GPU it
 does so through KMS/GLES, and a wedged SGX render node must not be in the loop.
