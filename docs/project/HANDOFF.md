@@ -59,8 +59,9 @@ session-94 close.  See `docs/sessions/NUMBERING.md`.
 > unit is the vendor-stock `56eac1ba…`** (swapped in for the glyph test) —
 > restore `…ko.keep-s94-gem` (`1b561565…`) before any Kumo work.
 >
-> **The Kumo/WebKit line stays PARKED** (sessions 88–93; §0d is its record).  Do
-> not spend session-95 bench time on it.
+> **The Kumo/WebKit line stays PARKED** — its whole record now lives in
+> **`docs/parked/KUMO-LINE.md`** (moved there at this close so this file opens on
+> live work).  **Do not spend session-95 bench time on it.**
 >
 > ---
 >
@@ -85,16 +86,17 @@ be offered upstream (`7a-port-clean`), a GL glyph/icon artifact is open and
 intermittent (`7a-cheip-gl`), **and the session-94 `apk del` purged 215 system
 packages on the unit** (`7a-restore` — Wi-Fi, audio and Bluetooth are down until
 that is fixed; see the banner above).  The **browser** stays **parked** with the
-whole Kumo line (§0d is its record, not a task); it is not a driver gap any more
-— session 89 gave the pvr DRM driver GEM/dumb/PRIME, session 90 made the render
-node export a buffer, session 91/92 traced and fixed the NULL source-sync handle,
-and session 93 named the remaining fence wedge but showed the kick is never
-refused (§0d).
+whole Kumo line (`docs/parked/KUMO-LINE.md` is its record, not a task); it is not
+a driver gap any more — session 89 gave the pvr DRM driver GEM/dumb/PRIME, session
+90 made the render node export a buffer, session 91/92 traced and fixed the NULL
+source-sync handle, and session 93 named the remaining fence wedge but showed the
+kick is never refused (see that file).
 
 ## 0a. Where the graphics work has got to — the closed stack is LIVE, patched, and renders
 
 * **Measured state at the session-90 close; unchanged at the session-91,
-  session-92 and session-93 closes except where §0d differs, and with ONE further
+  session-92 and session-93 closes except where `docs/parked/KUMO-LINE.md`
+  differs, and with ONE further
   change at the session-94 close: the kernel module is now the VENDOR-STOCK
   `56eac1ba…`, not the GEM build `1b561565…` (§1).**  `56000000.gpu` bound to
   `/sys/bus/platform/devices/56000000.gpu/driver` → `pvrsrvkm`; `card1`
@@ -126,41 +128,29 @@ refused (§0d).
 * **The render node now exports too, and that is session 90's work** — not the
   kernel patch.  `renderD129` `gbm_bo_create(RENDERING)` returns
   `fd_for_plane0=6, gbm_bo_get_fd=7` once Mesa's `gbm_dri` allocates through the
-  primary node and PRIME-exports it (installed; §0d).  The kernel patch is
-  necessary for that (it gives the primary node dumb buffers) but not
-  sufficient.
+  primary node and PRIME-exports it (installed; `docs/parked/KUMO-LINE.md`).  The
+  kernel patch is necessary for that (it gives the primary node dumb buffers) but
+  not sufficient.
 * **Patching the 1.17 pvrports userspace is ALLOWED** (DECISIONS §141) — that is
   how the Mesa patch was shipped — but it is **not the lever for the render
-  node**; the DDK's type-3 gate is deliberate (§0d, DECISIONS §142).  Only the
+  node**; the DDK's type-3 gate is deliberate (DECISIONS §142).  Only the
   decade-old DDK 1.8 drop is out of scope.  **Session 91's source-sync defect
-  was a userspace bug and session 92 fixed it under this permission** (§0d) —
+  was a userspace bug and session 92 fixed it under this permission** —
   the first binary patch shipped against this userspace.
 * **netsurf is not an answer** (operator: modern pages do not load).  WebKit/Kumo
   is the requirement.
 
 
-## 0b. What the open stack established — do NOT re-derive, and do not restart it casually
+## 0b. The open `powervr_sgx` stack — PARKED (moved)
 
-The whole account is in `local/open_powervr_sgx/` (reports 276–297, sessions
-73–88, `canonical/DECISIONS-107-139.md`).  The four facts that matter:
+Moved at the session-94 close to **`docs/parked/KUMO-LINE.md` §0b** (with its
+§0d).  That file is the durable pointer and the place a "HANDOFF §0b" reference
+now resolves.  The account itself is in `local/open_powervr_sgx/` (gitignored;
+reports 276–297, sessions 73–88).
 
-1. **The VDM never leaves the control stream in a stalling frame** —
-   `VDM_WAIT_FOR_KICK` (0x0348) b0 = 0 through the full 2 s, two clean boots; 1
-   at idle and 1 throughout under `SGXGEN_NO_STATE`.
-2. **`MTE_EMIT` b17 is what holds it there.**  Clearing it wakes the TE; clearing
-   `SD` or setting `USEPIPE_ALL` does not.  The state-copy USSE task never emits.
-3. **The client is proven** against the DDK's own 540 capture — so the wall is
-   µkernel-side, not the stream.
-4. **Nine axes closed**, ending with the launch-stub/dispatcher rewrite (three
-   stages, three negatives) and the vendor-µkernel control (a launch-contract
-   project — reports 296/297).
-
-**To restart it** you would build the PDS dispatch layer: `DOUTD`/`DOUTA` in the
-assembler, a real PDS program region, a routed entry offset, and the
-vendor-contract secondary-attribute DMA whose numbers are derived in
-`canonical/DECISIONS-107-139.md` (32 words = one chunk; `DOUTD` control
-`0x01E0001F`, sideband `0x01800800`).  Multi-session, no frame guarantee.  **Do
-not drift into this; it is a decision.**
+**One thing to carry without opening it:** the open stack is parked because nine
+axes closed and the only route left is a **PDS dispatch layer** — multi-session,
+no frame guarantee.  **Do not drift into it; it is a decision** (DECISIONS §140).
 
 ## 0c. The media, and the way back
 
@@ -172,9 +162,9 @@ not drift into this; it is a decision.**
   module after the session-89 GEM patch); the open-driver tree is
   `local/kernel-tree-sgx`.  **Unparking and the module swap both need no flash**
   — the closed module in `/lib/modules` is ABI-identical to the running kernel
-  (`module_layout` `0x4b198d2a`).  See §0a for both rollbacks; §0d's remaining
-  fault is a fence a *succeeding* kick does not advance, not the unpark and not
-  the (fixed) source sync.
+  (`module_layout` `0x4b198d2a`).  See §0a for both rollbacks; the remaining Kumo
+  fault (a fence a *succeeding* kick does not advance, not the unpark and not the
+  fixed source sync) is in `docs/parked/KUMO-LINE.md`.
 * **The session-90 Mesa package is live-root only** — it is *not* in the hd3
   image.  Reflashing hd3 `5d3eac8f…` would therefore **revert** the render-node
   fix (the image carries the stock `libgbm`/`libEGL_amber`) **and the session-92
@@ -204,101 +194,21 @@ not drift into this; it is a decision.**
   --dest-block 0x825 --from-bootrom --password 0000 --apply`; **start the
   flasher, then reset with `reboot -f`**.
 
-## 0d. THE PARKED KUMO LINE — the wedge is named: `EVENT_OBJECT_WAIT` (id 73), with the kick NEVER refused
+## 0d. The PARKED Kumo / WebKit line — moved
 
-**PARKED — this is the record, not a task** (§0e is the session-94 history).  The buffer
-gate is passed, the source-sync guard is installed, and the remaining wedge is
-named.  Do not redo the Mesa/libdbm work, the unpark, or the guard patch.
-Verify in four commands — **and note the module line: a session-95 reader will
-see `56eac1ba…` (vendor stock), NOT the `1b561565…` below, because session 94
-swapped it for the glyph test; restore `…ko.keep-s94-gem` before any Kumo work**:
+**Moved at the session-94 close to `docs/parked/KUMO-LINE.md` §0d**, which holds
+the whole record verbatim: the command it stops in (`EVENT_OBJECT_WAIT`, id 73),
+the fact that its `SGX_DOKICK` is **never refused**, the three alternating wedge
+states and how to tell them apart, the corrected `0xb`/EAGAIN finding, the parked
+next step, the session-93 tools, and the "never close or kill Kumo" rule.  A
+"HANDOFF §0d" reference now resolves there.
 
-```sh
-readlink /sys/bus/platform/devices/56000000.gpu/driver   # .../drivers/pvrsrvkm
-md5sum /lib/modules/7.3.3/kernel/drivers/gpu/drm/pvrsgx/1.17.4948957/\
-eurasia_km/pvrsrvkm_omap4_sgx540_120.ko                   # 1b561565… (GEM build)
-md5sum /usr/lib/libgbm.so.1.0.0                           # 3b95d1b8… (patched)
-md5sum /usr/lib/libGLESv2_PVR_MESA.so.1.17.4948957        # 5727eaa7… (GUARDED)
-```
-
-**The path in one line.**  Session 91: the web process kicks with
-`ui32NumSrcSyncs = 1` and `ahSrcKernelSyncInfo[0] = 0` → `e=149`.  Session 92:
-read the source, patched the **unvalidated sync-info handle** in the DDK
-userspace (the guard), deployed it, and **the handle error is gone**.  Session
-93: named the remaining fault.
-
-**What session 93 established (capture
-`kumo-wedge-eventobjectwait-2026-12-08.txt`, and its two addenda):**
-
-1. **The command is `PVRSRV_BRIDGE_EVENT_OBJECT_WAIT` (index 73).**  The
-   compositor stops there and the desktop/page freeze; 0 `PVR_K:(Error)`, 0
-   `HWRecoveryResetSGX`, 0 DSI errors, every DRM handle still held.
-2. **The `SGX_DOKICK` (90) is NEVER refused.**  A boot-time post-return logger
-   in `catacomb` (the live probe reads mid-flight, i.e. the previous call's OUT —
-   trap 479) recorded **every kick with `eError=0 (OK)`** on every instrumented
-   run.  The wait itself returns both `eError=0 (OK)` and
-   **`eError=9 (PVRSRV_ERROR_TIMEOUT)`**; the timeouts are the fence never
-   advancing, measured directly.  (The earlier `INVALID_DEVICE=6` reading on a
-   kick was a mid-flight artifact and is **withdrawn**.)
-3. **The wedge has THREE states, and identically-armed boots produce different
-   ones.**  Tell them apart by CPU ticks and `grep 147 /proc/interrupts`, **not**
-   `wchan` (the blocked and storm forms both report `LinuxEventObjectWait`):
-   * healthy (no Kumo) — idle-blocked, IRQ 147 ~13/s;
-   * **blocked fence** — `state=S`, 0 % CPU, **IRQ 147 0/s**, waits return
-     `TIMEOUT`, last kick ~150 s earlier, no new kick;
-   * **interrupt storm** — `state=R`, ~49 % CPU, **IRQ 147 13 000–26 000/s**,
-     waits return `OK` instantly (the MISR signals the global event object on
-     every interrupt, so the wait never blocks).  Trap-423/424 class in the
-     *sustained* form — the kernel did **not** disable IRQ 147 here.
-4. **The `0xb`/EAGAIN is NOT a bridge return.**  `BridgedDispatchKM` forces
-   `err = 0` for a completed dispatch and puts the failure in the OUT `eError`;
-   every instrumented call returned `ret=0`.  `-EAGAIN` occurs in exactly one
-   place in the KM — `PVRMMap` (`mmap.c:1156`), the `.mmap` fop.
-   `/proc/PID/syscall` prints arguments only (`fs/proc/base.c:673`).  Enum 11 is
-   `INVALID_SWAPINTERVAL`, not RETRY (24).
-
-**THE PARKED NEXT STEP (when the line resumes) — ONE boot: instrument the
-*target* of a successful kick.**  The kick returns OK but the fence the
-compositor waits on is not advanced, so the fault is on the **consume/target**
-side, not a rejected submit.  First `grep 147 /proc/interrupts` to know which
-state you inherited, then add a
-**pid-gated `PVR_DPF` in `SGXDoKickBW`** printing `hDevCookie` and the
-`sCCBKick` target handles, paired with a `PVR_DPF` in `LinuxEventObjectWait`
-printing `(handle, timestamp, timeout)` to show that same object never
-advancing.  Gate both (trap 476).  `SGXScheduleCCBCommandKM`
-(`sgxutils.c:662`) can still return `PVRSRV_ERROR_RETRY` (24) internally —
-worth logging even though the bridge-level `eError` is 0.
-
-**Two things NOT to do.**  Do not re-run the WPE `WPE_*` permutations (report 275
-§1.2–§1.4).  Do not spend a run on `WPE_DRM_DEVICE=/dev/dri/card1` — the web
-process selects the main device's *render* node, and `card1`/`renderD129` are the
-same device.
-
-**Tools built in session 93** (all in `tools/bench/gpu/`, results in that
-directory's `README.md`): `pvr-bridge-probe.py` (decode the in-flight
-`PVRSRV_BRIDGE_PACKAGE` for a pid), `pvr-bridge-ids.sh` +
-`pvr-bridge-ids-eval.py` (id → name from the module's own preprocessor),
-`pvrbridgelog.c` (post-return `ioctl` logger), `pvrclear.c` (a controllable
-healthy GL client, `RESULT: PASS`).
-
-**Telling the three states apart** (all end in `reboot -f`, all 0 `PVR_K`/DSI):
-**not by `wchan`** — the blocked and the storm form both report
-`LinuxEventObjectWait`, and `wchan` reads `0` only in a *fourth*, unrecorded
-case.  Use the thread's state and **`grep 147 /proc/interrupts`**: `state=S`,
-0 CPU, IRQ 0/s is the blocked fence; `state=R`, ~49 % of a core, IRQ
-13 000–26 000/s is the storm.  `/proc/PID/syscall` shows *which* syscall (54 =
-ioctl) but **never a return code**.
-
-**Instrument hygiene, learned the hard way (trap 476).**  The `handle.c`
-instrument printed on the hottest path in the driver with `ignore_loglevel` on
-the cmdline, and one boot took minutes to answer SSH with a black panel.  Gate
-such prints on a PID or a counter — an unconditional `PVR_DPF` there is not safe
-to boot with.
-
-**Reboot reliability (new, trap 479).**  A `reboot -f` backgrounded inside an
-ssh command can die with the session and **silently not reboot**.  Use
-`nohup sh -c "sleep 2; reboot -f"` and **confirm a fresh `uptime`**; the spent
-`BOOTCTR_FCTRY` unit is the cross-check.
+**What a reader needs without opening it:** the desktop does not use this path
+any more (Cheip draws through linuxkms, no compositor), so **nothing here is on
+the critical path for session 95**.  Two rules survive regardless:
+**never close or kill Kumo** — a swipe-away wedged the GPU in a non-converging
+`HWRecoveryResetSGX` loop that only `reboot -f` clears (trap 472) — and do not
+spend a run re-testing the WPE permutations or `WPE_DRM_DEVICE=/dev/dri/card1`.
 
 ## 0e. SESSION 94's JOB — switch the desktop UI from catacomb to Cheip OS — **DONE**
 
@@ -814,9 +724,11 @@ docs/sessions/session-95.md (the brief), ROADMAP.md 7a-RESTORE first and then
 7a-cheip-renderer / 7a-cheip-gl / 7a-port-clean, KNOWN-ISSUES.md §2 traps
 473/481/483/485/485a, DECISIONS.md §146/§147, docs/sessions/session-94.md.
 
-THE PARKED KUMO/WebKit LINE — NOT this session.  Sessions 88-93; HANDOFF §0d is
-the record.  Its next step, if ever resumed: a pid-gated PVR_DPF in SGXDoKickBW
-and LinuxEventObjectWait (trap 476).  Do not spend bench time on it.
+THE PARKED KUMO/WebKit LINE — NOT this session, and no longer in this file.  Its
+whole record is docs/parked/KUMO-LINE.md.  Sessions 88-93; nothing there is on
+the critical path for session 95.  Two rules survive regardless: never close or
+kill Kumo (trap 472), and do not re-test the WPE permutations or
+WPE_DRM_DEVICE=/dev/dri/card1.
 
 DO NOT: re-do the Cheip install or the catacomb removal (done, §146); re-run the
 libGLESv2/libdbm/Mesa/kernel-patch swaps for the glyph defect (done, single-run);

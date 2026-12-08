@@ -28,11 +28,13 @@ Two things are therefore in scope that were not in session 94:
 ## Read first
 
 `docs/project/STATE.md` (session-94 close), `docs/sessions/session-94.md`,
-`ROADMAP.md` `7a-cheip-renderer` and `7a-cheip-gl`, `KNOWN-ISSUES.md` traps
-485/485a, `DECISIONS.md` §146, and — the target shape —
-`local/work/cheip-os/docs/PORTING.md` (read in session 94; it defines the
-per-device layout `devices/<codename>/kernel/*.patch`, `device.json`, and the
-bring-up order display → touch → USB → battery → Wi-Fi → **GPU** → …).
+`ROADMAP.md` `7a-restore` (first), `7a-cheip-renderer`, `7a-cheip-gl` and
+`7a-port-clean`, `KNOWN-ISSUES.md` traps 483/485/485a, `DECISIONS.md` §146/§147,
+and — the target shape — `local/work/cheip-os/docs/PORTING.md` (read in session
+94; it defines the per-device layout `devices/<codename>/kernel/*.patch`,
+`device.json`, and the bring-up order display → touch → USB → battery → Wi-Fi →
+**GPU** → …).  The parked Kumo/open-stack material is in
+`docs/parked/KUMO-LINE.md` — not needed for this session.
 
 ## Step 0a — RESTORE THE SYSTEM STACK FIRST (found at the session-94 close)
 

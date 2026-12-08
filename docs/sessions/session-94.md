@@ -403,6 +403,14 @@ visible.
   buffer (in `local/work/cheip-os/`, gitignored — re-apply from this note).
 * **`/tmp/egl-caps-probe.py`** (recorded here; not committed) — the EGL config
   and GL-extension probe that produced the stencil table.
+* **`docs/parked/KUMO-LINE.md`** — the parked Kumo/WebKit line and the open
+  `powervr_sgx` stack, **moved verbatim out of `HANDOFF.md` §0b and §0d** at this
+  close (operator: "i'd rather the kumo stuff be moved into its own file or
+  archive").  HANDOFF keeps two short pointers with only what a reader needs
+  without opening it; references to "HANDOFF §0b/§0d" now resolve to this file.
+  It lives in `docs/` rather than `local/` because `local/` is gitignored and a
+  fresh clone would lose the pointer.  The session-93 Kumo *captures* stay where
+  they are (`docs/captures/kumo-*`).
 * **No device-side file was flashed.**  Changes on the unit: the shell binary
   (`81244379…`) and launcher (`744eb559…`), the udev rule, the runtime-dir
   service, the tinydm session link and `AUTOLOGIN_UID`, group `tty` membership,

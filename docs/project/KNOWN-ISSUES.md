@@ -4197,8 +4197,10 @@ report 121 §3/§11/§12.
           (0x3d/0x3e) read 0 in every build, including ones where the path
           reportedly ran, so they cannot be trusted as they stand — re-instrument
           the `kick` entry on a word verified per trap 403, and read `ctlblk`
-          before and after a job.  Interpretation is in HANDOFF §0b.  (Session
-          76; capture `sgx540-entry-counter-2026-11-26.txt`.)
+          before and after a job.  Interpretation is in
+          `docs/parked/KUMO-LINE.md` §0b (the open stack; moved out of HANDOFF at
+          the session-94 close).  (Session 76; capture
+          `sgx540-entry-counter-2026-11-26.txt`.)
 
 405. **`build.py`'s core token is consumed only when `SGX_CORE` is UNSET, so
           the documented gate command silently overwrites the image with a

@@ -35,7 +35,7 @@ have not read in full.  (Trap 200 in `project/KNOWN-ISSUES.md`.)
 | `project/ARMING-TUTORIAL.md` | the operator's arming procedure, step by step | current unit state |
 | `project/REPO-MANAGEMENT.md` | the private working tree vs the public snapshot, and the publish procedure | status |
 | `history/` | superseded state, closed roadmap items, fixed ledgers, the completed port plan | nothing current |
-| `parked/` | operator-parked work (BB10, PlayBook OS image rebuild) | nothing current |
+| `parked/` | operator-parked work (BB10, PlayBook OS image rebuild, the Kumo line) | nothing current |
 | `reference/` | our reconstruction of a reference-OS artifact (what it does, pins, registers) | status, session history, the vendor binary itself |
 | `README.md` | this index and the ownership table | session counts or ranges |
 | root `README.md` | the project front page and quick start | status (point to `STATE.md`) |
@@ -93,6 +93,7 @@ is current state.
 |---|---|
 | `BB10-PORT.md`, `BB10-IMAGE-GUIDE.md` | the BB10-on-PlayBook analysis and image guide (parked session 25) |
 | `IFS-REBUILD.md`, `IMAGE-REBUILD-GUIDE.md` | the PlayBook OS IFS/RCFS/UFS rebuild procedure (parked session 25) |
+| `KUMO-LINE.md` | the parked Kumo/WebKit line and the open `powervr_sgx` stack — **moved out of `project/HANDOFF.md` §0b/§0d at the session-94 close**; references to those sections resolve here |
 
 The BB10 notes and the image-rebuild guides overlap by design; they share the
 IFS/RCFS/container toolchain.  Keep the set together until the operator decides
