@@ -336,3 +336,10 @@ producer, the shipped `libsrv_um` consumer, and the shipped KM source in
 `local/kernel-tree/drivers/gpu/drm/pvrsgx/1.17.4948957/eurasia_km/`.  The three
 `kumo-*-2026-12-06.txt` captures above remain the *symptom*; report 298 is the
 *cause*.
+
+Session **93** added one, which **names the remaining wedge and corrects the
+"busy retry with EAGAIN"**:
+
+| file | what it shows |
+|---|---|
+| `kumo-wedge-eventobjectwait-2026-12-08.txt` | Kumo fetched the page and then `catacomb` **blocked** in `LinuxEventObjectWait` (`state=S`, **0** CPU ticks over seconds), all six kumo/WPE processes frozen, 0 `PVR_K:(Error)`, 0 `HWRecoveryResetSGX`, 0 DSI errors, every DRM handle still held (18 rows — a stalled fence, not a leak).  The in-flight `PVRSRV_BRIDGE_PACKAGE` (`ui32BridgeID = 0xc01c6749`) decodes to **`PVRSRV_BRIDGE_EVENT_OBJECT_WAIT` (index 73)** with OUT `eError` = **9 (`PVRSRV_ERROR_TIMEOUT`)** — a retry on a GPU fence the kick never signals.  Also records that the bridge ioctl **cannot** return `0xb`/EAGAIN (`BridgedDispatchKM` forces `err = 0` and puts the failure in `eError`; a healthy client's 1081 calls were all `ret=0`; enum 11 is `INVALID_SWAPINTERVAL`, not RETRY = 24; `/proc/PID/syscall` shows arguments only), that this run was the **blocked** form rather than session 92's **spin**, and that a mid-flight OUT read is the previous call's result. |

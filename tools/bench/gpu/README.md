@@ -46,10 +46,23 @@ this build (a `display`/`is_primary` pair the 1.8 source did not have), so its
 `use`-flag routing cannot be read from the old source; it must be treated as a
 binary contract.
 
-**(2) `dbmfix.c` — the fix, built and WORKING.**  An `LD_PRELOAD` wrapper on
-`ioctl` that re-expresses the DDK's `width=1, height=<bytes>, bpp=8` request as
-`width=<bytes>, height=1`, so omapdrm's 8-byte pitch alignment stops inflating
-it.  Gated on `DBMFIX=1`, logs every rewrite, touches nothing else.
+**(2) `dbmfix.c` — the ORIGINAL workaround, since RETIRED.**  An `LD_PRELOAD`
+wrapper on `ioctl` that re-expresses the DDK's `width=1, height=<bytes>, bpp=8`
+request as `width=<bytes>, height=1`, so omapdrm's 8-byte pitch alignment stops
+inflating it.  Gated on `DBMFIX=1`, logs every rewrite, touches nothing else.
+
+**This shim is no longer the deployed mechanism — do not treat "dbmfix is not
+loaded" as a regression.**  The fix now lives in `libdbm` at source
+(`kernel/vendor/dbm-1.17.4948957/dbm.c`), which is installed as
+`/usr/lib/libdbm.so.1.17.4948957` (`fb3b3350…`, 17 980 B) with the vendor stock
+kept as `.stock` (`9a496937…`, 15 040 B); `catacomb.desktop` deliberately runs
+the plain `Exec=catacomb` (session 285, operator-approved,
+`docs/history/STATE-HISTORY.md`).  Verify the deployed state with the A/B tool,
+which reads the kernel's own GEM size:
+
+```sh
+/tmp/dbmtest/dbmcheck      # every allocation must print 1.00x [OK]
+```
 
 ```sh
 . tools/env.sh                     # exports MUSL_CC (an armv7 **musl** compiler)
@@ -112,6 +125,43 @@ python3 tools/bench/gpu/gles2-srcsync-guard.py <patched.so> <out.so> --undo
 * **On the unit**, keep the stock file alongside as
   `…so.1.17.4948957.stock-s92`; rollback is a `cp` of that, or `--undo` on a
   saved copy.  The installed patched md5 is **`5727eaa7…`**.
+
+### Session 93 — naming the pvr bridge command a client is in
+
+The Kumo wedge leaves a compositor blocked in (or spinning through) the single
+`DRM_IOCTL_PVR_SRVKM = DRM_IOWR(DRM_COMMAND_BASE+0, PVRSRV_BRIDGE_PACKAGE)`
+ioctl (`0x401c6440`).  That ioctl number names **no** command: the command is
+`PVRSRV_BRIDGE_PACKAGE.ui32BridgeID` (offset 0), whose `_IOC_NR` is the index.
+These tools turn that into a name and a result.
+
+| tool | what it does |
+|---|---|
+| `pvr-bridge-probe.py` | for a pid (or `--all`), reads every thread's `/proc/PID/task/TID/syscall`, and when one is parked in the bridge ioctl decodes the 28-byte `PVRSRV_BRIDGE_PACKAGE` from `/proc/PID/mem`: prints the index, its name, the buffer sizes and the OUT `eError`.  `--ids <table>` names the index.  A healthy idle compositor sits in `epoll_pwait` (syscall 346) and yields nothing — that *is* the control arm. |
+| `pvr-bridge-ids.sh` + `pvr-bridge-ids-eval.py` | resolve every index → name from **the module's own preprocessor**: `gcc -E -dM` over `pvr_bridge.h`/`sgx_bridge.h` with the shipped `-D/-I` from `.pvr-drv.o.cmd`.  Do not read the `#define` chain by eye — `PVR_ABI_COMPAT`, `TRANSFER_QUEUE`, `SGX_FEATURE_2D_HARDWARE` and `PDUMP` all shift the numbering (trap 452).  Output feeds `--ids`. |
+| `pvrbridgelog.c` | `LD_PRELOAD` `ioctl` logger for a **controllable** client (it prints the request, the package id, the ioctl **return** *and* the OUT `eError` after the call).  Cannot be preloaded into an already-running compositor; use it for the control arm or a boot-time preload. |
+| `pvrbridgelog-file.c` | the same logger, made safe to run inside the **system compositor** for one boot: writes to a **file** (not stderr), logs only ids 90/73 plus non-zero eErrors (and only for commands whose OUT is a `PVRSRV_BRIDGE_RETURN`), rate-limits at 400 lines/s, and never dereferences the OUT pointer unless the ioctl returned 0.  Env: `PVRL_LOG`, `PVRL_IDS`, `PVRL_MAX`.  This is what produced the post-return kick data in `docs/captures/kumo-wedge-eventobjectwait-2026-12-08.txt`.  It must be launched **at session start** — the desktop's `Exec=` repointed to a wrapper (`/usr/local/bin/catacomb-pvrlog`), with the wrapper exec'ing `/usr/bin/catacomb` — and **reverted afterwards** (restore the backup `catacomb.desktop.s93-backup`, reboot). |
+| `pvrclear.c` | a minimal surfaceless-EGL GL client that clears an FBO on the SGX and exits — the controllable healthy arm (`PVRCLEAR_ITERS=N` loops).  Runs `RESULT: PASS` on the installed stack. |
+
+**What the bridge ioctl's return value is — measured, and it matters.**
+`BridgedDispatchKM` stores the handler's result in the OUT struct's `eError`
+and then sets `err = 0` before returning (`bridged_pvr_bridge.c:5050`); a
+**negative** value is returned only for a pre-dispatch rejection.  So the ioctl
+returns 0 for any completed dispatch, whatever the handler's error, and a
+**positive** value is impossible.  A healthy GL client made **1081** bridge
+ioctls with **every one `ret = 0`**.  The failure lives in `eError`:
+`PVRSRV_ERROR_RETRY` is **24**, `HANDLE_INDEX_OUT_OF_RANGE` **149**,
+`HANDLE_NOT_ALLOCATED` **150**, `HANDLE_TYPE_MISMATCH` **151**,
+`EVENT_OBJECT_WAIT`'s `TIMEOUT` **9** (`services4/include4/servicesext.h`;
+ordinal **11** is `INVALID_SWAPINTERVAL`, not EAGAIN).  The only `-EAGAIN` in the
+whole KM is `PVRMMap` (`mmap.c:1156`), the `.mmap` fop.
+
+**A mid-flight `eError` is not authoritative.**  The probe reads the OUT buffer
+while the call is still in progress, so a value there may be from the previous
+completed call.  Use the in-flight read to name the **command** (stable), and
+the `LD_PRELOAD` logger (or a boot-time preload) to read the **result** after
+`ioctl()` returns.
+
+Result and the wedge capture: `docs/captures/kumo-wedge-eventobjectwait-2026-12-08.txt`.
 
 **Traps this table encodes.**
 

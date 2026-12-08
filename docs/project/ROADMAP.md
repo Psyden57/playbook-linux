@@ -168,7 +168,7 @@ and it binds.  DECISIONS §140; traps 462 and 381.
   APK, never a single file, or `eglInitialize` segfaults.
 
   **Where it stands after the Kumo runs: THE GUARD IS DEPLOYED, THE HANDLE ERROR
-  IS GONE, AND THE WEDGE IS NOW A BUSY BRIDGE RETRY.**  Session 91 instrumented
+  IS GONE, AND THE REMAINING WEDGE IS NAMED.**  Session 91 instrumented
   `handle.c` (every `SYNC_INFO` alloc/free) and the kick together and found the
   web process submitting `ui32NumSrcSyncs = 1` with `ahSrcKernelSyncInfo[0] = 0`
   → `e=149`.  Session 92 read the source and located the defect:
@@ -192,24 +192,75 @@ and it binds.  DECISIONS §140; traps 462 and 381.
   `libGLESv2_PVR_MESA.so.1.17.4948957` is **`5727eaa7…`**, stock `ce00fb37…`
   kept as `…stock-s92`.  **Measured: no handle error of any kind** across two
   full Kumo runs, and the desktop is unregressed.  **But the page still does not
-  composite**, and the wedge changed: `catacomb` **spins** (`wchan` 0, ~39 % of
-  a core) in `ioctl` on `renderD129`, command `401c6440`
-  (`DRM_IOWR(DRM_COMMAND_BASE+0, PVRSRV_BRIDGE_PACKAGE)`), returning `0xb`
-  EAGAIN — with 0 `PVR_K:(Error)` and 0 DSI errors.
+  composite**, and the wedge changed: session 92 saw `catacomb` **spinning**
+  (`wchan` 0, ~39 % of a core) in the same `ioctl` "returning `0xb` EAGAIN";
+  **session 93 named the command and corrected the return.**
 
-  **Closes when:** Kumo renders a page.  **Next:** identify that bridge command
-  (`/proc/PID/syscall` names the package pointer, which carries the
-  `ui32BridgeID`) and compare it with a healthy client; report 298 §7's
-  instrument 4 (a PID-gated `PVR_DPF` in `PVRSRVMapDmaBufBW`) is the one boot
-  that would settle the KM half.  The 1.17 package ships **blobs only**, so
-  further userspace work is binary patching (DECISIONS §141).  Captures:
-  `docs/captures/kumo-srcsync-guard-run-2026-12-07.txt` (the patched runs),
-  `kumo-null-srcsync-2026-12-06.txt` (the symptom),
-  `kumo-kick-values-2026-12-06.txt`, `kumo-kick-field-2026-12-06.txt`.
+  * **The remaining wedge, instrumented (session 93).**  A boot-time post-return
+    logger in `catacomb` shows: it stops inside **`EVENT_OBJECT_WAIT` (73)**,
+    the desktop/page freeze, 0 `PVR_K`/`HWRecoveryResetSGX`/DSI — and its
+    **`SGX_DOKICK` (90) is never refused** (every kick `eError=0`).  The wait
+    returns both `OK` and **`TIMEOUT` (9)**; the timeouts are the fence never
+    advancing.  **Three states, alternating:** healthy (IRQ 147 ~13/s),
+    **blocked fence** (`state=S`, 0 % CPU, IRQ 0/s, waits TIMEOUT) and
+    **interrupt storm** (`state=R`, ~49 % CPU, IRQ 13 000–26 000/s, waits OK —
+    the MISR signals the global event object on every interrupt).  Trap 423's
+    class in the sustained form; identically-armed boots produce different ones.
+  * **The `0xb`/EAGAIN is NOT a bridge return.**  `BridgedDispatchKM` forces
+    `err = 0` for a completed dispatch and puts the failure in the OUT `eError`;
+    every instrumented call `ret=0`; the only `-EAGAIN` in the KM is `PVRMMap`
+    (`.mmap`); enum 11 is `INVALID_SWAPINTERVAL`, not RETRY (24).
+    `/proc/PID/syscall` shows arguments only.  Trap 479.
+
+  **Closes when:** Kumo renders a page.  **Next:** the kick succeeds but the
+fence it targets is not advanced, so the fault is on the **consume/target** side,
+not a rejected submit.  One boot: `grep 147 /proc/interrupts` first (which
+form), then a **pid-gated `PVR_DPF` in `SGXDoKickBW`** printing `hDevCookie` and
+the `sCCBKick` target handles, with a `PVR_DPF` in `LinuxEventObjectWait` on the
+same object.  Report 298 §7's instrument 4 (a PID-gated `PVR_DPF` in
+`PVRSRVMapDmaBufBW`) is still the one boot for the KM half.  The 1.17 package
+ships **blobs only**, so further userspace work is binary patching (DECISIONS
+§141).  Tools: `tools/bench/gpu/pvr-bridge-probe.py`, `pvr-bridge-ids.sh`,
+`pvrbridgelog.c`, `pvrbridgelog-file.c`, `catacomb-pvrlog` (the reversible
+launch wrapper).  Captures:
+`docs/captures/kumo-wedge-eventobjectwait-2026-12-08.txt` (session 93: the
+command, the three states, the A/B),
+`kumo-srcsync-guard-run-2026-12-07.txt` (the patched runs),
+`kumo-null-srcsync-2026-12-06.txt` (the symptom),
+`kumo-kick-values-2026-12-06.txt`, `kumo-kick-field-2026-12-06.txt`.
 * **(7a-a2) a heavy-redraw / frame-latency measurement** — now meaningful twice
   over: the TILER pressure is gone and the renderer is real hardware.  The
   `epitaph` draw counters (`render=`/`swap=`) are already in the tinydm log and
   are the cheap instrument.  Also the cosmetic-glitch item (trap 350).
+
+* **(7a-cheip) SWITCH THE DESKTOP UI FROM catacomb TO CHEIP OS** — **operator
+  direction, session 93; this is the next session's job** (report 299).  Cheip
+  OS ([`cheipstudio-cmyk/cheip-os`](https://github.com/cheipstudio-cmyk/cheip-os),
+  GPL-3.0) is a Rust+Slint shell on mainline Linux + Nura/postmarketOS, shipped
+  as `cheip-shell` + `postmarketos-ui-cheip` in pmaports, cross-built for
+  `armv7-unknown-linux-musleabihf`.
+  **Why it is expected to work where catacomb does not:** it draws through
+  Slint's `i-slint-backend-linuxkms` — **direct DRM/KMS, no compositor** — with
+  a FemtoVG/software fallback, so the Wayland/`wl_drm`/PRIME path that carries
+  every fault since session 88 (the type-3 render node, `gbm_bo_get_fd_for_plane`
+  −1, `EVENT_OBJECT_WAIT`, the SGX IRQ storm) **is never entered**; and on this
+  unit `card0`/`renderD128` is **omapdrm**, which already does dumb buffers.
+  **It is not an msm8x26-only project:** `devices/` has the Galaxy S4
+  (APQ8064, *plain KMS*, explicitly not the Lumia MDP backend), the Yoga Tab 3
+  (MSM8909 on stock `linux-postmarketos-qcom-msm8916`), and the Motorola
+  Backflip (**ARMv6, 256 MB, no KMS, no GPU**) — a much weaker target than
+  ours.  The shell has **no device checks**; device differences live in
+  `devices/<codename>/`.
+  **Order (from report 299 §5):** read the vendored linuxkms backend and check
+  its DRM needs against `omapdrm` *before* building; cross-build the shell on
+  the host (the cheap gate); run it out-of-session (a spare VT, or `tinydm`
+  stopped — trap 353, ask the operator) so a failed first frame cannot leave the
+  unit with no desktop; only then install it as the UI.  Keep catacomb
+  installed and revertible until Cheip runs.
+  **Closes when:** the shell comes up on the panel from a normal boot, driven by
+  `tinydm` as the session, with touch working, and catacomb is no longer the
+  session.  Kumo is **out of scope** for this item (it is a Wayland client and
+  would run in Cheip's own compositor — a different path, report 299 §6).
 
 * **(7a-cpu) attach the CPU supply, or confirm 1.35 V for all OPPs and settle the
   `twl6030_uv_to_vsel` clamp** (report 266 §2/§3).

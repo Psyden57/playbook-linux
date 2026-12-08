@@ -1,0 +1,309 @@
+# Kumo on the GUARDED GLES build — the wedge is EVENT_OBJECT_WAIT (bridge 73) on a fence that never advances, with the kick NOT refused
+
+**Read the two ADDENDA**: they supersede the first draft's framing.  The first
+section below was taken with the live `/proc` probe (mid-flight OUT read); the
+addenda instrumented the compositor so each call's OUT is read **after**
+`ioctl()` returns.  The short corrected story:
+
+* the compositor stops in **`EVENT_OBJECT_WAIT` (73)** and the desktop/page
+  freeze (0 `PVR_K`, 0 `HWRecoveryResetSGX`, 0 DSI);
+* **`SGX_DOKICK` (90) is NEVER refused** — every kick `eError=0 (OK)`; the fence
+  is not advanced by a kick that **succeeded**;
+* the wait returns both `eError=0 (OK)` and `eError=9 (PVRSRV_ERROR_TIMEOUT)`;
+* **three states**, and identically-armed boots produce different ones:
+  healthy (IRQ 147 ~13/s), **blocked fence** (`state=S`, 0 % CPU, IRQ 0/s,
+  waits TIMEOUT) and **interrupt storm** (`state=R`, ~49 % CPU, IRQ
+  13 000–26 000/s, waits OK — the MISR signals the global event object on every
+  interrupt);
+* the bridge ioctl **cannot** return `0xb`/EAGAIN (trap 479) — that claim is
+  withdrawn.
+
+Session 93 (absolute).  Taken live, no reboot in between, on the session-93 boot.
+
+Supersedes the *shape* of the session-92 run (`kumo-srcsync-guard-run-2026-12-07.txt`):
+that capture recorded `catacomb` **spinning** (`wchan` 0, ~39 % of a core) in
+`ioctl` `0x401c6440` "returning `0xb` EAGAIN".  This run reproduces the wedge
+but in its **blocked** form, and the command it is blocked in is named below.
+
+## Bench, and the arms actually in place
+
+    OS        Linux 7.3.3 #5 SMP (Nura edge), hd3 root
+    uptime    18523 s at capture (launched this boot)
+    libGLESv2_PVR_MESA.so.1.17.4948957  md5 5727eaa776110534e9fd6df7fdb615c1  (the zero-handle guard)
+    module    pvrsrvkm_omap4_sgx540_120 1b561565…   driver pvrsrvkm, card1/renderD129
+    libgbm.so.1.0.0                    md5 3b95d1b8136797b12eeef8508c70b802
+
+Kumo launched exactly as report 275 §1.1:
+
+    su playbook -c 'export XDG_RUNTIME_DIR=/run/user/10000 WAYLAND_DISPLAY=wayland-1
+      MESA_LOADER_DRIVER_OVERRIDE=pvr DBMFIX=1 LD_PRELOAD=/usr/local/lib/dbmfix.so
+      XDG_SESSION_TYPE=wayland DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/10000/bus
+      HOME=/home/playbook; nohup kumo http://169.254.0.2:8000/ >/tmp/kumo.log 2>&1 </dev/null &'
+
+**It is a real run:** the host httpd logged `GET /` 304 from 169.254.0.1 at
+02:06:09 (Kumo start 02:06:04), plus `favicon.ico` 404s.  So the page was
+fetched; this is not the session-91 "non-run".
+
+## The wedge state — every pvr client is asleep, none spins
+
+    catacomb pid 1500   state=S   utime=132 stime=138
+      tid 1500 (main)   wchan=LinuxEventObjectWait
+                        /proc/1500/task/1500/syscall = 54 0x1b 0x401c6440 0xbee7a1ec
+                        -> ioctl(fd 27 = /dev/dri/renderD129, cmd 0x401c6440, arg 0xbee7a1ec)
+      tid 1575          wchan=do_epoll_wait   (healthy)
+      tid 1576          wchan=futex_do_wait   (healthy)
+      CPU ticks 270 -> 270 over 3 s and 264 -> 264 over another 4 s: **0 CPU**
+
+    kumo 17538, WPENetworkProcess 17548, WPEWebProcess 17569/17570/17571/17574
+      all wchan=poll_schedule_timeout, CPU ticks identical across 3 s (frozen)
+      the two SGX clients (catacomb, epitaph) stop drawing; grim would hang
+
+    dmesg: PVR_K:(Error) 0,  HWRecoveryResetSGX 0,  DSI errors 0
+    /sys/kernel/debug/dri/1/clients: 18 rows, every client's handle still held
+      (catacomb 6/8, tabula 12/14, epitaph 18/20, kumo 42/44, WPEWebProcess 51..65)
+      -> nothing was freed or leaked: this is a STALLED FENCE, not a handle/resource leak
+
+This is STATE/HANDOFF's **pre-guard blocked-fence form**, not the session-92
+busy spin and not trap 472 (0 HWRecoveryResetSGX).  `reboot -f` is the cure.
+
+## The bridge command it is blocked in  (the answer)
+
+Decoded from the 28-byte `PVRSRV_BRIDGE_PACKAGE` at `arg 0xbee7a1ec`
+(`/proc/1500/mem`), stable across eight reads 0.3 s apart:
+
+    ui32BridgeID      = 0xc01c6749 = PVRSRV_IOWR(73)   -> index **73**
+    index 73          = **PVRSRV_BRIDGE_EVENT_OBJECT_WAIT**
+    ui32Size          = 28
+    hParamIn          = 0xbee7a22c  ui32InBufferSize  = 4    (hOSEventKM)
+    hParamOut         = 0xbee7a230  ui32OutBufferSize = 8    (PVRSRV_BRIDGE_RETURN)
+    hKernelServices   = (per-process handle)
+    eError in OUT     = 9 (**PVRSRV_ERROR_TIMEOUT**) from the previous completed wait
+
+The handler is `PVRSRVEventObjectWaitBW` (`bridged_pvr_bridge.c:3822`):
+
+```c
+psRetOUT->eError = PVRSRVLookupHandle(..., hOSEventKM, HANDLE_TYPE_EVENT_OBJECT_CONNECT);
+if (eError) return 0;
+psRetOUT->eError = OSEventObjectWaitKM(hOSEventKM);   // -> LinuxEventObjectWait
+return 0;
+```
+
+`OSEventObjectWaitKM` (`osfunc.c:3206`) calls
+`LinuxEventObjectWait(hOSEventKM, EVENT_OBJECT_TIMEOUT_MS)` — the timeout is
+`100` or `2000` ms (`osfunc.c:138/140`).  `LinuxEventObjectWait` (`event.c:379`)
+wakes on an event-object timestamp change and returns `PVRSRV_ERROR_TIMEOUT`
+when the timestamp never advances:
+
+```c
+do {
+    prepare_to_wait(&psLinuxEventObject->sWait, &sWait, TASK_INTERRUPTIBLE);
+    ui32TimeStamp = atomic_read(&psLinuxEventObject->sTimeStamp);
+    if (psLinuxEventObject->ui32TimeStampPrevious != ui32TimeStamp) break;
+    LinuxUnLockMutex(&gPVRSRVLock);
+    ui32TimeOutJiffies = schedule_timeout(ui32TimeOutJiffies);
+    LinuxLockMutexNested(&gPVRSRVLock, ...);
+} while (ui32TimeOutJiffies);
+return ui32TimeOutJiffies ? PVRSRV_OK : PVRSRV_ERROR_TIMEOUT;
+```
+
+So the compositor is in a **retry loop on a GPU event object that is never
+signalled**.  A single `LinuxEventObjectWait` is bounded by
+`EVENT_OBJECT_TIMEOUT_MS`, so a call cannot last the ~1 h the unit was up: the
+client gets `TIMEOUT`, re-issues, and repeats, while consuming essentially no
+CPU between waits (measured: 0 thread ticks over 3 s and again over 4 s).
+
+*Measurement caveat:* the probe samples every few ms, so several consecutive
+samples land **inside one** blocked wait and therefore carry the same argument
+pointer (`0xbee7a1ec`) and the same stale `eError`.  Those samples do **not**
+measure the client's re-issue rate — they measure the sampling rate.  What the
+sampling proves is the *command* (stable) and that the thread is blocked inside
+it; the re-issue rate would need a timestamped post-return instrument.
+
+## Why this is NOT "a bridge command returning EAGAIN"
+
+- **The bridge ioctl cannot return `0xb` or EAGAIN.**  In `BridgedDispatchKM`
+  (`bridged_pvr_bridge.c:4907`) the handler's result goes into the OUT struct's
+  `eError` and then `err = 0` (line **5050**) before `return err`; a *negative*
+  value is returned only for a pre-dispatch rejection.  Measured on a healthy
+  GL client: 1081 bridge ioctls, **every one `ret=0`**.
+- **`-EAGAIN` appears in exactly one place in the pvrsgx KM**: `PVRMMap`
+  (`mmap.c:1156`), the `.mmap` fop — not the ioctl.
+- **`0xb` is not the enum's "retry" either**: `PVRSRV_ERROR_RETRY` is **24**;
+  ordinal **11** is `PVRSRV_ERROR_INVALID_SWAPINTERVAL` (`servicesext.h`).
+  The session-92 "0xb (EAGAIN)" is therefore not a bridge return.
+
+## The kick that precedes the block
+
+Before blocking, catacomb issued `SGX_DOKICK` (id 90).  The live probe caught
+`eError=0(OK)` twice and then `eError=6(INVALID_DEVICE)` twice at the same
+in-buffer `0xbee78b84` (size 668).  A **mid-flight** `eError` read is not
+authoritative (the handler may not have written OUT yet), so "the kick was
+refused" is **not proven**.  What is proven: after those kicks catacomb issued
+**no further `SGX_DOKICK`** and blocked in `EVENT_OBJECT_WAIT`, with 0 `PVR_K`
+errors — consistent with "the kick did not advance the sync the compositor
+waits on".  Whether it was refused (and with what code) needs an instrument
+that reads the kick's OUT *after* the call returns.
+
+## What would settle it (next session, one boot each)
+
+1. **A post-return kick log.**  The live probe here reads OUT mid-flight; the
+   right tool is an `LD_PRELOAD` logger in the *client* (it can read OUT after
+   `ioctl()` returns).  It cannot be preloaded into an already-running
+   `catacomb`, so a boot-time preload, or a `SGXDoKickBW` `PVR_DPF` gated on
+   the compositor's pid, is the way.  It would say whether catacomb's kick
+   returns RETRY (24) / INVALID_DEVICE (6) / OK, and on which `hDevCookie`.
+2. **Which fence is stuck.**  The event object's handle is in the in-buffer; a
+   PID-gated `PVR_DPF` in `LinuxEventObjectWait` printing `(handle, timestamp,
+   timeout)` would show the same object timing out forever, i.e. that the
+   producer's kick never bumped its `sTimeStamp`.
+
+Capture tooling (tracked): `tools/bench/gpu/pvr-bridge-probe.py` (decodes the
+in-flight `PVRSRV_BRIDGE_PACKAGE` for a pid), `pvr-bridge-ids.sh` +
+`pvr-bridge-ids-eval.py` (id -> name from the module's own preprocessor),
+`pvrbridgelog.c` (post-return `ioctl` logger for a controllable client),
+`pvrclear.c` (the controllable healthy GL client used for the control arm).
+
+---
+
+# ADDENDUM (same session, the instrumented run): an SGX INTERRUPT STORM, not a fence
+
+The section above read the wedge with the **live probe**, whose OUT-buffer read is
+mid-flight (the previous call's result).  A second run instrumented the
+compositor properly — `catacomb` started through a reversible wrapper that
+preloads `pvrbridgelog-file.so`, which reads OUT **after** `ioctl()` returns.
+That overturns the "kick refused / fence never signalled" reading.
+
+## Arms (all four in place)
+    libGLESv2_PVR_MESA  5727eaa7… (guard)   libdbm  fb3b3350… (patched pitch fix)
+    pvrsrvkm            1b561565… (GEM)     driver  pvrsrvkm
+
+## The wedge, measured (uptime 412 s, catacomb pid 1613)
+    catacomb:  wchan=LinuxEventObjectWait  state=R (RUNNING)
+               utime=1673  stime=8854   -> 5.3x more SYSTEM than user time
+               ~49 % of one core (246 ticks / 5 s at HZ=100)
+    web procs: kumo 1873, WPEWebProcess 1905/1906/1909/1914 — ALL frozen
+               (ticks identical across 6 s)
+    epitaph:   stuck at render=11 (the desktop stopped compositing)
+    PVR_K:(Error) 0, HWRecoveryResetSGX 0, DSI errors 0
+
+    IRQ 147 (SGX ISR):  ~13 000/s and rising (65 442 in 5 s; 26 179/s later)
+    EVENT_OBJECT_WAIT:  ~480/s, returning eError=0 (OK) EVERY time
+    waits since the last SGX_DOKICK: 100 797
+
+## catacomb's post-return bridge traffic since Kumo started
+    EVENT_OBJECT_WAIT  (73)  111 350 calls   all eError = 0 (OK)
+    SGX_DOKICK         (90)      310 calls   all eError = 0 (OK)
+    EVENT_OBJECT_CLOSE (74)        1 call    eError = 16 (CMD_TOO_BIG)
+
+## What this establishes — and what it refutes
+
+1. **NOT a fence that is never signalled.**  The wait returns **OK** every time.
+   The session-92 handoff's "busy retry with EAGAIN" and this capture's earlier
+   "blocked fence" are both wrong for this boot: the event object is
+   *over*-signalled, not under-signalled.
+2. **NOT a refused kick.**  All 310 `SGX_DOKICK` returned `eError=0`.  The
+   `eError=6 (INVALID_DEVICE)` reported earlier came from a **mid-flight** read —
+   the previous call's OUT — exactly the hazard trap 479 names.  Withdrawn.
+3. **It is a no-progress wait loop kept awake by an interrupt storm.**  100 797
+   `EVENT_OBJECT_WAIT` calls after the last kick, each woken by the next
+   interrupt; the compositor never submits another kick, so the frame it waits
+   for is never produced.  `stime >> utime` is the signature.
+
+**This is the trap-423/424 class in its SUSTAINED form.**  Trap 423 records the
+kernel disabling IRQ 147 at the 100 001 limit (`Disabling IRQ #147`); that did
+**not** happen here (no "nobody cared" in dmesg) — the line simply fires
+continuously.  `/proc/stat` shows cpu1 `irq=1 softirq=1` despite ~13 000
+interrupts/s, i.e. the lines are *counted* while the handler does almost
+nothing.
+
+## Confound kept separate
+`wlcore` (WL1283 WLAN) is concurrently in a hardware-watchdog recovery loop
+(`HW watchdog interrupt received`, 6 times, irq/142-wl12xx).  It predates Kumo
+in this boot and must not be attributed to the GPU symptom without an A/B.
+
+## Open — the next measurement
+* **Is the SGX storm idle-zero, or present without Kumo?**  Measure IRQ 147 with
+  catacomb healthy, then after Kumo; if it is render-only it is the kick path,
+  if not it is the DDK poll/MISR.  This is the cheapest discriminator and it
+  needs no new instrument — just `/proc/interrupts` at both ends of a boot.
+* **Which source asserts** — the SGX core or the OMAP wrapper latch — needs the
+  driver's own registers (not `/proc/interrupts`, and this build's pvr debugfs
+  exposes only `pid`/`comm` per client).
+* The reset that clears it is `reboot -f`; a wedged compositor stops the clock
+  on the desktop and freezes the web processes but does **not** touch the GPU
+  recovery path (0 `HWRecoveryResetSGX`), so trap 472's non-converging loop is
+  NOT what is happening here.
+
+## Tooling for this measurement
+`pvrbridgelog-file.c` (safe file-based post-return logger: writes a file, logs
+ids 90/73 plus non-zero eErrors, rate-limited, guards the OUT dereference), and
+`/usr/local/bin/catacomb-pvrlog` (the reversible launch wrapper).  Revert is
+`mv /usr/share/wayland-sessions/catacomb.desktop.s93-backup` back and reboot.
+
+---
+
+# ADDENDUM 2 (same session, the A/B boot): the BLOCKED-FENCE form, instrumented
+
+The run above (ADDENDUM 1) was the **storm** form.  A second instrumented boot
+reproduced the **blocked** form instead — the same boot also gives the idle
+baseline, so this is the A/B for "does the storm need the GPU work".
+
+## The A/B in one boot (same catacomb, same arms)
+    IDLE (catacomb healthy, no Kumo)     IRQ 147 = 13/s   catacomb ~0% CPU
+    AFTER KUMO, storm boot (ADDENDUM 1)  IRQ 147 = 13 000-26 000/s  49% CPU
+    AFTER KUMO, THIS boot                IRQ 147 = 0/s    0% CPU, BLOCKED
+
+## This boot's wedge, measured (uptime 315 s, catacomb pid 1495)
+    catacomb: wchan=LinuxEventObjectWait  state=S (SLEEPING)
+              cpu ticks 116 -> 116 over 4 s  => 0 % of a core (BLOCKED)
+    IRQ 147:  0/s, total frozen at 24 148  (the storm is ABSENT)
+    last SGX_DOKICK: t=1796709823;  166 s later, now t=1796709989
+    EVENT_OBJECT_WAIT since that kick: 1 509 calls, all timed out
+    web procs: kumo + 4 WPEWebProcess frozen;  epitaph render=2 (stopped)
+    PVR_K:(Error) 0, HWRecoveryResetSGX 0, panel bl_power 0
+
+## Post-return bridge traffic (honest — read AFTER the call), catacomb 1495
+    EVENT_OBJECT_WAIT (73)   eError=0 (OK)      1 385 calls
+                             eError=9 (TIMEOUT) 1 255 calls
+    SGX_DOKICK        (90)   eError=0 (OK)        110 calls   -- NEVER refused
+    EVENT_OBJECT_CLOSE(74)   eError=16 (CMD_TOO_BIG)  1 call
+
+## What this settles
+
+1. **The wait DOES time out, and the client retries it.**  `eError=9
+   (PVRSRV_ERROR_TIMEOUT)` on 1 255 of 2 640 waits — `LinuxEventObjectWait`'s
+   `schedule_timeout` fired and the timestamp never advanced.  This is the
+   "fence that is never signalled", measured directly for the first time.
+2. **The kick is never refused.**  110 `SGX_DOKICK`, all `eError=0`.  Whatever
+   stops the fence being signalled is downstream of a *successful* kick, not a
+   rejected one.
+3. **It is not `EAGAIN`, and not a positive ioctl return** — confirmed by STRACE
+   of the actual calls (`ret=0` on every logged line; the earlier "0xb" was an
+   errno from tooling, and the earlier blocked-fence capture's `eError=9` was
+   right for the same reason).
+4. **The IRQ storm and the blocked fence are DIFFERENT runs of the same fault.**
+   The storm boot had 13k-26k IRQ/s and 49 % CPU; this boot has 0 IRQ/s and 0 %
+   CPU with the *identical* arms.  So the storm is not a necessary consequence
+   of the wedge path — it is intermittent, like trap 423 says.  **Do not
+   generalise either form from one run.**
+
+## The three states now on record for a Kumo run (all with arms in place)
+    (a) healthy, no Kumo:               catacomb epoll-blocked, IRQ 13/s
+    (b) wedge, blocked fence:            state=S, 0% CPU, IRQ 0/s, waits TIMEOUT
+    (c) wedge, interrupt storm:          state=R, ~49% CPU, IRQ 13k+/s, waits OK
+
+State (c) is the one that matches the session-92 "spins in ioctl" description;
+state (b) is the one the session-92 handoff also describes as "blocked in
+LinuxEventObjectWait".  Both are real.  Tell them apart by
+`catacomb`'s CPU ticks and `grep 147 /proc/interrupts`, not by `wchan` alone
+(both report `LinuxEventObjectWait`).
+
+## The next question (now well posed)
+With the kick returning OK and the wait timing out, the fence the compositor
+waits on is **not being advanced by the kick that succeeded**.  That points at
+the *consume* side (the sync the compositor polls belongs to a buffer the kick
+did not touch, or the kick completed without the µkernel processing it).  The
+one instrument that separates these is a pid-gated `PVR_DPF` in `SGXDoKickBW`
+printing `hDevCookie` and the kick's `sCCBKick` target handles, paired with the
+same boot's `/proc/interrupts` — i.e. confirm the *storm/blocked* form first
+(one `grep`), then instrument.

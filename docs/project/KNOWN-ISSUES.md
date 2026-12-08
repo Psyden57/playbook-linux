@@ -5247,13 +5247,67 @@ report 121 §3/§11/§12.
           dependency of every surface.  A patch tool that cannot show you the
           before/after behaviour for the empty case is not finished.
 
-          **Corollary for the tooling.**  A hand-written instruction table will
-          eventually get a byte order or an offset wrong (one here had
-          `cmp r4,r6` byte-swapped, and a decoder run started one halfword
-          mid-instruction and invented an immediate).  Verify with the real
-          disassembler, from the real function entry, and refuse to write on any
-          mismatch.  (Session 92; `tools/bench/gpu/gles2-srcsync-guard.py`;
-          report 298 §10; DECISIONS §143.)
+           **Corollary for the tooling.**  A hand-written instruction table will
+           eventually get a byte order or an offset wrong (one here had
+           `cmp r4,r6` byte-swapped, and a decoder run started one halfword
+           mid-instruction and invented an immediate).  Verify with the real
+           disassembler, from the real function entry, and refuse to write on any
+           mismatch.  (Session 92; `tools/bench/gpu/gles2-srcsync-guard.py`;
+           report 298 §10; DECISIONS §143.)
+
+479. **An ioctl's argument names the command, not its result; `/proc/PID/syscall`
+           shows arguments only; and a mid-flight read of an OUT buffer is the
+           *previous* call's result.**  Session 93 set out to "name the bridge
+           command that returns EAGAIN".  Several separate things had to be fixed
+           before any measurement was meaningful:
+
+           * **The command is in the package, not the ioctl number.**  The pvr
+             services ioctl is one fixed request
+             (`DRM_IOCTL_PVR_SRVKM = _IOWR(DRM_COMMAND_BASE+0, 28)`, observed as
+             `0x401c6440`); the *specific* command is
+             `PVRSRV_BRIDGE_PACKAGE.ui32BridgeID` at offset 0, and its
+             `_IOC_NR` is the index.  Reading the ioctl number names nothing.
+           * **A completed bridge dispatch returns 0, so a positive return is
+             impossible and "returns 0xb/EAGAIN" cannot be the ioctl's result.**
+             `BridgedDispatchKM` copies the handler's result into the OUT
+             struct's `eError`, then sets `err = 0` before returning
+             (`bridged_pvr_bridge.c:5050`); only a pre-dispatch rejection is
+             negative.  Measured on a healthy GL client: 1081 calls, all
+             `ret=0`.  `-EAGAIN` occurs in exactly one place in the KM and it is
+             `PVRMMap` (`.mmap`), not the ioctl.
+           * **`/proc/PID/syscall` carries no return code.**  The kernel's
+             `proc_pid_syscall` prints `nr sp ip` and the arguments; a "return
+             value" quoted from it is second-hand.  And a probe that reads the
+             OUT buffer while the call is **in flight** gets the previous
+             completed call's `eError`, not this one's — it can name the
+             **command** (stable) but never the **result**.
+           * **The bridge id table must come from the build, not the eyes.**
+             `pvr_bridge.h`/`sgx_bridge.h` have `#if` ABI forks and
+             `TRANSFER_QUEUE`/`SGX_FEATURE_2D_HARDWARE`/`PDUMP` gates; a
+             hand-read chain mis-numbers `SGX_DOKICK`.  Resolve it with the
+             module's own `gcc -E -dM` and its `.pvr-drv.o.cmd` flags
+             (`tools/bench/gpu/pvr-bridge-ids.sh`), as with any struct offset
+             (trap 452/477).
+           * **Operational:** a `reboot -f` backgrounded inside an ssh command
+             can die with the session and silently **not** reboot — `uptime`
+             keeps climbing.  Use `nohup sh -c "sleep 2; reboot -f"` and
+             **confirm a fresh uptime**; a spent `BOOTCTR_FCTRY` unit is the
+             cross-check.
+           * **A deployed workaround being absent from a process is not proof
+             the fix is absent** (sub-point (c)).  The live compositor maps no
+             `dbmfix.so` and runs plain `Exec=catacomb`, which looks like the
+             8× pitch bug is back; it is not — the fix moved into `libdbm` at
+             source, the installed `fb3b3350…` is the patched build, and the
+             deployed A/B tool measures 1.00×.  Read *what is deployed* (a tool
+             that measures the effect) before concluding a fix was lost;
+             `docs/history/STATE-HISTORY.md` records the retirement.
+
+           **The measured answer this produced:** the blocked compositor is in
+           `PVRSRV_BRIDGE_EVENT_OBJECT_WAIT` (index 73) with
+           `eError = PVRSRV_ERROR_TIMEOUT` (9) — a retry on a GPU fence that is
+           never signalled — not in a resource-exhausted command and not
+           returning EAGAIN.  (Session 93;
+           `docs/captures/kumo-wedge-eventobjectwait-2026-12-08.txt`.)
 
 ## 3. Corrections to older reports
 These corrections are preserved deliberately.

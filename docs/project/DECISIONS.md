@@ -4836,3 +4836,110 @@ instruction sequences, the measured offsets and §10 the patch and its result);
 1.17 KM source at `local/kernel-tree/drivers/gpu/drm/pvrsgx/1.17.4948957/
 eurasia_km/` (`bridged_pvr_bridge.c:1584`, `handle.h:536`); the WPE 2.54.3 source
 `AcceleratedSurface.cpp`.
+
+## 144. The Kumo wedge is a wait on a GPU event object that is never signalled — it is not a bridge command returning EAGAIN (session 93)
+
+**Decision.**  Treat the remaining Kumo fault as **a fence the kick never
+signals**, not as a bridge command whose resource is exhausted and not as an
+ioctl returning `EAGAIN`.  The next measurement is a **post-return** record of
+the compositor's `SGX_DOKICK` (did it get refused, with what `eError`) plus the
+identity of the event object it waits on — not another sweep of bridge ids.
+
+**Why — three things measured, and one corrected.**
+
+1. **The command is `PVRSRV_BRIDGE_EVENT_OBJECT_WAIT` (index 73).**  Kumo
+   fetched the page, then `catacomb` **blocked** (`state=S`, 0 CPU ticks over
+   seconds) with all six kumo/WPE processes frozen.  The in-flight
+   `PVRSRV_BRIDGE_PACKAGE` decodes (`ui32BridgeID = 0xc01c6749`, `_IOC_NR` 73)
+   to `EVENT_OBJECT_WAIT`, `hParamIn` 4 bytes (`hOSEventKM`), and its OUT
+   `eError` is **9 (`PVRSRV_ERROR_TIMEOUT`)**.  `PVRSRVEventObjectWaitBW` →
+   `OSEventObjectWaitKM` → `LinuxEventObjectWait(handle, 100/2000 ms)`
+   (`event.c:379`) returns `TIMEOUT` when the event-object timestamp never
+   advances, so the client is retrying a fence that is never signalled.
+2. **The bridge ioctl cannot return `0xb`/EAGAIN.**  `BridgedDispatchKM`
+   (`bridged_pvr_bridge.c:4907`) stores the handler's result in the OUT
+   `eError`, then sets `err = 0` (line 5050) before returning; only a
+   pre-dispatch rejection is negative, and a positive value is impossible.  A
+   healthy GL client made 1081 bridge ioctls, **all `ret=0`**.  `-EAGAIN` occurs
+   in exactly one place in the whole KM — `PVRMMap` (`mmap.c:1156`), the `.mmap`
+   fop.  And `/proc/PID/syscall` prints arguments only (`fs/proc/base.c:673`),
+   so no return code ever came from it.
+3. **`0xb` is not RETRY.**  In `PVRSRV_ERROR` (`include4/servicesext.h`) ordinal
+   **11** is `INVALID_SWAPINTERVAL` and `RETRY` is **24**; there is no EAGAIN
+   ordinal.  The session-92 "returning `0xb` (EAGAIN)" is therefore an `errno`
+   or a tooling artefact, not a bridge result.
+
+**Constraint.**  Unchanged: the guard (`libGLESv2_PVR_MESA` `5727eaa7…`) stays;
+NVRAM/MCT/RPMB (`SAFETY.md`); the parked open stack (§140); the DDK type-3 gate
+(§142); §141's permission to patch the 1.17 pvrports userspace.  `reboot -f`
+clears the wedge; **closing Kumo never does** (trap 472).
+
+**Open, and what would close it.**  Whether catacomb's `SGX_DOKICK` before the
+block was refused — the live probe read the OUT mid-flight, which is the
+previous call's result, so that is not proven.  *Settle with:* an `LD_PRELOAD`
+`ioctl` logger in the client (it can read OUT after `ioctl()` returns; it cannot
+be injected into a running `catacomb`, so a boot-time preload is needed), or a
+pid-gated `SGXDoKickBW` `PVR_DPF`; and a pid-gated `PVR_DPF` in
+`LinuxEventObjectWait` printing `(handle, timestamp, timeout)` to name the stuck
+object and its owner.
+
+**Evidence.**  `docs/captures/kumo-wedge-eventobjectwait-2026-12-08.txt` (the
+full capture); `docs/sessions/session-93.md`; trap 479; the tools
+`tools/bench/gpu/{pvr-bridge-probe.py,pvr-bridge-ids.sh,pvrbridgelog.c,
+pvrclear.c}` and that directory's `README.md`; the shipped KM source at
+`local/kernel-tree/drivers/gpu/drm/pvrsgx/1.17.4948957/eurasia_km/`
+(`bridged_pvr_bridge.c:3822,4907,5050`, `event.c:379`, `osfunc.c:3206`,
+`power.c:204`, `mmap.c:1156`).
+
+## 145. The desktop UI moves to Cheip OS; the Kumo/SGX render line is parked (operator, session 93)
+
+**Decision.**  The next session works on **replacing catacomb with the shell from
+Cheip OS** (`cheipstudio-cmyk/cheip-os`, GPL-3.0-or-later) — a Rust + Slint
+shell on mainline Linux and Nura/postmarketOS.  The Kumo/WebKit-on-SGX
+investigation (sessions 88–93) is **parked**: no further bench time on it until
+the new UI is up.
+
+**Why the operator made it.**  The browser was the last open item and it is not
+converging: five sessions produced a guard, a named bridge command and three
+intermittent wedge states, and the answer so far is "a kick that succeeds does
+not advance the fence the compositor waits on".  The operator's framing is that
+the desktop is what they wanted, and catacomb's UI is not it.
+
+**Why this is not a repeat of §140 (and not a contradiction of it).**  §140
+parked the *open* `powervr_sgx` port because it could not produce a frame; this
+parks the *Kumo-on-closed-driver* line and changes the **UI stack**, which is a
+different layer.  The closed driver, the Mesa/`gbm_dri` work and the GLES guard
+all stay in place and are all still live (0 `PVR_K` errors, desktop on the
+SGX540).
+
+**Why it is expected to work where catacomb does not — structural, not SoC
+specific.**  Cheip's shell draws through Slint's `i-slint-backend-linuxkms`:
+**direct DRM/KMS, no compositor**, with a FemtoVG then software fallback
+(`system/cheip-session`).  Every fault this project has chased since session 88
+lives on the Wayland client path — `PVRDRIGetDeviceTypeFromFd` returning 3, the
+`gbm_bo_get_fd_for_plane` −1, `EVENT_OBJECT_WAIT` on a fence that never
+advances, and the SGX IRQ storm — and **linuxkms never enters that path**.  The
+unit's `card0`/`renderD128` is `omapdrm`, which already does dumb-buffer
+scanout (report 271).
+
+**What the project is, from its own tree (not recalled).**  Not an
+msm8x26-only project: `devices/` holds the Lumia 735 (MSM8926, `ready`), the
+Galaxy S4 (APQ8064 — its note says *"the shell runs on plain KMS
+(linuxkms-skia-opengl): the Lumia MDP backends write MSM8226 registers that do
+not exist on this SoC"*), the Yoga Tab 3 (MSM8909 on the stock
+`linux-postmarketos-qcom-msm8916` kernel) and the Motorola Backflip (**ARMv6,
+no NEON, 256 MB, GLES 1.1, no KMS at all** — and the shell runs, minus `gpu`).
+The shell has **no device checks**; differences live in `devices/<codename>/`.
+It ships as `cheip-shell` + `postmarketos-ui-cheip` in pmaports, which is the
+same packaging world as our `local/work/nura/pmaports`.
+
+**Constraints, unchanged.**  NVRAM/MCT/RPMB (`SAFETY.md`); one variable per
+boot; **do not stop `tinydm` without asking** (trap 353) and do not close a pvr
+client (trap 472).  The first run of the shell must be **out-of-session** (a
+spare VT) so a failed first frame cannot leave the unit with no desktop, and
+catacomb stays installed and revertible until Cheip runs.
+
+**Evidence.**  `docs/reports/299-cheip-os-ui-route-2026-12-08.md`; ROADMAP
+7a-cheip; the upstream tree read on 2026-12-08: `docs/ARCHITECTURE.md`,
+`docs/PORTING.md`, `docs/OTA.md`, `shell/Cargo.toml`, `.github/workflows/
+release.yml`, and the four `devices/*/device.json`.
