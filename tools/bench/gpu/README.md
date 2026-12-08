@@ -184,3 +184,80 @@ Result and the wedge capture: `docs/captures/kumo-wedge-eventobjectwait-2026-12-
   the type-3 branch deliberately skips `dbm_device_create`, so its screen has no
   dbm device.  Patching that `moveq` to 2 collapses both arms and breaks
   `card1` (measured).
+
+## Session 94 — is the SGX's GLES2 texture upload faithful? (`pvr-gles-*.c`)
+
+Two C probes, cross-compiled for the unit (`rootfs/cheip/build-shell.sh` gives
+the sysroot and wrappers; `cc-armv7 -O2 -o X X.c -lEGL -lGLESv2`), run with
+`MESA_LOADER_DRIVER_OVERRIDE=pvr` on a surfaceless EGL context.
+
+* **`pvr-gles-upload.c`** — uploads a Gray8 (`GL_LUMINANCE`) image at widths
+  1..8, tight rows, `UNPACK_ALIGNMENT=1` (what FemtoVG sets), renders it through
+  an FBO with a NEAREST fullscreen quad and compares the readback.
+  **Result: faithful at every width (0 wrong).**
+* **`pvr-gles-atlas.c`** — the glyph-atlas path: writes a small pattern into a
+  64×64 LUMINANCE atlas with `glTexSubImage2D` at odd widths **and odd offsets**,
+  then compares the written rectangle.  **Result: 12/12 cases faithful.**
+
+So the SGX540 honours `UNPACK_ALIGNMENT` and writes atlas sub-rectangles
+correctly, and the Cheip/FemtoVG glyph/icon artifacts are **not** an upload-path
+fault.  Two operational notes: `glReadPixels` from a plain RGBA FBO works here
+(only a pvr *EGL image* readback segfaults, note above), and the first run of
+`pvr-gles-atlas.c` reported 12/12 `GARBLED` because the comparison flipped the
+rows — a probe that fails uniformly including its aligned control is the probe
+(trap 484).
+
+## Session 94 addendum — filtered sampling, and what the glyph/icon damage was NOT
+
+`pvr-gles-filter.c` renders a glyph-like pattern with `GL_LINEAR` at identity,
+half- and quarter-texel offsets and 2× magnification, and compares against a CPU
+bilinear reference: **faithful** (worst 0.5 of one level).  Together with the two
+upload probes this closes the whole GL *texture* path as a cause of the damaged
+small text/icons shared by the catacomb desktop (trap 350) and the Cheip shell.
+
+What the damage was **not**, each tested on the panel: stock `libGLESv2`, stock
+`libdbm`, the stock Mesa pair, a full `mesa-pvr-dri-classic` rebuild with our
+`0002` gbm patch removed, the stock `pvrsrvkm` module, a requested stencil
+buffer, and integer `SLINT_SCALE_FACTOR=2.0`.  All gave the same damage.
+
+What it **was**: `i-slint-renderer-femtovg` passes femtovg's canvas dpi as
+`window.scale_factor().ceil()`, so a **fractional** Slint scale (1.5) gives
+femtovg dpi 2 against a ratio of 1.5 — its canvas is 512×300 for a 683×400
+logical surface and its AA fringes land on the wrong pixel grid.  Clean at
+`SLINT_SCALE_FACTOR=1.0`.  General rule: **a rendering defect shared by two
+independent clients on the same driver is not proved to be the driver until the
+clients' own scale/raster settings are ruled out** — here two different damage
+trackers and two different AA paths produced a visually identical artifact.
+
+## Session 94 — why the GPU path is SLOWER than the CPU (`pvr-gles-bench.c`)
+
+Cheip's FemtoVG renderer measured **3 fps** at 1024x600 using ~12 % of one core
+(it is *waiting*, not computing), while the software renderer of the same scene
+did **30 fps** at ~83 %.  This probe says why.
+
+| case | time |
+|---|---|
+| fill: 20 full-screen layered quads (12.3 Mpix of blending) | 5 ms |
+| **400 draw calls over a bound VBO** (femtovg's shape) | **63 ms** (0.16 ms/draw) |
+| the same 400 quads in **one** indexed draw | **0.1 ms** |
+| 50 draw+`glFinish` round trips | 16 ms (0.32 ms/kick) |
+
+**Fill rate is fine; per-draw-call overhead is not.**  FemtoVG emits **one draw
+per path**, and *two* draws plus two `set_uniforms` (16 uniforms each) and ~6
+GL state changes for every **antialiased** path (`concave_fill` = stencil pass +
+cover pass in `renderer/opengl.rs`).  A few hundred UI elements therefore cost
+~0.3 s/frame — exactly the 3 fps — with the CPU idle because it is all DDK
+round-trip.  The software renderer never pays it.
+
+So on this unit the renderer choice is **inverted**: `linuxkms-software` (30 fps)
+beats `linuxkms-femtovg` (3 fps).  To use the GPU the renderer must **batch**
+geometry into few draw calls — Skia (Ganesh) does, FemtoVG does not; the shell's
+`device-skia` feature is the candidate, at the cost of a heavy build (skia-safe,
+clang/libstdc++ for armv7).
+
+**Measurement hygiene, again:** the first version of this benchmark ran the
+"many draws" case with **client-side vertex arrays** (no VBO) and reported
+1.45 ms/draw — 9× the real cost — because the driver copies the arrays per draw.
+femtovg uses a VBO and a per-frame vertex upload, so the VBO form is the one that
+matches reality (0.16 ms/draw).  Compare like with like before drawing a
+conclusion from a microbenchmark.

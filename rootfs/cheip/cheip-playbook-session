@@ -1,0 +1,64 @@
+#!/bin/sh
+# Cheip OS shell as the desktop session, on the BlackBerry PlayBook.
+#
+# The shell draws straight to DRM/KMS (Slint's i-slint-backend-linuxkms): no
+# compositor, so none of the Wayland/wl_drm/PRIME client path this project
+# fought on since session 88 is in the scanout loop.  Scanout is card0 =
+# omapdrm.
+#
+# Renderer: SOFTWARE, and this is measured, not a fallback by accident.
+#
+# The SGX540 renders Cheip's UI at ~3 fps with FemtoVG while using ~12% of one
+# core (so it is *waiting*, not computing), and the CPU raster of the very same
+# frame does 30 fps.  The reason is per-draw-call overhead in the closed DDK:
+# measured on this unit (tools/bench/gpu/pvr-gles-bench.c), 400 draw calls over a
+# bound VBO take 63 ms (0.16 ms/draw) where the same geometry in ONE draw is
+# 0.1 ms, and fill rate is fine (12.3 Mpix of blended overdraw in 5 ms).  FemtoVG
+# emits one draw per path plus ~16 uniform calls per draw, so a few hundred UI
+# elements cost ~0.3 s/frame.  The GPU is fast; the per-call cost is not.
+#
+# So SLINT_BACKEND=linuxkms-software.  It is a plain CPU raster into omapdrm
+# dumb buffers and it holds 30 fps here.  The GL path is kept documented below
+# and can be selected by exporting SLINT_BACKEND=linuxkms-femtovg; a *batching*
+# GL renderer (Skia, `--features device-skia`, a much heavier build) is the way
+# to get the GPU back if its per-draw cost is not the same.
+#
+#  * SLINT_DRM_FLIP=1 matters on THIS path.  omapdrm implements
+#    drm_framebuffer_funcs.dirty (omap_framebuffer_dirty -> omap_crtc_flush), so
+#    DIRTYFB succeeds and the shell would otherwise switch to a single buffer and
+#    render *in place* into the one being scanned out -- measured as tearing.
+#    Forcing double-buffered page flips removes it.
+#
+#  * SLINT_SCALE_FACTOR=1.0.  Slint's femtovg path passes femtovg's canvas dpi as
+#    window.scale_factor().ceil(); a fractional scale therefore gives femtovg the
+#    wrong pixel grid and its AA fringes land wrong (small text and icon
+#    outlines).  1.0 is the only clean value on the GL path and gives the full
+#    1024x600 logical screen, which the operator prefers.
+#
+# Everything else (XDG_RUNTIME_DIR, the D-Bus session, keyring, the Waydroid
+# preinstall) is the upstream launcher's; this wrapper only pins the settings
+# above and then runs it.
+set -e
+
+SLINT_BACKEND=linuxkms-software
+SLINT_DRM_FLIP=1
+SLINT_SCALE_FACTOR=1.0
+export SLINT_BACKEND SLINT_DRM_FLIP SLINT_SCALE_FACTOR
+
+# The upstream launcher sets this, but it is only installed with the
+# cheip-shell package (not here): set it so the Wayland socket and the
+# shell's own scratch files have a home either way.  uid 10000 = playbook,
+# the tinydm autologin user.
+if [ -z "$XDG_RUNTIME_DIR" ]; then
+	XDG_RUNTIME_DIR="/run/user/$(id -u)"
+	export XDG_RUNTIME_DIR
+fi
+mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
+chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+
+# Upstream launcher if the cheip-shell package is installed; fall back to the
+# bare binary so a partially-installed unit still starts a session.
+if [ -x /usr/libexec/cheip/cheip-session ]; then
+	exec /usr/libexec/cheip/cheip-session
+fi
+exec /usr/bin/cheip-shell

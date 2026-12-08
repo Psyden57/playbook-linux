@@ -41,6 +41,15 @@ path.
   a spare** — the unit inventory and its state are in `STATE.md` §"The unit".  An
   agent still never writes RPMB; the unit behaves as read-only except the
   documented region-0 image flashes.
+* **A long build is handed over or waited on, never polled.**  When a build
+  takes minutes (a kernel, Mesa, WPE, or a Rust cross-build), either let it run
+  and wait for it to finish, or hand the command to the operator to run in a
+  terminal and continue when it is done.  Do not sit in a loop reading its
+  progress.  (Operator, session 94.)
+* **Keep these rules in the repository, not in a personal preference file.**
+  The operator keeps taste learning **off** on purpose: a durable rule belongs
+  in the canonical docs (`DEVELOPMENT.md`/`HANDOFF.md`/`KNOWN-ISSUES.md`), where
+  the whole project can read and audit it.  (Operator, session 94.)
 
 ## 2. Access to the reference OS (QNX / TabletOS)
 

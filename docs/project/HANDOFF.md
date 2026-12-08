@@ -1,34 +1,57 @@
-# Handoff — session 93 (absolute) → session 94
+# Handoff — session 94 (absolute) → session 95
 
 Self-contained.  **A paste-ready kickoff prompt is at the end (§6).**
 Numbering: the reports call the Linux-era sessions "session 1…N", i.e. absolute
-`N+6` — this handoff is for **absolute 94 = Linux-era 88**, written at the
-session-93 close.  See `docs/sessions/NUMBERING.md`.
+`N+6` — this handoff is for **absolute 95 = Linux-era 89**, written at the
+session-94 close.  See `docs/sessions/NUMBERING.md`.
 
-> **SESSION 93 RESULT: the Kumo wedge is NAMED — and the operator PARKED it.
-> Session 94 changes the UI stack instead.**
+> **SESSION 94 RESULT: the desktop UI IS Cheip OS, catacomb is gone, and the
+> renderer question is measured.**
 >
-> **DIRECTION (operator, session 93): switch the desktop UI from catacomb to
-> Cheip OS** — `github.com/cheipstudio-cmyk/cheip-os` (GPL-3.0, Rust + Slint on
-> mainline Linux / Nura-postmarketOS).  **This is §0e and it is the session's
-> job.**  Read report 299 first.  The Kumo/WebKit line is **parked**, not
-> abandoned; do not spend bench time on it.
+> **Done:** Cheip OS cross-built for armv7 musl on the host, installed and
+> running as the tinydm session from a normal boot, touch working; `catacomb`,
+> `tabula` and `epitaph` uninstalled (APKs kept in `/root/retired-s94/`).  Files
+> and rationale in `rootfs/cheip/` and its `README.md`; decision **§146**;
+> record **`docs/sessions/session-94.md`**.
 >
-> **Why the UI swap is expected to work where catacomb does not:** Cheip draws
-> through Slint's `i-slint-backend-linuxkms` — **direct DRM/KMS, no compositor**
-> — with a FemtoVG then software fallback.  Every fault this project chased
-> since session 88 lives on the **Wayland client path**
-> (`PVRDRIGetDeviceTypeFromFd` type 3, `gbm_bo_get_fd_for_plane` −1,
-> `EVENT_OBJECT_WAIT` on a fence, the SGX IRQ storm); linuxkms never enters it,
-> and the unit's `card0`/`renderD128` is `omapdrm`, which already does dumb
-> buffers.
+> **The GPU is NOT the faster path here, and that is measured, not assumed.**
+> Same scene at 1024x600: **FemtoVG/GL 3 fps at ~12 % of one core** (waiting on
+> the driver) against **software 30 fps**.  Cause (`tools/bench/gpu/pvr-gles-bench.c`):
+> fill rate is excellent (12.3 Mpix of blended overdraw in 5 ms) but the closed
+> DDK charges **~0.16 ms per draw call** — 400 draws over a VBO take 63 ms, the
+> same geometry in one draw 0.1 ms — and femtovg emits one draw per path, two
+> plus 2×16 uniform uploads for every antialiased path.  The desktop runs
+> **`linuxkms-software`**.  Getting the GPU back needs a **batching** renderer
+> (Skia): ROADMAP `7a-cheip-renderer`.
 >
-> **It is not an msm8x26-only project** (a first reading of the README is
-> misleading): `devices/` holds the Lumia 735 (MSM8926), the **Galaxy S4**
-> (APQ8064, *plain KMS* — its own note says the Lumia MDP backends write
-> registers that SoC does not have), the **Yoga Tab 3** (MSM8909 on the stock
-> msm8916 kernel) and the **Motorola Backflip** (ARMv6, no NEON, 256 MB, no
-> KMS, no GPU — and the shell runs).  The shell has **no device checks**.
+> **SESSION 95 = GPU rendering from the bottom up, and a clean, upstreamable
+> port.**  Full brief and ordering: **`docs/sessions/session-95.md`**.  Read it
+> first.  Two invariants from it: **decide the renderer with one measurement
+> before any Skia build** (step 0), and **inventory the 67-file kernel patch by
+> purpose before rebuilding anything from scratch** (step 1) — the knowledge of
+> which hunks are essential lives in the tree as it is now.
+>
+> **One defect is still open and is INTERMITTENT:** the GL renderer damages
+> small glyphs and icons (the lock icon).  Seen at `SLINT_SCALE_FACTOR` 1.0, 1.5
+> and 2.0 on different runs; the driver and every one of our patches were
+> swapped for vendor stock (including a full Mesa rebuild and the stock
+> `pvrsrvkm`) and it persisted, so none of them *reproducibly* causes it.  Do not
+> A/B it again without a deterministic reproducer (trap 485).  Moot for now: the
+> desktop runs software, where it does not occur.
+>
+> **Guard/Mesa/libdbm state is unchanged and good:** `libGLESv2_PVR_MESA`
+> `5727eaa7…` (guard), `libdbm` `fb3b3350…` (the patched pitch fix), `libgbm`
+> `3b95d1b8…`, driver `pvrsrvkm`, 0 `PVR_K:(Error)`.  **The kernel module on the
+> unit is the vendor-stock `56eac1ba…`** (swapped in for the glyph test) —
+> restore `…ko.keep-s94-gem` (`1b561565…`) before any Kumo work.
+>
+> **The Kumo/WebKit line stays PARKED** (sessions 88–93; §0d is its record).  Do
+> not spend session-95 bench time on it.
+>
+> ---
+>
+> **What follows is the session-94 brief, kept for its reasoning.  Everything in
+> it was executed; read it as history, not as a task list.**
 >
 > **What session 93 found on the Kumo line, in one paragraph** (for when it is
 > resumed, not for now): the compositor stops in `EVENT_OBJECT_WAIT` (bridge 73)
@@ -272,7 +295,27 @@ ssh command can die with the session and **silently not reboot**.  Use
 `nohup sh -c "sleep 2; reboot -f"` and **confirm a fresh `uptime`**; the spent
 `BOOTCTR_FCTRY` unit is the cross-check.
 
-## 0e. SESSION 94's JOB — switch the desktop UI from catacomb to Cheip OS
+## 0e. SESSION 94's JOB — switch the desktop UI from catacomb to Cheip OS — **DONE**
+
+> **DONE IN SESSION 94.**  Cheip OS is installed and runs as the tinydm session
+> from a normal boot, touch works, and **catacomb (with `tabula`/`epitaph`) is
+> uninstalled**.  **Renderer is the SOFTWARE one** (`linuxkms-software`), 30 fps:
+> the FemtoVG GL path measured **3 fps at 12 % CPU** because the closed DDK
+> charges ~0.16 ms per draw call and femtovg emits one draw per path (fill rate
+> is fine; `tools/bench/gpu/pvr-gles-bench.c`).  A batching GL renderer (Skia)
+> is ROADMAP `7a-cheip-renderer`.  Files: `rootfs/cheip/` (launcher, build script,
+> desktop entry, udev rule, runtime-dir service) and its `README.md`; decision
+> **DECISIONS §146**; record **`docs/sessions/session-94.md`**.
+> **The glyph/icon damage is NOT closed — it is INTERMITTENT, and every A/B this
+> session was a single run.**  The driver and all our patches were swapped for
+> vendor stock (including a full Mesa rebuild and the stock `pvrsrvkm`) and the
+> damage persisted, so none of them reproducibly causes it; the driver's GL paths
+> (upload, atlas sub-rectangles, filtered sampling) measure faithful.  A
+> mechanism exists — `i-slint-renderer-femtovg` passes femtovg
+> `scale_factor().ceil()` as its dpi — but the icon was then seen damaged at 1.0
+> as well.  **Build a deterministic reproducer and repeat each arm before any
+> further verdict** (trap 485).  Moot for now: the desktop runs the software
+> renderer, where it does not occur.  See ROADMAP `7a-cheip-gl`.
 
 **Operator direction, session 93.**  Full brief: **report 299**
 (`docs/reports/299-cheip-os-ui-route-2026-12-08.md`).  Do not re-derive it.
@@ -350,30 +393,28 @@ for later.
 **Closes when:** the shell comes up on the panel from a normal boot, started by
 `tinydm`, touch works, and catacomb is no longer the session.
 
-## 1. Bench state at the session-93 close (read on the unit)
+## 1. Bench state at the session-94 close (read on the unit)
 
 | item | value |
 |---|---|
 | OS | **Linux `7.3.3` `#5 SMP`**, `Nura edge` — not TabletOS.  **No restore required** |
-| region 0 | **`0x02C1DDC2`** — no flash.  **Not re-read in session 93** (no media write); stands as session 92 read it from media (`70474c01…`, identical to `boot/chainloader/kernel.img`) |
-| region 1 | sha256 **`20a5edd3…`** — **not re-read in session 93**; session-92 read |
-| hd3 | `5d3eac8f…` at `0x4915`, 62.5 G — **not re-read in session 93**; session-92 read the ext4 magic `53ef` and UUID `aed244ce…` |
-| `BOOTCTR_FCTRY` | **`0x28`** (`pbrpmb: topup: 0x28 >= threshold 0x1e, no write`) — health check, not a budget; the Linux `/init` tops it up below `0x1e`.  Session 93 spent four boots (`0x2c → 0x28`) |
+| region 0 | **`0x02C1DDC2`** — no flash.  **Not re-read in session 94** (no media write); stands as session 92 read it from media (`70474c01…`, identical to `boot/chainloader/kernel.img`) |
+| region 1 | sha256 **`20a5edd3…`** — **not re-read in session 94**; session-92 read |
+| hd3 | `5d3eac8f…` at `0x4915`, 62.5 G — **not re-read in session 94**; session-92 read the ext4 magic `53ef` and UUID `aed244ce…` |
+| `BOOTCTR_FCTRY` | **`0x27`** at the session-94 start (`pbrpmb: topup: 0x27 >= threshold 0x1e, no write`); several `reboot -f` spent through the session.  Health check, not a budget; the Linux `/init` tops it up below `0x1e`.  **Read it, do not inherit** |
 | CPU | `nproc` 2 |
-| GPU | **`card1`/`renderD129` = the CLOSED `pvrsrvkm`**, `card0`/`renderD128` = `omapdrm`.  `56000000.gpu` → `/sys/bus/platform/drivers/pvrsrvkm`.  `dri/1/clients` = 8 lines (a header + **7 client rows**: `catacomb`×2, `tabula`×2, `epitaph`×2, `elogind`×1); **0 `PVR_K:(Error)`** |
-| **GLES lib** | **PATCHED** `libGLESv2_PVR_MESA.so.1.17.4948957` = **`5727eaa776110534e9fd6df7fdb615c1`** (the zero-handle guard, report 298 §10; the one device-side file this session changed).  **Rollback:** stock is on the unit as `…so.1.17.4948957.stock-s92` = **`ce00fb378c0efc99d4974333c9cc8e18`** (`cp` it back), or `tools/bench/gpu/gles2-srcsync-guard.py --undo`.  **A hd3 reflash reverts it** (§0c) |
-| desktop | **SGX540** — `epitaph: GL renderer "PowerVR SGX 540", version "OpenGL ES 2.0 build 1.17@4948957"` |
-| module | **patched** closed **`pvrsrvkm_omap4_sgx540_120`** md5 **`1b56156591cf0d10a54b4cced306b94c`** (349 288 B, GEM/dumb/PRIME) + `drm_dma_helper`.  **Stock** kept as `…ko.stock-0x56e` (`56eac1ba…`, 348 024 B); **working copy** as `…ko.work-s91`.  The two session-91 instrumented modules are gone |
-| modprobe.d | `powervr-closed.conf` = `blacklist powervr_sgx` + `install powervr_sgx /bin/false`; **`powervr-open.conf` is gone** |
-| firmware | the OPEN stack's files are all still on the unit and untouched (`sgx540_ukernel.bin` = `kick18ccb`, etc.).  **Inert while `powervr_sgx` cannot load** |
+| GPU | **`card0`/`renderD128` = `omapdrm`** (scanout, `card0-LVDS-1` connected, 1024x600), **`card1`/`renderD129` = the CLOSED `pvrsrvkm`** (exposes no connector).  `56000000.gpu` → `/sys/bus/platform/drivers/pvrsrvkm`; **0 `PVR_K:(Error)`** |
+| **module** | **VENDOR STOCK `56eac1ba18d39dcad1088647ab13c709`** at the close — swapped in to test whether our kernel patch caused the glyph damage (it did not).  **Restore `…ko.keep-s94-gem` (`1b56156591cf0d10a54b4cced306b94c`, the GEM/dumb/PRIME build) before any Kumo work.**  Stock archive also at `…ko.stock-0x56e` |
+| **GLES lib** | **PATCHED** `libGLESv2_PVR_MESA.so.1.17.4948957` = **`5727eaa7…`** (the zero-handle guard).  **Rollback:** stock on the unit as `…stock-s92` = **`ce00fb37…`** (`cp` it back), or `tools/bench/gpu/gles2-srcsync-guard.py --undo`.  **A hd3 reflash reverts it** (§0c) |
+| **session** | **Cheip OS** via tinydm: `/var/lib/tinydm/default-session.desktop` → `/usr/share/wayland-sessions/cheip.desktop` → `/usr/local/bin/cheip-playbook-session` → `/usr/bin/cheip-shell`, holding `card0` as master.  **`catacomb`, `tabula`, `epitaph` uninstalled** (APKs in `/root/retired-s94/` and `local/work/nura/work/packages/edge/armv7/`); **`tinydm` reinstalled** by hand after `apk del` took it out — `/etc/conf.d/tinydm` needs `AUTOLOGIN_UID=10000` (trap 483) |
+| **renderer** | **`SLINT_BACKEND=linuxkms-software`**, `SLINT_DRM_FLIP=1`, `SLINT_SCALE_FACTOR=1.0` — **30 fps** on a redraw, ~1 % of one core idle.  The **GL path (`linuxkms-femtovg`) does 3 fps** here (draw-call bound in the closed DDK, trap 485a) |
 | panel | LVDS `card0-LVDS-1` `connected`, `bl_power` 0 |
-| GEM | **not read in session 93** — `dri/1/gem` does not exist on this build (`ls` gives `clients`, `gem_names`, `name`, `nodes`, `queue`, `version`).  The session-90 figures stand as history.  While Kumo ran in session 93 `dri/1/clients` was **18 lines** (one header + 17 rows: the 7 desktop clients plus kumo and its four WPEWebProcess), every handle still held — a stalled fence, not a leak.  At the close it is back to 8 lines (header + 7) |
-| WLAN | DHCP — **read it every time**.  **DOWN on the session-93 closing boot** (it has been UP and associated on other boots, so state varies boot to boot — never inherit).  `usb0` `169.254.0.1/16` UP, dropbear up — **use usb0 for the bench** |
-| **Mesa** | **`mesa-pvr-dri-classic` 21.3.9-r1 replaced (session 90)**: `libgbm.so.1.0.0` **`3b95d1b8…`**, `libEGL_amber.so.0.0.0` **`a041c092…`** — the patched pair.  Stock libgbm kept as `/usr/lib/libgbm.so.1.0.0.stock-s90` |
-| libdbm | **the patched build is deployed**: `/usr/lib/libdbm.so.1.17.4948957` = **`fb3b3350…`** (17 980 B, 2026-11-29), vendor stock beside it as `.stock` = `9a496937…` (15 040 B).  The `LD_PRELOAD` pitch shim is **retired by design**; `catacomb.desktop` deliberately runs plain `Exec=catacomb`.  Verified 1.00× with `/tmp/dbmtest/dbmcheck` (see §4) |
-| battery | `Full`, 100 %, **4.151 V** |
-| browser | `wpewebkit-2.54.3-r1000`, `kumo-1.10.0-r1000` on the **live root only** (not in the hd3 image).  **Kumo not running**; the page was still gray — §0d |
-| host | probes in `tools/bench/gpu/` (**27** Python/`ctypes` scripts + 6 C probes incl. `gbmprime{,2}.c`; results table in that directory's `README.md`), plus the pinned `sgx-ddk-um` source (**and its headers**, `local/work/sgx-um/`; the tarball `local/work/sgx-ddk-um.tar.gz` is **blob-only**) and the kernel patch under `kernel/vendor/`; Mesa pvr source `local/work/mesa-pvr-src/`; the **shipped 1.17 KM source** in `local/kernel-tree/drivers/gpu/drm/pvrsgx/1.17.4948957/eurasia_km/`; DDK 1.8 drop at `/home/psyden/Pdrive/GFX_Linux_DDK-master` (not the code we run); open-stack archive `local/open_powervr_sgx/`; trees `local/kernel-tree` (closed) and `local/kernel-tree-sgx` (open) |
+| WLAN | DHCP — **read it every time**.  **DOWN on the session-94 closing boot** (it has been UP, and was UP mid-session before DNS was lost, so — never inherit).  `usb0` `169.254.0.1/16` UP, dropbear up — **use usb0 for the bench** |
+| **Mesa** | `libgbm.so.1.0.0` **`3b95d1b8…`**, `libEGL_amber.so.0.0.0` **`a041c092…`** — the session-90 patched pair (restored after a full no-0002 rebuild was tested and found neutral) |
+| libdbm | **the patched build is deployed**: `/usr/lib/libdbm.so.1.17.4948957` = **`fb3b3350…`** (17 980 B), vendor stock beside it as `.stock` = `9a496937…`.  Verified 1.00× |
+| battery | `Full`, 100 %, **4.126 V** |
+| browser | `wpewebkit-2.54.3-r1000`, `kumo-1.10.0-r1000` on the **live root only** (not in the hd3 image).  **Kumo not running** |
+| host | `tools/bench/gpu/` probes (Python/`ctypes` + C, results in that directory's `README.md` — **three added in session 94: `pvr-gles-upload.c`, `pvr-gles-atlas.c`, `pvr-gles-filter.c`, plus `pvr-gles-bench.c`**); `local/work/cheip-os/` (the GPL Cheip OS checkout, gitignored — **its `shell/vendor/` is what we build**); the PMOS chroot `local/work/nura/` (`run-build-*` scripts; the Mesa no-0002 build script is `run-build-mesa-nogbm.sh`); the shipped 1.17 KM source in `local/kernel-tree/drivers/gpu/drm/pvrsgx/1.17.4948957/eurasia_km/`; trees `local/kernel-tree` (closed) and `local/kernel-tree-sgx` (open) |
 
 
 ## 2. Working rules
@@ -619,231 +660,106 @@ named as such.
 ## 6. Paste-ready kickoff prompt
 
 ```
-PlayBook (OMAP4430 "winchester") — session 94 (absolute; Linux-era 88)
+PlayBook (OMAP4430 "winchester") — session 95 (absolute; Linux-era 89)
 
 Workspace: this repository — a git checkout.  Map: docs/README.md.
 
-THE JOB THIS SESSION: SWITCH THE DESKTOP UI FROM catacomb TO CHEIP OS.
+THE JOB THIS SESSION: GET THE DESKTOP RENDERING ON THE GPU, SMOOTHLY — AND MAKE
+THE PORT CLEAN ENOUGH TO UPSTREAM.  Full brief: docs/sessions/session-95.md.
+Read it before anything else; it sets the order.
 
-  Operator direction, session 93.  Full brief: **report 299**
-  (docs/reports/299-cheip-os-ui-route-2026-12-08.md) and HANDOFF §0e.
-  github.com/cheipstudio-cmyk/cheip-os — GPL-3.0, Rust + Slint 1.19 shell on
-  mainline Linux + Nura/postmarketOS, packaged as cheip-shell +
-  postmarketos-ui-cheip.  Cross-built for armv7-unknown-linux-musleabihf.
+  WHERE IT STANDS.  Cheip OS is the desktop session (tinydm, no compositor,
+  direct DRM/KMS), and it runs on the SOFTWARE renderer at 30 fps.  The GPU path
+  is SLOWER, and that is measured, not assumed: FemtoVG on the SGX540 does 3 fps
+  at ~12% of one core (it is waiting on the driver) against software's 30 fps.
+  Cause: the closed DDK charges ~0.16 ms per DRAW CALL — 400 draws over a VBO
+  take 63 ms, the same geometry in one draw 0.1 ms — while fill rate is fine
+  (12.3 Mpix of blended overdraw in 5 ms), and femtovg emits one draw per path,
+  two plus 2x16 uniform uploads for every antialiased path.  Bench:
+  tools/bench/gpu/pvr-gles-bench.c.  Decision record: DECISIONS §146.
 
-  WHY IT CAN WORK WHERE catacomb DOES NOT: it draws through Slint's
-  i-slint-backend-linuxkms — DIRECT DRM/KMS, NO COMPOSITOR — with FemtoVG and
-  then software fallbacks.  Every GPU fault this project chased since session
-  88 is on the Wayland client path (the type-3 render node, gbm_bo_get_fd_for_plane
-  -1, EVENT_OBJECT_WAIT, the SGX IRQ storm); linuxkms never enters it.  Our
-  scanout is card0/renderD128 = omapdrm, which already does dumb buffers.
+  STEP 0 — DECIDE THE RENDERER WITH ONE MEASUREMENT, BEFORE ANY BUILD.
+    Prove the premise "a batching renderer fixes it" before paying for Skia.
+    Extend pvr-gles-bench.c to time (a) draws with NO state change between them
+    and (b) femtovg's real per-draw sequence.  Chase the anomaly it prints:
+    "PVR:(Error): SGXKickTA: TA went out of Mem and SPM occurred" on a trivial
+    workload — TA memory exhaustion per kick is a concrete lead.  GATE: if a
+    realistic batched sequence is still ~0.16 ms/draw, the GPU cannot be made
+    smooth through GL on this DDK; keep software and record that.
 
-  ORDER (each gates the next):
-   1. Read shell/vendor/i-slint-backend-linuxkms-1.19.1/ (what it needs from
-      DRM/KMS — the most important file for us), shell/src/wl.rs,
-      shell/src/main.rs, packaging/postmarketos-ui-cheip/.  No bench time.
-   2. Cross-build on the host for armv7-unknown-linux-musleabihf (their
-      scripts/cross-sysroot.sh + scripts/cross-shell.sh).  The unit must not
-      compile it (nproc 2).  THE CHEAP GATE.
-   3. Run it OUT-OF-SESSION first — a spare VT, or tinydm stopped (trap 353:
-      ASK THE OPERATOR).  A failed first frame must not leave the unit with no
-      desktop.
-   4. Then install it as the UI; keep catacomb installed and revertible.
-  Closes when the shell comes up from a normal boot, touch works, and catacomb
-  is no longer the session.  Kumo is OUT OF SCOPE (different path).
+  STEP 1 — THE CLEAN, UPSTREAMABLE BASE (operator direction: this is why the
+  session exists).  The operator suggests going back to bare Linux 7.3.3 and a
+  fresh postmarketOS; that is worth doing ONLY after the inventory below,
+  because the knowledge of which hunks are essential lives in the tree now.
+    kernel/patches/0001-playbook-winchester-7.3.3.patch is 67 files, +7546/-84.
+    Split it by purpose: (a) board description (the DTS is the real upstream
+    vehicle), (b) new drivers (playbook-munin, playbook-wm8994, isl9519, cm3217,
+    leds-fan5702, pbmon), (c) generic upstreamable driver fixes (u_ether TX
+    alignment, omap2430 mailbox mutex, phy-twl6030-usb comparator lifetime,
+    wl12xx CAM + firmware floor), (d) bring-up instrumentation (pb_event/pr_debug
+    checkpoints across mm/, init/, kernel/async.c, base/power/runtime.c,
+    gpio-omap.c, ti-sysc.c) and board hacks (omap4-common.c DRAM barrier off,
+    clk-twl.c clk32kg, twl-core.c watchdog reload).  Deliverable: line counts per
+    class and a devices/blackberry-playbook/ layout mirroring Cheip's PORTING.md
+    (read local/work/cheip-os/docs/PORTING.md).  Drop class (d) from the
+    production patch into a separate debug patch.  Only then consider the
+    from-scratch rebuild — it is a flash cycle: SAFETY.md, trap 353, ask the
+    operator, and keep hd3 5d3eac8f... as the way back.
 
-  THE KUMO/SGX LINE IS PARKED — do not spend bench time on it.  What it got to,
-  for later: the compositor stops in EVENT_OBJECT_WAIT (bridge 73); its
-  SGX_DOKICK is NEVER refused (every kick eError=0), so the fence is not
-  advanced by a succeeding kick; three states alternate — healthy (IRQ 147
-  ~13/s), blocked fence (state=S, 0% CPU, IRQ 0/s) and interrupt storm
-  (state=R, ~49% CPU, IRQ 13k-26k/s).  "0xb/EAGAIN" was never a bridge return
-  (trap 479).  Capture: docs/captures/kumo-wedge-eventobjectwait-2026-12-08.txt
-  (read its two ADDENDA).
+  STEP 2 — THE GPU, BOTTOM UP (only if step 0 says it is worth it).  In Cheip's
+  bring-up order, not the UI's: display (omapdrm dumb-buffer scanout, one commit
+  per flip, pitch) -> GPU driver (card1/renderD129, the TA memory limit) ->
+  Mesa (pvr_dri allocations) -> renderer (FemtoVG vs Skia with step 0's number).
 
-READ FIRST, in this order: docs/project/SAFETY.md, STATE.md, HANDOFF.md (this
-file — **§0e is the session**, §0d is the parked line),
-ROADMAP.md item 7a-cheip, KNOWN-ISSUES.md §2 (traps, especially 477-479) and §3,
-DEVELOPMENT.md §2/3/3a/4/5/7a, DECISIONS.md (§140 the route, §141 the permission
-to patch the 1.17 pvrports userspace, §142 the render-node fix, §143 the guard,
-**§145 the UI switch**), docs/reports/INDEX.md, docs/reports/299-cheip-os-ui-route-2026-12-08.md
-(the brief), docs/sessions/session-93.md.
+  STEP 3 — THE GLYPH/ICON DEFECT IS OPEN AND INTERMITTENT.  Seen damaged at
+  SLINT_SCALE_FACTOR 1.0, 1.5 and 2.0 on different runs.  Every session-94 A/B
+  was ONE RUN PER ARM, so none of it can settle an intermittent artifact
+  (trap 485).  Do not A/B it again until there is a deterministic reproducer;
+  the lead worth trying is forcing a full redraw (fresh boot, or a rotation that
+  re-renders everything) and seeing whether damage appears every time — that
+  separates damage tracking from AA.
 
-THE PARKED LINE — context only, NOT this session's work.  (The job is at the
-top: switch the UI to Cheip OS.)  Read this only if you resume Kumo:
+READ FIRST: docs/project/SAFETY.md, STATE.md, HANDOFF.md (this file), then
+docs/sessions/session-95.md (the brief), ROADMAP.md 7a-cheip-renderer and
+7a-cheip-gl, KNOWN-ISSUES.md §2 traps 473/481/485/485a, DECISIONS.md §146,
+docs/sessions/session-94.md.
 
- (1) THE SOURCE READ IS DONE (session 92).  The web process submits a kick with
-     ui32NumSrcSyncs = 1 and ahSrcKernelSyncInfo[0] = 0 -- and that zero is an
-     UNVALIDATED SYNC INFO at both ends of the DDK userspace list, not a WPE
-     bug:
-       - WPE's AcceleratedSurface fence path is CORRECT: sync() clientWait()s
-         when exportFD() fails, createRenderingFence() falls back to
-         GLFence::create(), willRenderFrame() only serverWait()s on a successful
-         import.  The old "fence counted while export/import failed" hypothesis
-         is DISPROVED -- do not spend time there.
-       - PRODUCER: shipped libGLESv2_PVR_MESA.so.1.17.4948957,
-         AttachTextureDependency (1.8 name) at 0xba80 -- de-dups on [entry+20]
-         (hKernelSyncInfo), caps at 32, stores the sync info and bumps the count
-         with NO check that the handle is non-zero.
-       - CONSUMER: shipped libsrv_um.so.1.17.4948957, SGXKickTA (0xaa3c) loop at
-         0xb2f2 -- ldr r1,[r1,#20] into sCCBKick.ahSrcKernelSyncInfo[i], then
-         the count at 0xb31a, with NO validity check.
-       - A zero handle ALSO has a KM origin: PVRSRVMapDmaBufBW allocates it with
-         PVRSRVAllocSubHandleNR -- the NO-RETURN-VALUE macro -- and opens NO
-         handle batch, so a failed allocation leaves 0 and the map still
-         returns success.
+THE PARKED KUMO/WebKit LINE — NOT this session.  Sessions 88-93; HANDOFF §0d is
+the record.  Its next step, if ever resumed: a pid-gated PVR_DPF in SGXDoKickBW
+and LinuxEventObjectWait (trap 476).  Do not spend bench time on it.
 
- (2) STRUCT OFFSETS MUST BE MEASURED ON THE TARGET ABI.  hKernelSyncInfo is +20
-     in PVRSRV_CLIENT_SYNC_INFO on the unit's 32-bit ABI.  A 64-bit host build
-     of the same offsetof program prints +24 and will make you decode the wrong
-     instruction -- this bit session 92 briefly.  Trap 477(c).
+DO NOT: re-do the Cheip install or the catacomb removal (done, §146); re-run the
+libGLESv2/libdbm/Mesa/kernel-patch swaps for the glyph defect (done, single-run);
+stop tinydm without asking (trap 353); or treat a single run as evidence.
 
- (3) THE 1.17 PACKAGE SHIPS BLOBS ONLY.  local/work/sgx-ddk-um.tar.gz has dbm/,
-     pvrsrvinit/ and the headers; libGLESv2/libsrv_um are prebuilt .so files.  So
-     the fix is a BINARY PATCH, and the DDK 1.8 drop is not the code we run
-     (trap 463) -- it only shows the shape.
+THE UNIT RIGHT NOW: Linux 7.3.3 #5 SMP on hd3; Cheip OS is the session
+(SLINT_BACKEND=linuxkms-software, SLINT_DRM_FLIP=1, SLINT_SCALE_FACTOR=1.0),
+catacomb/tabula/epitaph uninstalled (APKs in /root/retired-s94/);
+libGLESv2_PVR_MESA 5727eaa7... (guard), libdbm fb3b3350..., libgbm 3b95d1b8...,
+0 PVR_K:(Error).  THE KERNEL MODULE IS VENDOR-STOCK 56eac1ba... (swapped in for
+the glyph test): restore ...ko.keep-s94-gem (1b561565...) before any Kumo work.
+region 0 0x02C1DDC2, region 1 20a5edd3..., hd3 5d3eac8f at 0x4915 — NOT re-read
+in session 94 (no flash); read them before relying on them.  usb0
+169.254.0.1/16 UP, dropbear; wlan0 DOWN at the close (DHCP, read it).  Panel
+connected, bl_power 0, battery Full 4.126 V.  BOOTCTR_FCTRY was 0x27 at the
+session-94 start and several reboots were spent through it; read it, do not
+inherit a value.
 
- (4) NEVER PRINT A HANDLE WITH %p.  The kernel hashes it and the DDK formats
-     through vsnprintf.  Use %lx with an (unsigned long)(IMG_UINTPTR_T) cast.
-     Trap 475.
+BENCH: usb0 169.254.0.1/16 (PB_LINK=usb tools/pbssh.sh; if it times out check the
+cable, the host VPN (341) and ufw (342) first).  nproc 2; panel bl_power 0.
+Kernel printk goes to the panel; use reboot -f and confirm a fresh uptime
+(nohup sh -c "sleep 2; reboot -f"); ask the operator for visual checks; do not
+screenshot.  An agent never writes RPMB; NVRAM read-only.  Revert experiments and
+prove the revert; look up every external fact; do not call sync (300); /tmp is
+on the ext4 (354).  There is NO RAM-boot path.
 
- (5) INSTRUMENT HYGIENE.  Gate any PVR_DPF on a PID or a counter; an
-     unconditional one on a hot path (with ignore_loglevel) hung a boot for
-     minutes.  Trap 476.
+SAFETY: read SAFETY.md first.  One variable per boot; never unbind pvrsrvkm live
+(383).  Flash region 0 only when only it changed; both regions in one bootrom
+session only when both changed.  Start the flasher, then reset with reboot -f.
 
- (6) THE WEDGE IS NAMED (session 93), AND THE KICK IS NEVER REFUSED.  The
-     compositor stops in PVRSRV_BRIDGE_EVENT_OBJECT_WAIT (bridge 73); a
-     boot-time POST-RETURN logger in catacomb showed EVERY SGX_DOKICK (90)
-     returning eError=0 (OK), and the wait returning both OK and TIMEOUT (9).
-     So the fence is not advanced by a kick that SUCCEEDED.  THREE STATES
-     alternate on identically-armed boots -- tell them apart by CPU ticks and
-     grep 147 /proc/interrupts, NOT wchan (both report LinuxEventObjectWait):
-       healthy (no Kumo): IRQ 147 ~13/s
-       blocked fence:      state=S, 0% CPU, IRQ 0/s, waits TIMEOUT, no new kick
-       interrupt storm:    state=R, ~49% CPU, IRQ 13k-26k/s, waits OK instantly
-                           (the MISR signals the global event object per IRQ)
-     The storm is trap-423/424's class in the SUSTAINED form -- the kernel did
-     not disable IRQ 147.  All three end in reboot -f; closing Kumo never needed.
-     THE 0xb/EAGAIN IS NOT A BRIDGE RETURN (trap 479): BridgedDispatchKM forces
-     err = 0 for a completed dispatch and puts the failure in eError; every
-     instrumented call was ret=0; the only -EAGAIN in the KM is PVRMMap
-     (.mmap); enum 11 is INVALID_SWAPINTERVAL, not RETRY (24); and
-     /proc/PID/syscall prints arguments only, never a return code.
-
-THE PATCH IS ALREADY INSTALLED -- do not re-do it (and it stays for the new
-UI).  libGLESv2_PVR_MESA is
-5727eaa7... (stock ce00fb37... kept as ...stock-s92); the guard tool is
-tools/bench/gpu/gles2-srcsync-guard.py.  Verify with the four md5 commands in
-HANDOFF 0d.
-
-THE PARKED NEXT STEP (when Kumo resumes, NOT this session): instrument the
-TARGET of a successful kick.  It is already done -- the post-return log was
-built and run in session 93 (tools/bench/gpu/pvrbridgelog-file.c +
-catacomb-pvrlog.sh) and showed every kick eError=0.  What remains is
-SGXScheduleCCBCommandKM's internal PVRSRV_ERROR_RETRY (24) and the identity of
-the event object that never advances: a pid-gated PVR_DPF in SGXDoKickBW
-(hDevCookie + the sCCBKick targets) paired with one in LinuxEventObjectWait
-printing (handle, timestamp, timeout).  Gate both on the pid (trap 476).
-Tools in tools/bench/gpu/ (pvr-bridge-probe.py, pvr-bridge-ids.sh,
-pvrbridgelog.c, pvrbridgelog-file.c, pvrclear.c, catacomb-pvrlog.sh); results
-table in that directory's README.md.
-
-NEVER CLOSE OR KILL KUMO.  A swipe-away wedged the GPU in a non-converging
-HWRecoveryResetSGX loop (SGXInitialise fails 24, and the omap4 build has no
-recovery limit so there is no panic escape); only reboot -f clears it.
-Trap 472.  (The session-91 blocked-fence wedge also ends with reboot -f, but it
-has no HWRecoveryResetSGX loop -- check the log before assuming which one.)
-
-DO NOT: re-do the unpark, the kernel module swap, the Mesa build, or the GLES
-guard patch (it is installed); re-run the WPE_* env permutations
-(report 275 §1.2-§1.4); spend a run on
-WPE_DRM_DEVICE=/dev/dri/card1 (the web process selects the main device's RENDER
-node, and card1/renderD129 are the same device, so it does not change the
-allocator); or drive PVRDRIBufferCreate / any PVRSRV entry directly from ctypes
--- a guessed signature HUNG the unit and cost a power cycle in session 90.
-
-WHERE IT STANDS: Linux 7.3.3 #5 SMP (Nura edge) on hd3.  region 0 0x02C1DDC2
-(no flash; session 92 read it from media, sha256 70474c01..., identical to
-boot/chainloader/kernel.img), region 1 20a5edd3..., hd3 5d3eac8f at 0x4915 grown
-to 62.5 G -- the three were NOT re-read in session 93 (no media write).  Read
-them before relying on them.
-card1/renderD129 = the CLOSED pvrsrvkm (1b561565...), card0/renderD128
-= omapdrm.  libGLESv2_PVR_MESA = 5727eaa7... (the GUARDED build; stock
-ce00fb37... as ...stock-s92).  BOOTCTR_FCTRY = 0x28 at the session-93 close (`>= threshold 0x1e, no
-write`); it is a health check, and if the ring has wrapped the value is UNREAD --
-do not report one you did not see.  usb0 169.254.0.1/16 UP, dropbear UP; wlan0
-was DOWN at the session-93 close (UP on other boots) -- DHCP, READ IT, never inherit.  Panel
-connected, bl_power 0, battery Full 4.151 V.  Desktop on the SGX540; Kumo not
-running.
-
-TRAPS THAT STILL APPLY (KNOWN-ISSUES §2): a block "verified as one file" can be
-two -- read all four load paths and the ordering (462); a vendor getter that
-returns -1 is not proof the vendor cannot do it -- disassemble the wrapper (463);
-a DRM ioctl returning -1 with errno 0 means the DRIVER LACKS THE OP -- read
-struct drm_driver before blaming a blob (464); "upstream has X" needs a check we
-do not already have X (449); an A/B is two runs with the arms ACTUALLY in place
-(450); never read a bit out of a hex constant by eye (452); never treat a
-cross-field inequality as an anomaly without confirming the fields measure the
-same quantity (453); a size match is not a content match (456); a scripted doc
-edit can silently delete sections -- verify heading counts (458); a prescribed
-experiment must be checked against the record that documents its blocker (459);
-an errata entry marked "workaround in uKernel" is not automatically ours (460).
-New in session 90: a library override must carry the name the loader looks up
-(libdbm.so.1 by SONAME, libpvr_dri_support.so as the bare dlopen name) or it is
-silently ignored; and 0x300c is EGL_BAD_PARAMETER (ctx must be EGL_NO_CONTEXT
-for EGL_LINUX_DMA_BUF_EXT), not EGL_BAD_MATCH.
-New in session 91 (trap 473): an error ordinal in a log line may simply BE the
-enum value -- decode it from the header before hedging (149/150/151 are exactly
-the three handle errors); a one-shot failure must be re-measured run to run
-before it is treated as a constant (three runs, three different handle errors);
-and a "confirming" arithmetic equality must have both sides printed (632 vs 628
-was a meaningless match).
-New in session 92 (trap 477): validate a count-and-array pair at the PRODUCER,
-not only at the consumer (a conditional element copy beside an unconditional
-count copy is the same defect one layer up); and measure a struct offset on the
-target ABI (a 64-bit host build gets hKernelSyncInfo wrong).
-New in session 93 (trap 479): an ioctl's ARGUMENT names the command, not its
-RESULT (the pvr bridge ioctl is one fixed request; the command is the package's
-ui32BridgeID, and a completed dispatch returns 0 with the failure in eError);
-/proc/PID/syscall shows arguments only, never a return code; a mid-flight read of
-an OUT buffer is the PREVIOUS call's result; and a backgrounded `reboot -f`
-inside an ssh command can die with the session and silently not reboot (confirm a
-fresh uptime).
-
-BENCH: usb0 169.254.0.1/16 (PB_LINK=usb tools/pbssh.sh; if it times out check
-the cable, the host VPN (341) and ufw (342) first).  nproc 2; panel bl_power 0.
-For a Kumo run the page must come from the HOST over usb0
-(`python3 -m http.server` bound to 169.254.0.2) -- wlan0 is DHCP and may be down,
-and with no default route `https://example.com` never fetches, which silently
-turns a run into a non-run (session 91 run 1).  Host: local/kernel-tree (the
-CLOSED tree, which includes the 1.17 KM source), local/work/mesa-pvr-src (Mesa
-21.3.9 pvr source), local/work/nura/pmaports (the Mesa/libdbm APKBUILDs),
-local/work/src/wpe-src (WPE 2.54.3), local/work/sgx-um (the shipped DDK blobs +
-headers -- and local/work/sgx-ddk-um.tar.gz, which is blob-only),
-local/open_powervr_sgx (the archive), the DDK 1.8 drop at
-/home/psyden/Pdrive/GFX_Linux_DDK-master (NOT the code we run).
-
-Kernel printk goes to the panel; use reboot -f; ask the operator for visual
-checks; do not screenshot; do not restart tinydm (353) or kill/close Kumo --
-reboot (367, 472).  A wedged compositor has THREE states (see (6) above):
-healthy (IRQ 147 ~13/s), BLOCKED FENCE (state=S, 0% CPU, IRQ 0/s, waits return
-TIMEOUT) and INTERRUPT STORM (state=R, ~49% CPU, IRQ 13k-26k/s, waits return OK
-instantly -- trap-423/424 class, sustained, the kernel did NOT disable IRQ 147).
-Tell them apart by state + /proc/interrupts, NOT wchan: the blocked and the
-storm form both report LinuxEventObjectWait.  Either way reboot -f is the cure.
-An agent never writes RPMB; NVRAM read-only.
-Revert experiments and prove the revert; look up every external fact; do not
-call sync (300); /tmp is on the ext4 (354).  There is NO RAM-boot path.
-
-SAFETY: read SAFETY.md first.  One variable per boot (a module change costs a
-boot; never unbind pvrsrvkm live, 383).  Flash region 0 only when only it
-changed; both regions in one bootrom session only when both changed.  Start the
-flasher, then reset with reboot -f; the bootrom holds ~20 s.
-
-UPDATE THE DOCS as you go and commit: STATE.md, HANDOFF.md, ROADMAP.md,
-KNOWN-ISSUES.md, DECISIONS.md and the session note.  WRAP-UP: only the operator
-decides when the session stops; then record the bench state, write the session
-note, update the canonical docs, verify with tools/docs_audit.py and
+WRAP-UP: only the operator decides when the session stops; then record the bench
+state, write the session note, update the canonical docs (STATE, HANDOFF,
+ROADMAP, KNOWN-ISSUES, DECISIONS), verify with tools/docs_audit.py and
 tools/tests/test_offline.py, commit privately and publish the snapshot
 (docs/project/REPO-MANAGEMENT.md).
 

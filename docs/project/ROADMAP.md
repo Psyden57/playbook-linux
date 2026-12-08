@@ -5,13 +5,17 @@ Open work only; closed and parked item history is archived in
 item states the evidence that would close it.  Completed *steps* are kept inline
 only where an open item's sequence needs them (item 7a), marked "Done (session N)".
 
-**Current focus: item 7a — the closed PowerVR route, and the browser.**  The GPU
-itself is **DONE**, and the desktop was **verified on the closed stack again in
-session 89** (clients on the SGX540, `GL renderer "PowerVR SGX 540"`, 0.4–1.4 ms
-per full frame).  The open `powervr_sgx` port is parked (session 88, DECISIONS
-§140); the one real gap is the **browser** (7a-browser), and session 89 measured
-that it is **not** closed by unparking — the closed DDK's GBM cannot export
-planes either.
+**Current focus: GPU rendering from the bottom up, and a clean, upstreamable
+port (session 95).**  Brief: `docs/sessions/session-95.md`.  The desktop UI is
+**done** — Cheip OS is the session and catacomb is gone (§146).  What is open is
+(a) **speed on the GPU**, which is currently slower than the CPU for the renderer
+in use (`7a-cheip-renderer`), (b) **cleaning the 67-file kernel patch** into
+something upstreamable (board DTS + new drivers + generic fixes, with the
+bring-up instrumentation split out), and (c) the **intermittent GL glyph/icon
+defect** (`7a-cheip-gl`), which needs a reproducer before any further verdict.
+
+The GPU itself is **DONE** and renders (sessions 55–56, 89); the browser line is
+**parked** (§140/§145).  The open `powervr_sgx` port stays parked.
 
 The GPU work's three root-caused defects: the
 compositor bound imported dma-bufs as incomplete GLES2 NPOT textures (catacomb
@@ -233,12 +237,20 @@ command, the three states, the A/B),
   `epitaph` draw counters (`render=`/`swap=`) are already in the tinydm log and
   are the cheap instrument.  Also the cosmetic-glitch item (trap 350).
 
-* **(7a-cheip) SWITCH THE DESKTOP UI FROM catacomb TO CHEIP OS** — **operator
-  direction, session 93; this is the next session's job** (report 299).  Cheip
+* **(7a-cheip) SWITCH THE DESKTOP UI FROM catacomb TO CHEIP OS** — **DONE
+  (session 94)**, with one cosmetic defect open (below).  Operator direction,
+  session 93 (report 299); executed in session 94: cross-built on the host,
+  run out-of-session, installed as the tinydm session, and **catacomb removed**.
+  Decision record: DECISIONS **§146**; evidence: `docs/sessions/session-94.md`.
+  The session launcher pins `SLINT_BACKEND=linuxkms-femtovg` (FemtoVG on the
+  SGX540 — **~2.7 %** of one core idle versus the software renderer's **~45 %**),
+  `SLINT_DRM_FLIP=1` (double-buffered flips; omapdrm implements `DIRTYFB`, so the
+  software path would render in place and tear), and `SLINT_SCALE_FACTOR=1.0`
+  (the full 1024x600 logical screen — a fractional scale breaks femtovg's AA,
+  see `7a-cheip-gl`).  Cheip
   OS ([`cheipstudio-cmyk/cheip-os`](https://github.com/cheipstudio-cmyk/cheip-os),
   GPL-3.0) is a Rust+Slint shell on mainline Linux + Nura/postmarketOS, shipped
-  as `cheip-shell` + `postmarketos-ui-cheip` in pmaports, cross-built for
-  `armv7-unknown-linux-musleabihf`.
+  as `cheip-shell` + `postmarketos-ui-cheip` in pmaports.
   **Why it is expected to work where catacomb does not:** it draws through
   Slint's `i-slint-backend-linuxkms` — **direct DRM/KMS, no compositor** — with
   a FemtoVG/software fallback, so the Wayland/`wl_drm`/PRIME path that carries
@@ -257,10 +269,92 @@ command, the three states, the A/B),
   stopped — trap 353, ask the operator) so a failed first frame cannot leave the
   unit with no desktop; only then install it as the UI.  Keep catacomb
   installed and revertible until Cheip runs.
-  **Closes when:** the shell comes up on the panel from a normal boot, driven by
-  `tinydm` as the session, with touch working, and catacomb is no longer the
-  session.  Kumo is **out of scope** for this item (it is a Wayland client and
-  would run in Cheip's own compositor — a different path, report 299 §6).
+  **Close test — MET (session 94):** the shell comes up on the panel from a
+  normal boot, driven by `tinydm` as the session, with touch working, and
+  catacomb is no longer the session.  Kumo is **out of scope** for this item (it
+  is a Wayland client and would run in Cheip's own compositor — a different
+  path, report 299 §6).
+
+  **Open under it — the GL glyph/icon glitch (7a-cheip-gl).**  The FemtoVG
+  renderer **damages small glyphs and icons** (seen on the lock icon); the same
+  content is correct under the software renderer, so it is the GL renderer, not
+  the app.  It is trap 350's class (cosmetic, pre-existing on the catacomb GPU
+  desktop).  **The driver and ALL our patches are exonerated by measurement
+  (session 94) — but note each A/B was a SINGLE run, and the artifact is
+  intermittent, so they are "not reproducibly causing it" rather than proof:**
+
+  | suspect | test | result |
+  |---|---|---|
+  | our `libGLESv2` zero-handle guard | vendor-stock lib | same damage |
+  | our `libdbm` pitch fix | vendor-stock lib | same damage |
+  | our Mesa `libgbm`/`libEGL_amber` pair | stock pair from the hd3 image | same damage |
+  | **all** our Mesa patches | **full rebuild of `mesa-pvr-dri-classic` with `0002` removed from `source=`** | same damage |
+  | our kernel GEM/dumb/PRIME patch | vendor-stock `pvrsrvkm` module | same damage (and GL still works — Cheip does not need it) |
+  | stencil config request | rebuilt + installed + looked | same damage |
+  | fractional-pixel positions | ran at `SLINT_SCALE_FACTOR=2.0` | same damage |
+
+  And the driver's own GL paths are faithful: full texture upload, atlas
+  sub-rectangle writes, and **filtered sampling** (identity, half/quarter-texel
+  offsets, 2x magnification — worst error 0.5 of one level against a CPU
+  bilinear reference) all pass (`tools/bench/gpu/pvr-gles-{upload,atlas,filter}.c`).
+  Note `sgx-ddk-um` provably ships **no patches at all** (its APKBUILD has no
+  patch files, it pins the `MightyM17` fork), so the DDK `.so` A/Bs are valid.
+
+  **So it is the consumer, not the stack.**  Catacomb shows the same class
+  (`trap 350`), and its damage tracker is its own (`DamageBag` +
+  `CropRenderElement`); Cheip's is Slint's.  **A mechanism that predicts the
+  damage exists:** `i-slint-renderer-femtovg` passes femtovg's canvas dpi as
+  **`window.scale_factor().ceil()`** (`lib.rs`), so a fractional scale gives
+  femtovg a canvas smaller than the surface and its AA fringes land on the wrong
+  pixel grid.  **But it is NOT confirmed:** the operator then saw the lock icon
+  damaged at `SLINT_SCALE_FACTOR=1.0` too, on a later run, and again at 1.5.  The
+  artifact is **intermittent**, which is the single most important fact about it
+  and which the session's single-run A/Bs cannot settle.  **Next step must be a
+  reproducer, not a fix:** find a sequence that shows it every time (the lock
+  screen on a fresh boot, a specific app page, or a redraw after a rotation),
+  capture the frame from inside the shell if a readback path can be added, and
+  only then A/B with repeated runs.  Note the desktop now runs the **software**
+  renderer (see `7a-cheip-renderer`), where this artifact does not occur.
+  **Closes with:** the lock screen's icon and small text clean on the GL
+  renderer across repeated runs.
+
+* **(7a-cheip-renderer) a BATCHING GL renderer for the GPU back** — **the
+  measured answer to "render on the GPU".**  The operator's principle is right —
+  CPU raster is wasted cycles — but FemtoVG is the wrong renderer for this DDK:
+  it emits one draw per path (two per antialiased path), and per-draw cost in the
+  closed driver is ~0.16 ms, so the GL path does **3 fps at 12 % CPU** against the
+  software renderer's **30 fps** (`tools/bench/gpu/pvr-gles-bench.c`: fill rate is
+  excellent — 12.3 Mpix of blended overdraw in 5 ms — and 400 batched quads take
+  0.1 ms against 63 ms for 400 separate draws).  **Closes when** the shell holds
+  ~30 fps on the GPU with geometry batched into few draw calls.  **Candidate:**
+  the `device-skia` feature — Skia's Ganesh batches — which needs a heavy armv7
+  build (skia-safe compiles with clang and wants libstdc++ in the sysroot; the
+  upstream `scripts/cross-sysroot.sh` list already includes what Skia needs).
+  Verify first that Skia's per-draw cost is not the same 0.16 ms — draw a few
+  hundred rects through it and time it — before committing to the build.
+
+* **(7a-port-clean) a CLEAN, UPSTREAMABLE PORT** — **session 95's other half**
+  (operator).  `kernel/patches/0001-playbook-winchester-7.3.3.patch` is **67
+  files, +7546/−84**, and a large part is bring-up instrumentation (`pb_event`
+  checkpoints across `mm/vmalloc.c`, `init/`, `kernel/async.c`,
+  `base/power/runtime.c`, `base/dd.c`, `gpio-omap.c`, `bus/ti-sysc.c`,
+  `do_mounts.c`, `main.c`, `head.S`/`compressed/*`, plus `PBC`/`PBS`/`PBG`
+  `pr_debug`s) and one-off board hacks (`omap4-common.c` DRAM barrier off,
+  `clk-twl.c` clk32kg enable, `twl-core.c` watchdog reload).
+  **Split by purpose:** (a) board description — the DTS is the real upstream
+  vehicle; (b) new drivers (`playbook-munin`, `playbook-wm8994`, `isl9519`,
+  `cm3217`, `leds-fan5702`, `pbmon`); (c) generic, submittable driver fixes
+  (`u_ether` TX alignment for musb HSDMA, `omap2430` mailbox mutex,
+  `phy-twl6030-usb` comparator lifetime, `wl12xx` CAM + firmware floor); (d)
+  instrumentation + board hacks.  **Deliverable:** line counts per class, and a
+  `devices/blackberry-playbook/` layout mirroring
+  `local/work/cheip-os/docs/PORTING.md` (`kernel/*.patch` numbered with a header,
+  `device.json`, `ucm/`), with class (d) as a separate debug patch.
+  **Closes when:** the production patch is only (a)+(b)+(c), it boots, and the
+  debug patch can be dropped without losing a capability.  The operator's
+  suggestion — bare Linux 7.3.3 + a fresh postmarketOS — is the way to *prove*
+  it; do it after the inventory, as a deliberate flash cycle (`SAFETY.md`,
+  trap 353, operator approval, hd3 `5d3eac8f…` as the way back).
 
 * **(7a-cpu) attach the CPU supply, or confirm 1.35 V for all OPPs and settle the
   `twl6030_uv_to_vsel` clamp** (report 266 §2/§3).

@@ -5302,12 +5302,152 @@ report 121 §3/§11/§12.
              that measures the effect) before concluding a fix was lost;
              `docs/history/STATE-HISTORY.md` records the retirement.
 
-           **The measured answer this produced:** the blocked compositor is in
-           `PVRSRV_BRIDGE_EVENT_OBJECT_WAIT` (index 73) with
-           `eError = PVRSRV_ERROR_TIMEOUT` (9) — a retry on a GPU fence that is
-           never signalled — not in a resource-exhausted command and not
-           returning EAGAIN.  (Session 93;
-           `docs/captures/kumo-wedge-eventobjectwait-2026-12-08.txt`.)
+            **The measured answer this produced:** the blocked compositor is in
+            `PVRSRV_BRIDGE_EVENT_OBJECT_WAIT` (index 73) with
+            `eError = PVRSRV_ERROR_TIMEOUT` (9) — a retry on a GPU fence that is
+            never signalled — not in a resource-exhausted command and not
+            returning EAGAIN.  (Session 93;
+            `docs/captures/kumo-wedge-eventobjectwait-2026-12-08.txt`.)
+
+480. **This unit exposes exactly ONE input device — the touchscreen — and the
+           desktop shell's screen-off is cleared only by the POWER KEY.**  So a
+           screen timeout is permanent: nothing can wake it.  `/proc/bus/input/devices`
+           has one node, `PlayBook Munin Touch` (`event0`); there is no
+           `gpio-keys`, no power key and no volume keys.  Cheip OS blanks after
+           `TIMEOUTS = [15, 30, 60, 120, 300, 0]` seconds with default index 1
+           (**30 s**), and `on_key(Key::Power)` is the only path that clears
+           `screen_off` (touch deliberately only updates `LAST_ACTIVITY`).  The
+           symptom is a **black panel with the backlight still on, the shell
+           alive and idle (`state=S`, `do_epoll_wait`, ~0 CPU, 0 `PVR_K`), and a
+           tap doing nothing** — easy to misread as a hang.  Fixed by preference:
+           `screen_timeout = 5` (never) in `~playbook/.local/share/cheip/data.json`
+           → `prefs`, the key the Settings UI writes.  If the power/volume keys
+           are ever brought up as evdev (GPIO1_14 / GPIO4_8, ROADMAP item 9), a
+           real timeout becomes usable again.  (Session 94.)
+
+481. **A measurement taken while another client holds DRM master proves nothing
+           about the renderer.**  An out-of-session test of the Cheip shell drew
+           the conclusion "IRQ 147 delta = 0, so FemtoVG is not using the SGX" —
+           but it was taken with `catacomb` still holding `card0` as master, so
+           the shell could never `set_crtc`, never presented, and never rendered.
+           With tinydm stopped and the display free, the same binary produced
+           **1127 SGX IRQs in 4 s** and was a live client on `renderD129`.  The
+           tell was in the log all along: `Error presenting framebuffer on
+           screen: Permission denied (os error 13)` — a present that fails means
+           nothing was drawn, so no GPU-activity number from that run means
+           anything.  **Free the device (`rc-service tinydm stop`, trap 353 says
+           ask first) before measuring a renderer.**  (Session 94; the same class
+           as trap 479's "a mid-flight read is the previous call's result".)
+
+482. **The PowerVR SGX540's EGL offers `STENCIL_SIZE=8` only in configs that
+           also carry depth, and FemtoVG draws its fills/clips with
+           `STENCIL_TEST` on the DEFAULT framebuffer.**  Measured with a
+           surfaceless EGL probe (`/tmp/egl-caps-probe.py`, 12 configs): the
+           RGB/XRGB configs without a depth request have `STENCIL_SIZE=0`; the
+           ones with `depth=24` have `stencil=8`.  `i-slint-renderer-femtovg`
+           enables `STENCIL_TEST` and programs `stencil_func(EQUAL, 0x80, 0x80)`
+           for its clip layer, and allocates its own stencil renderbuffer **only
+           for offscreen FBOs** (femtovg `framebuffer.rs`) — so with a
+           stencil-less config the clipped fills come out wrong.  Slint's linuxkms
+           GBM backend did not ask glutin for depth or stencil
+           (`display/gbmdisplay.rs`, `config_template_builder`); the fix is
+           `.with_depth_size(24).with_stencil_size(8)`.  Distinguish this from a
+           *texture upload* fault: the SGX's upload path is measured faithful
+           (`tools/bench/gpu/pvr-gles-{upload,atlas,filter}.c`), so a damaged
+           **icon** (a path fill) is this, while damaged **glyphs** may be the
+           atlas sampling below.  (Session 94.)
+           **However: requesting the stencil was BUILT, INSTALLED and looked at,
+           and it did NOT change the visible damage.**  It remains a correct
+           config request (the fills genuinely have no stencil without it) but it
+           is not the cause of the artifact — see trap 485.  (Session 94.)
+
+485. **A rendering artifact shared by two INDEPENDENT clients on one driver is
+           evidence about the driver, not proof against it — and the cheap
+           discriminator is the client's own scale/raster setting.**  Small glyphs
+           and icons were damaged by both the catacomb GPU desktop (`trap 350`)
+           and the Cheip shell, so the shared layer looked guilty.  It was
+           disproved by swapping **every** patched piece for vendor stock —
+           `libGLESv2`, `libdbm`, the Mesa `libgbm`/`libEGL_amber` pair, a **full
+           `mesa-pvr-dri-classic` rebuild with our gbm patch removed**, and the
+           stock `pvrsrvkm` module — all of which changed nothing — while the
+           driver's GL paths measured faithful: full texture upload, atlas
+           `glTexSubImage2D` at odd widths/offsets, and filtered sampling at
+           identity, half/quarter-texel offsets and 2x (worst error 0.5 of one
+           level against a CPU bilinear reference).  (Also worth knowing:
+           **`sgx-ddk-um` ships no patches at all** — its APKBUILD lists none and
+           pins the `MightyM17` fork — so DDK `.so` A/Bs are valid evidence.)
+           **A mechanism, NOT a confirmed cause: `SLINT_SCALE_FACTOR=1.5`.**  Slint's femtovg
+           renderer does `let scale = window.scale_factor().ceil();` and passes
+           that to `femtovg_canvas.set_size(w, h, scale)` as the canvas dpi
+           (`i-slint-renderer-femtovg/lib.rs`).  A **fractional** scale therefore
+           gives femtovg dpi 2 against a real ratio of 1.5: it lays out a 512x300
+           canvas for a 683x400 logical surface and computes its antialias fringes
+           on the wrong pixel grid, damaging exactly the antialiased edges of small
+           text and icon outlines.  It **predicts** the artifact and the soft
+           evidence fits — clean under the software renderer, which never enters
+           femtovg.  **But it is NOT confirmed:** the operator saw the lock icon
+           damaged at `SLINT_SCALE_FACTOR=1.0` as well, on a later run, and again
+           at 2.0.  **The artifact is INTERMITTENT**, which is the operative fact:
+           every A/B above (and every "clean/damaged" verdict) was a **single
+           run**, so none of them can settle an intermittent defect.  Treat the
+           exonerations as "not reproducibly the cause", and before any further
+           A/B build a **deterministic reproducer** and repeat each arm.  (The
+           desktop now runs the software renderer, where this does not occur —
+           ROADMAP `7a-cheip-renderer`.)  Three rules: **(a)** before blaming a
+           shared driver, vary the *consumer's* scale/DPI/raster settings — one
+           environment variable beats a rebuild; **(b)** "both apps show it" is a
+           lead, not a conclusion, when each app has its own damage tracker and
+           its own AA path; **(c)** **an intermittent artifact cannot be judged
+           from one observation per arm** — that is trap 473's one-shot rule
+           applied to a rendering artifact, and it invalidated a whole session's
+           worth of conclusions here.  (Session 94; ROADMAP `7a-cheip-gl`.)
+
+485a. **On this unit the GPU is SLOWER than the CPU for a per-path GL
+           renderer — measured, and it inverts the obvious renderer choice.**
+           Cheip's FemtoVG GL path renders the UI at **3 fps using ~12 % of one
+           core** (it is *waiting*, not computing) while the software renderer of
+           the same scene does **30 fps at ~83 %**.  `tools/bench/gpu/pvr-gles-bench.c`
+           gives the reason: **fill rate is excellent** (20 full-screen quads,
+           12.3 Mpix of blended overdraw, in 5 ms) but **per-draw-call cost in the
+           closed DDK is ~0.16 ms** — 400 draws over a bound VBO take 63 ms, and
+           the *same geometry* in one indexed draw takes 0.1 ms.  FemtoVG emits
+           one draw per path and **two plus 2x16 uniform uploads for every
+           antialiased path** (`concave_fill` = stencil pass + cover pass), so a
+           few hundred UI elements cost ~0.3 s per frame.  The fix is a
+           **batching** renderer (Skia's Ganesh), not a faster GPU:
+           ROADMAP `7a-cheip-renderer`.  **Measurement trap inside this one:** the
+           first version of the benchmark reported 1.45 ms/draw because it used
+           client-side vertex arrays instead of a VBO — 9x the real cost.  When
+           benchmarking a driver, replicate the *exact* API shape the real client
+           uses.  (Session 94.)
+
+483. **Removing a UI meta-package can remove the SESSION MANAGER, and
+           reinstalling it resets its config file.**  `apk del
+           postmarketos-ui-catacomb` also removed **`tinydm`**, because that UI
+           package depends on it; the unit then booted with **no session at all**
+           (`ps` showed no `tinydm`, no shell).  Reinstalling `tinydm` from the
+           pmbootstrap APK cache then **reset `/etc/conf.d/tinydm`**, putting
+           `AUTOLOGIN_UID` back to the commented default **1000** while `playbook`
+           is **10000**, so `tinydm` refused to start ("unable to find user with
+           uid 1000").  Two rules: **read the reverse dependencies before
+           removing a package**, and **re-check a package's `/etc/conf.d` (and
+           any other edited config it owns) after reinstalling it**.  Recover
+           offline with the host's cache at
+           `local/work/nura/work/cache_apk_armv7/` (`tinydm`, `tinydm-openrc`,
+           `setpriv`, `libcap-ng`, `autologin`) when the unit has no DNS.
+           (Session 94.)
+
+484. **A probe that reports 100 % wrong, uniformly, is usually the probe — not
+           the device.**  A first run of the GL texture-atlas probe reported all
+           12 cases `GARBLED (n/n wrong)`, including the aligned `x=0` ones, which
+           would be a bizarre driver defect.  The cause was the comparison: it
+           flipped the readback rows (`ATLAS-1-(y+oy)`) while `glReadPixels` row 0
+           is the framebuffer bottom and the fullscreen quad maps `v=0` to it, so
+           no flip was wanted — every sample read a zeroed row.  With the mapping
+           corrected, **all 12 cases passed**.  Before believing a sweep, check
+           that the *control* case (aligned/zero/trivial) passes; a uniform
+           failure is the tool.  (Session 94; cf. trap 473's "measure on the
+           target ABI" and trap 456's "a size match is not a content match".)
 
 ## 3. Corrections to older reports
 These corrections are preserved deliberately.

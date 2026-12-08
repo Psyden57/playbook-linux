@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Cheip OS
+Comment=Cheip OS shell (Slint on DRM/KMS, no compositor)
+Exec=/usr/local/bin/cheip-playbook-session
+DesktopNames=cheip
+Terminal=false
+Type=Application

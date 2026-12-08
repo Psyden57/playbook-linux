@@ -1,0 +1,25 @@
+#!/sbin/openrc-run
+# Create the per-session runtime directory before the desktop starts.
+#
+# tinydm autologins with setpriv and no PAM, so elogind never creates
+# /run/user/<uid> the way a logind session would.  The shell and the Wayland
+# socket it offers to apps both need XDG_RUNTIME_DIR to exist and be owned by
+# the session user; without it the shell still draws (it is only a warning)
+# but "apps connect to wayland-1" fails ("Could not write to XDG_RUNTIME_DIR").
+#
+# uid 10000 = playbook, the tinydm autologin user.
+
+description="Per-user runtime directory for the desktop session"
+
+depend() {
+	after localmount
+	before tinydm
+}
+
+start() {
+	ebegin "Creating /run/user/10000"
+	mkdir -p /run/user/10000
+	chown 10000:10000 /run/user/10000
+	chmod 700 /run/user/10000
+	eend $?
+}

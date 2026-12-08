@@ -4943,3 +4943,139 @@ catacomb stays installed and revertible until Cheip runs.
 7a-cheip; the upstream tree read on 2026-12-08: `docs/ARCHITECTURE.md`,
 `docs/PORTING.md`, `docs/OTA.md`, `shell/Cargo.toml`, `.github/workflows/
 release.yml`, and the four `devices/*/device.json`.
+
+---
+
+## 146. Cheip OS is the desktop session: three settings, the SGX renderer, and catacomb removed (session 94)
+
+**Decision.**  The desktop session is **Cheip OS**, launched by `tinydm` from
+`/usr/share/wayland-sessions/cheip.desktop` → our launcher
+`/usr/local/bin/cheip-playbook-session` → the cross-built `/usr/bin/cheip-shell`.
+The launcher pins exactly three settings and leaves everything else to the
+upstream launcher:
+
+* **`SLINT_BACKEND=linuxkms-software`** — the **software** renderer, and this is a
+  measurement, not a fallback.  On the SGX540 the FemtoVG GL path renders this UI
+  at **3 fps** using ~12 % of one core (it is *waiting*, not computing); the CPU
+  raster of the same scene does **30 fps**.  Measured cause
+  (`tools/bench/gpu/pvr-gles-bench.c`): per-draw-call cost in the closed DDK is
+  ~**0.16 ms** (400 draws over a bound VBO = 63 ms; the same geometry in one draw
+  = 0.1 ms) while fill rate is fine (12.3 Mpix of blended overdraw in 5 ms).
+  FemtoVG emits one draw per path — **two** for every antialiased path, plus 2x16
+  uniform uploads and ~6 state changes — so a few hundred UI elements cost
+  ~0.3 s/frame.  The GPU path is still available by exporting
+  `SLINT_BACKEND=linuxkms-femtovg`, and a *batching* GL renderer (Skia via
+  `--features device-skia`) is the way back to the GPU.
+* **`SLINT_DRM_FLIP=1`** — force double-buffered page flips.  omapdrm implements
+  `drm_framebuffer_funcs.dirty` (`omap_framebuffer_dirty` → `omap_crtc_flush`),
+  so `DIRTYFB` succeeds and the software path would otherwise render *in place*
+  into the buffer being scanned out — measured as tearing on the panel.
+* **`SLINT_SCALE_FACTOR=1.0`** — **not a fractional scale.**  Slint's femtovg
+  path passes femtovg's canvas dpi as `window.scale_factor().ceil()`
+  (`i-slint-renderer-femtovg/lib.rs`); a fractional scale gives femtovg the wrong
+  pixel grid and its AA fringes land wrong, damaging small text and icon
+  outlines.  1.0 is the only clean value on the GL path and gives the full
+  1024x600 logical screen, which the operator prefers.  **(This mechanism is
+  inferred:** the artifact was seen damaged at 1.0 as well as 1.5 — see
+  `7a-cheip-gl`, so it is *not* confirmed as the whole story. **)**
+
+**The GPU was tried and measured out, for this renderer.**  The operator's
+principle stands — "rendering should always be on the GPU, otherwise it is
+wasteful" — but on this unit the *particular* GL renderer is the wrong tool:
+FemtoVG issues one draw per path and the closed DDK charges ~0.16 ms per draw, so
+the GPU path runs at **3 fps at 12 % CPU** while the CPU raster runs at **30 fps**.
+The GPU is not slow (fill rate is excellent); the per-call cost is.  The route
+back to the GPU is a **batching** renderer — Skia's Ganesh batches geometry into
+few draws — which is ROADMAP `7a-cheip-renderer`.
+
+**catacomb is removed.**  Operator: "get rid of catacomb for cleanliness, i don't
+see any need to keep it."  `catacomb`, `epitaph`, `tabula` and
+`postmarketos-ui-catacomb(-openrc)` are uninstalled; their APKs are kept in
+`/root/retired-s94/` and the local package tree, so a reinstall is one command.
+
+**Why removing it was nearly a mistake, and the general rule.**  `tinydm` is a
+**dependency of `postmarketos-ui-catacomb`**, so `apk del` took the session
+manager with it and the unit booted with **no session at all**.  It was
+reinstalled from the host's pmbootstrap APK cache (the unit had lost DNS), and
+the reinstall **reset `/etc/conf.d/tinydm`**, putting `AUTOLOGIN_UID` back to
+the commented default 1000 (`playbook` is 10000) so `tinydm` refused to start
+("unable to find user with uid 1000").  **Before removing a package, read its
+reverse dependencies; after reinstalling one, re-check its config file.**
+
+**Open, and the next step.**  The GL renderer **damages small glyphs and icons**
+(the lock icon on the lock screen; the same content is correct under the software
+renderer).  It is `trap 350`'s class, seen on the catacomb GPU desktop too.
+**The driver and every one of our patches are exonerated by measurement:** stock
+`libGLESv2`, stock `libdbm`, the stock Mesa pair, a **full `mesa-pvr-dri-classic`
+rebuild with our `0002` patch removed**, and the **stock `pvrsrvkm` module** all
+give the same damage (and GL still works with the stock module — Cheip does not
+need our GEM/dumb/PRIME patch).  The driver's own GL paths are faithful: full
+texture upload, atlas sub-rectangle writes, and filtered sampling at identity,
+half/quarter-texel offsets and 2x magnification all pass against CPU references
+(`tools/bench/gpu/pvr-gles-{upload,atlas,filter}.c`); `sgx-ddk-um` provably
+ships no patches.  **Root cause found:** `i-slint-renderer-femtovg` passes
+femtovg's canvas dpi as `scale_factor().ceil()`, so a **fractional scale** gives
+femtovg the wrong pixel grid and its AA fringes land wrong.  **Fixed** by
+pinning `SLINT_SCALE_FACTOR=1.0` in the launcher; the operator confirmed the
+lock icon is clean there and prefers the scale.  See ROADMAP `7a-cheip-gl`.
+
+**Constraints, unchanged.**  NVRAM/MCT/RPMB (`SAFETY.md`); one variable per boot;
+do not stop `tinydm` without asking (trap 353).  A compositor switch over a live
+DSI link can wedge the panel, so each renderer comparison is one switch per boot
+where possible.
+
+**Evidence.**  `docs/sessions/session-94.md`; `rootfs/cheip/` (the launcher,
+build script, desktop entry, udev rule, runtime-dir service); the EGL config
+table and the two probes under `tools/bench/gpu/`; the CPU/IRQ measurement
+above; the operator's panel observations at each step.
+
+---
+
+## 147. Session 95 works the GPU from the bottom up, and turns the port into something upstreamable (operator, session 94 close)
+
+**Decision.**  The next session has two halves, in this order:
+
+1. **GPU rendering, from the bottom up** — not by changing the UI again.
+2. **A clean port**: inventory the kernel patch by purpose, split out the
+   bring-up instrumentation, and shape it for upstream — which is also the
+   precondition for the operator's suggestion of returning to bare Linux 7.3.3
+   and a fresh postmarketOS build.
+
+**Why this order.**  Session 94 ended with the renderer question *measured and
+inverted*: the software renderer does 30 fps and the FemtoVG GL path 3 fps,
+because the closed DDK charges ~0.16 ms per draw call and femtovg emits one draw
+per path (DECISIONS §146, trap 485a).  So "make the GPU fast" is a real
+engineering question with an unknown answer, not a configuration change.  Two
+things follow:
+
+* **The renderer must be decided by measurement before any heavy build.**  A
+  Skia (`device-skia`) build is the candidate because it batches, but it is
+  expensive (skia-safe, clang, libstdc++ for armv7) and the premise has not been
+  tested: if a realistic batched draw sequence still costs ~0.16 ms/draw on this
+  DDK, no renderer change helps and the honest answer is to keep software.
+  Hence step 0 of `docs/sessions/session-95.md` is a benchmark extension, and the
+  anomaly it already printed — `SGXKickTA: TA went out of Mem and SPM occurred`
+  on a trivial workload — is the concrete lead.
+* **A from-scratch rebuild must come after the inventory, not instead of it.**
+  The knowledge of which of the patch's 67 files are essential exists only in
+  the tree as it is now (the DTS, the six new drivers, the generic driver fixes
+  vs the `pb_event` instrumentation and board hacks).  Rebuilding first would
+  throw that classification away and re-derive it at the cost of flash cycles.
+
+**Why a clean port is worth doing at all.**  The operator's reason is upstreaming,
+and `local/work/cheip-os/docs/PORTING.md` gives the target shape: a device is a
+`devices/<codename>/` folder of numbered kernel patches with headers, a
+`device.json`, and anything device-specific — while the shell itself must never
+contain device checks.  Our tree is the opposite shape today (one 316 KB patch),
+and much of it is instrumentation that must never ship upstream.
+
+**Constraints.**  Everything in `SAFETY.md`; one variable per boot; **do not
+stop `tinydm` without asking** (trap 353); a from-scratch boot is a flash cycle
+with hd3 `5d3eac8f…` as the way back.  **Restore the GEM kernel module**
+(`…ko.keep-s94-gem`, `1b561565…`) before any Kumo work — the unit is on vendor
+stock at the session-94 close.
+
+**Evidence.**  `docs/sessions/session-95.md` (the brief); session 94's
+measurements (`tools/bench/gpu/pvr-gles-bench.c`); the patch inventory in
+`kernel/patches/0001-playbook-winchester-7.3.3.patch` (67 files, +7546/−84);
+`local/work/cheip-os/docs/PORTING.md`.

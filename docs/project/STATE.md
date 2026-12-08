@@ -1,37 +1,70 @@
 # Current state
 
-## Current state — 2026-12-08 (session 93 close: Kumo PARKED; the desktop UI moves to Cheip OS)
+## Current state — 2026-12-08 (session 94 close: the desktop UI IS Cheip OS; software renderer; GPU measured slower)
 
-**OPERATOR DIRECTION (session 93): the next session switches the desktop UI from
-`catacomb` to Cheip OS** (`github.com/cheipstudio-cmyk/cheip-os`, GPL-3.0, Rust +
-Slint on mainline Linux + Nura/postmarketOS).  **The Kumo/WebKit-on-SGX line is
-PARKED** — see ROADMAP **7a-cheip**, DECISIONS **§145**, HANDOFF **§0e** and
-report **299**.  Why it is expected to work where catacomb does not: Cheip draws
+**NEXT SESSION (95) = GPU rendering from the bottom up, and a clean, upstreamable
+port.**  Brief: `docs/sessions/session-95.md`.  Its two invariants: decide the
+renderer with one measurement before any Skia build, and inventory the 67-file
+kernel patch by purpose **before** rebuilding anything from scratch (the operator
+suggested bare Linux 7.3.3 + a fresh postmarketOS, which is the right goal but
+must come after that inventory).
+
+**The desktop UI is Cheip OS, installed and running as the session.**  Session 94
+did what session 93 directed: built `cheip-shell` for `armv7-unknown-linux-musleabihf`
+on the host, ran it out-of-session, installed it as the tinydm session, and
+**removed catacomb** (with `tabula` and `epitaph`, its only clients).  It draws
 through Slint's `i-slint-backend-linuxkms` — **direct DRM/KMS, no compositor** —
-so the Wayland/`wl_drm`/PRIME path that carries every fault since session 88 is
-never entered.  The guard, Mesa and libdbm deployments below **stay** and are
-still live.
+so the Wayland/`wl_drm`/PRIME client path that carried every fault since session
+88 is not entered.
 
-**Bench at the session-93 close — every value below read on the unit this
-session, after the last `reboot -f`, with the patched GLES driver installed.**
+**Renderer: SOFTWARE — and that is a measurement, not a fallback.**  On the
+SGX540 the GL path (FemtoVG) renders this UI at **3 fps** using ~12 % of one core,
+i.e. it is *waiting* on the driver; the software renderer of the same scene does
+**30 fps** at ~83 %.  Cause, measured (`tools/bench/gpu/pvr-gles-bench.c`):
+per-draw-call cost in the closed DDK is ~0.16 ms — 400 draws over a VBO take
+63 ms where the same geometry in **one** draw takes 0.1 ms — and fill rate is
+fine (12.3 Mpix of blended overdraw in 5 ms).  FemtoVG emits one draw per path
+(and two for every antialiased path), so a few hundred elements cost ~0.3 s per
+frame.  The GPU path stays available (`SLINT_BACKEND=linuxkms-femtovg`) and a
+**batching** GL renderer (Skia, `--features device-skia`) is the way back to the
+GPU.  See ROADMAP **7a-cheip-renderer**.
+
+**Bench at the session-94 close — read on the unit this session.**
 
 | item | value |
 |---|---|
-| OS | **Linux `7.3.3` (`7.3.3 #5 SMP`, `armv7l`)**, `PRETTY_NAME="Nura edge"` — **not** TabletOS.  **No restore required.**  `/dev/loop0 on / type ext4 (rw,relatime,nobarrier)` |
-| region 0 | **`0x02C1DDC2`** — **not re-read in session 93** (no flash, no media write; stands as session 92 measured it from media at raw `0x8100000`).  sha256 **`70474c0169c8771a29cfa2cf9edea2e196e4d725becd5706b01d23a5bf205975`**, **identical to `boot/chainloader/kernel.img`**; 10 450 520 B; magic `0xD7C82D1F` |
-| region 1 | **`20a5edd3a791a37ef5e6ab9a50d1c83f8967d8257ed76c9fe23a318d4b887422`** — **not re-read in session 93**; session-92 read at raw `0x29000000` |
-| hd3 | `5d3eac8f…` at `0x4915`, 62.5 G — **not re-read in session 93**; session-92 read the ext4 magic `53ef` and UUID `aed244ce021b4bd8903105c4a56dd213` |
-| `BOOTCTR_FCTRY` | **`0x28`** — `pbrpmb: topup: 0x28 >= threshold 0x1e, no write`.  Health check only; `/init` tops it up below `0x1e`.  Session 93 spent **four** boots (`0x2c → 0x28`: two wedge captures, the instrumented run, the closing boot) |
+| OS | **Linux `7.3.3` (`7.3.3 #5 SMP`, `armv7l`)**, `PRETTY_NAME="Nura edge"` — **not** TabletOS.  **No restore required** |
+| region 0 | **`0x02C1DDC2`** — **not re-read in session 94** (no flash, no media write) |
+| region 1 | **`20a5edd3…`** — **not re-read in session 94** |
+| hd3 | `5d3eac8f…` at `0x4915`, 62.5 G — **not re-read in session 94** |
+| `BOOTCTR_FCTRY` | **`0x27`** at the session start (`pbrpmb: topup: 0x27 >= threshold 0x1e, no write`); several `reboot -f` spent through the session.  Health check only |
 | CPU | `nproc` 2 |
-| GPU | `56000000.gpu` → `/sys/bus/platform/drivers/pvrsrvkm`; `card1`/`renderD129` = the closed driver, `card0`/`renderD128` = omapdrm; **0 `PVR_K:(Error)`** |
-| module | **`1b56156591cf0d10a54b4cced306b94c`** (the working GEM build); the session-91 instrumented modules are gone |
-| **GLES lib** | **PATCHED** `libGLESv2_PVR_MESA.so.1.17.4948957` = **`5727eaa776110534e9fd6df7fdb615c1`** (the zero-handle guard, report 298 §10).  **Rollback:** stock is on the unit as `…so.1.17.4948957.stock-s92` = **`ce00fb378c0efc99d4974333c9cc8e18`** (`cp` it back), or `tools/bench/gpu/gles2-srcsync-guard.py --undo` |
-| Mesa | `libgbm.so.1.0.0` **`3b95d1b8136797b12eeef8508c70b802`** (the session-90 patched pair) |
-| desktop | **SGX540** — `epitaph: GL renderer "PowerVR SGX 540", version "OpenGL ES 2.0 build 1.17@4948957"`; clients `catacomb`×2, `tabula`×2, `epitaph`×2, `elogind`×1; `catacomb` in `do_epoll_wait` at idle (the healthy baseline) |
-| net | `usb0` `169.254.0.1/16` **UP** (the bench link, `PB_LINK=usb`); dropbear up.  **`wlan0` DOWN on the session-93 closing boot** (it has been UP on other boots) — DHCP, read it every time, never inherit |
-| panel | `card0-LVDS-1` `connected`, `bl_power` 0 |
-| battery | `Full`, 100 %, **4.151 V** (`VOLTAGE_NOW=4151000`) |
-| Kumo | **not running** |
+| GPU | `56000000.gpu` → `/sys/bus/platform/drivers/pvrsrvkm`; `card0`/`renderD128` = **omapdrm** (scanout, LVDS-1 1024x600), `card1`/`renderD129` = the closed pvr driver (**no connector**); **0 `PVR_K:(Error)`** |
+| module | **vendor-stock `56eac1ba…` at the close** — the GEM build (`1b561565…`) was swapped out to test whether our kernel patch caused the glyph damage (it did not) and Cheip does not need it; **restore `…ko.keep-s94-gem` before any Kumo work** |
+| **GLES lib** | **PATCHED** `libGLESv2_PVR_MESA.so.1.17.4948957` = **`5727eaa7…`** (the zero-handle guard).  **Stock** kept as `…stock-s92` = **`ce00fb37…`** |
+| Mesa | `libgbm.so.1.0.0` **`3b95d1b8…`** (the session-90 patched pair) |
+| libdbm | **`fb3b3350…`** (the patched build); A/B with vendor stock **`9a496937…`** was **neutral** on the GL glitch, and the patched build is restored |
+| **session** | **Cheip OS** via tinydm: `/var/lib/tinydm/default-session.desktop` → `/usr/share/wayland-sessions/cheip.desktop` → `/usr/local/bin/cheip-playbook-session` → `/usr/bin/cheip-shell` (the cross-built binary), holding `card0` as master |
+| renderer | **software** (`linuxkms-software`), `SLINT_SCALE_FACTOR=1.0`, `SLINT_DRM_FLIP=1`; **30 fps** on a redraw, ~1 % of one core idle.  The GL path (`linuxkms-femtovg`) does **3 fps** here — see the renderer note above |
+| removed | `catacomb`, `epitaph`, `tabula`, `postmarketos-ui-catacomb(-openrc)`.  APKs kept in `/root/retired-s94/` and in `local/work/nura/work/packages/edge/armv7/` |
+| net | `usb0` `169.254.0.1/16` **UP** (the bench link); dropbear up.  `wlan0` was UP this boot (`192.168.0.231/24`) but **DNS was lost** later in the session (apk could not reach a mirror) — read it every time |
+| panel | `card0-LVDS-1` `connected`, `1024x600`, `bl_power` 0 |
+| battery | `Charging`, 74 %, 3.725 V at the mid-session read |
+
+**No restore is required.**  The unit is on the image the project wants; the
+factory counter is above threshold and self-replenishes.
+
+**Device-side changes in session 94 (no flash, no module change, no
+RPMB/NVRAM/MCT write):** `/usr/bin/cheip-shell`; `/usr/local/bin/cheip-playbook-session`;
+`/usr/share/wayland-sessions/cheip.desktop` and the tinydm default-session link;
+`/etc/udev/rules.d/99-playbook-tty.rules` (tty 0660, group `tty`; `playbook`
+added to `tty`); `/etc/init.d/cheip-runtime-dir` (creates `/run/user/10000`);
+`/etc/conf.d/tinydm` `AUTOLOGIN_UID=10000`; `~playbook/.local/share/cheip/data.json`
+`screen_timeout=5` (never blank — this unit has **no power key**, trap 480);
+`MESA_LOADER_DRIVER_OVERRIDE=pvr` kept in `env-wayland.d/60-pvr.sh` (it is what
+puts Mesa on the DDK).
+
+**Superseded — session-93 close, the Kumo/SGX line (PARKED; kept below as the record).**
 
 **No restore is required.**  The unit is on the image the project wants; the
 factory counter is above threshold and self-replenishes.

@@ -1,0 +1,12 @@
+# Let the session user open the virtual-console nodes read-write.
+#
+# The Slint linuxkms backend opens /dev/tty0 (VT_GETSTATE) and then the active
+# /dev/ttyN read-write to put the console in KD_GRAPHICS and switch the console
+# keyboard off (calloop_backend/console.rs, open_tty() is O_RDWR).  devtmpfs
+# gives those nodes 0620 root:tty -- write-only for the group -- so the open
+# fails with EACCES and the shell cannot stop fbcon drawing over its frames.
+#
+# seatd/logind normally solve this with a uaccess ACL for the active seat; there
+# is no seat manager here (tinydm autologins straight into the session), so the
+# group bit is the mechanism: playbook is in group tty.
+KERNEL=="tty[0-9]*", SUBSYSTEM=="tty", GROUP="tty", MODE="0660"
