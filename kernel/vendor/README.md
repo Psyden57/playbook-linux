@@ -99,8 +99,8 @@ The PlayBook's GPU (PowerVR SGX 540, DDK **1.17.4948957**) has no mainline
 driver.  The driver used by this project is the **openpvrsgx-devgroup**
 kernel driver, vendored here as a pinned archive because it is a third-party
 GPL-2 source tree of **362 files / 6.5 MB** (mostly the DDK's `eurasia_km`).
-It is kept out of `kernel/patches/0001-playbook-winchester-7.3.3.patch` so
-the board patch stays reviewable.
+It is kept out of the device patch series
+(`devices/blackberry-playbook/kernel/`) so the board patches stay reviewable.
 
 | field | value |
 |---|---|
@@ -120,21 +120,21 @@ builds.  The upstream checkout also carries every other DDK version under
 ### How to use it
 
 The main patch expects `drivers/gpu/drm/pvrsgx/` to exist.  Extract the
-archive into the kernel tree **after** applying
-`kernel/patches/0001-playbook-winchester-7.3.3.patch` and **before**
-building:
+archive into the kernel tree **after** applying the device patch series
+(`devices/blackberry-playbook/kernel/000*.patch`; `kernel/patches/7.3.3-series/`
+is a set of symlinks to the same files) and **before** building:
 
 ```bash
 K=local/kernel-tree
-patch -d "$K" -p1 < kernel/patches/0001-playbook-winchester-7.3.3.patch
+for p in devices/blackberry-playbook/kernel/000*.patch; do
+    git -C "$K" apply "$p"          # or: patch -d "$K" -p1 < "$p"
+done
 tar -xJf kernel/vendor/pvrsgx-1.17.4948957-101c687a.tar.xz \
     -C "$K/drivers/gpu/drm"
 # required: GEM / dumb / PRIME on the pvr node (see below)
 patch -d "$K/drivers/gpu/drm" -p1 \
     < kernel/vendor/patches/0001-pvrsgx-gem-dumb-prime.patch
 cp kernel/winchester-7.3.3.config "$K/.config"
-make -C "$K" ARCH=arm CROSS_COMPILE=arm-linux- olddefconfig
-make -C "$K" ARCH=arm CROSS_COMPILE=arm-linux- -j"$(nproc)" zImage modules
 ```
 
 ### `patches/0001-pvrsgx-gem-dumb-prime.patch` — GEM, dumb buffers and PRIME

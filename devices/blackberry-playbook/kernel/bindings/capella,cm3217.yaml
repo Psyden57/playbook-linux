@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/iio/light/capella,cm3217.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Capella CM3217 ambient light sensor
+
+maintainers:
+  - Psyden57 <42501054+Psyden57@users.noreply.github.com>
+
+description: |
+  The CM3217 is an I2C ambient-light sensor with a fixed configuration in this
+  driver: it exposes illuminance through the IIO channel interface and takes no
+  board-specific properties beyond its address and supply.
+
+properties:
+  compatible:
+    const: capella,cm3217
+
+  reg:
+    maxItems: 1
+
+  vdd-supply:
+    description: Sensor supply.
+
+required:
+  - compatible
+  - reg
+
+additionalProperties: false
+
+examples:
+  - |
+    light-sensor@10 {
+        compatible = "capella,cm3217";
+        reg = <0x10>;
+        vdd-supply = <&vaux1>;
+    };

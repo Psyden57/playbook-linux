@@ -1,0 +1,32 @@
+Subject: [PATCH] dt-bindings: vendor-prefixes: add BlackBerry and RIM
+
+The BlackBerry PlayBook is a Research In Motion (RIM) device.  Its board DTS
+uses two vendor prefixes: rim, for the on-board peripherals whose driver names
+come from the reference OS (the Munin touchscreen is rim,playbook-munin), and
+blackberry, for the board itself (blackberry,omap4-winchester).
+
+Neither prefix is registered, so the board's bindings and DTS fail dtbs_check
+with "does not match any of the regexes".  Register both.
+
+Signed-off-by: Psyden57 <42501054+Psyden57@users.noreply.github.com>
+
+--- a/Documentation/devicetree/bindings/vendor-prefixes.yaml
++++ b/Documentation/devicetree/bindings/vendor-prefixes.yaml
+@@ -255,6 +255,8 @@
+     description: Bitmain Technologies
+   "^blaize,.*":
+     description: Blaize, Inc.
++  "^blackberry,.*":
++    description: BlackBerry Limited
+   "^bluegiga,.*":
+     description: Bluegiga Technologies Ltd.
+   "^blutek,.*":
+@@ -1435,6 +1437,8 @@
+     description: Rikomagic Tech Corp. Ltd
+   "^riot,.*":
+     description: Embest RIoT
++  "^rim,.*":
++    description: Research In Motion Limited
+   "^riscv,.*":
+     description: RISC-V Foundation
+   "^riverdi,.*":

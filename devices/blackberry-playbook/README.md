@@ -2,15 +2,26 @@
 
 This directory is the **device folder** for the BlackBerry PlayBook (OMAP4430
 ES2.2 "winchester"), laid out the way
-`local/work/cheip-os/docs/PORTING.md` defines it: a `devices/<codename>/`
-folder of numbered kernel patches with a header each, a `device.json`, and
-whatever else is device-specific — while the system itself never contains a
-device check.
+[`cheip-os/docs/PORTING.md`](https://github.com/cheipstudio-cmyk/cheip-os/blob/main/docs/PORTING.md)
+defines it: a `devices/<codename>/` folder of numbered kernel patches with a
+header each, a `device.json`, and whatever else is device-specific — while the
+system itself never contains a device check.
 
-It was produced in **session 95** from the single 67-file patch that the port
-had been carrying (`kernel/patches/0001-playbook-winchester-7.3.3.patch`,
-**+7546/−84**), which cannot be offered upstream as it stood.  The original is
-kept unchanged; this directory is the split.
+**This directory is canonical.**  The patches live here and
+`kernel/patches/7.3.3-series/` is a set of **symlinks** to them, so the build
+notes that point at `kernel/patches/` and the Cheip layout each resolve to one
+file.  The folder passes Cheip's own checker:
+
+```sh
+python3 tools/device_check.py devices/blackberry-playbook    # from a cheip-os checkout
+# devices/blackberry-playbook: ok
+```
+
+It was produced in **session 95** from the single 67-file patch the port had been
+carrying (**+7546/−84**), which could not be offered upstream as it stood.  **The
+original is archived, not deleted:**
+`kernel/archive/monolith/0001-playbook-winchester-7.3.3-monolith.patch`.  Do not
+build from it — it still carries the bring-up tracing `0005` no longer has.
 
 ## The split, and what each part is for
 
@@ -21,14 +32,48 @@ kept unchanged; this directory is the split.
 | `kernel/0003-generic-fixes.patch` | 8 | +101/−9 | **Generic fixes that are submittable as they are:** `u_ether` TX alignment for musb HSDMA, the `omap2430` mailbox mutex, `phy-twl6030-usb` comparator lifetime, `phy-omap-usb2` phy refcount, the `wl12xx` CAM/firmware-floor change, and an `omap-mcbsp` stream-reconfiguration fix. |
 | `kernel/0004-display.patch` | 4 | +1202/−58 | **The display chain:** `dsi.c`, `pll.c`, `dss.c` and the `tc358764` bridge. This is the largest *real* work item — the reference-OS DSI timing/PHY register set, the TC358764 programming order and self-test, and the PLL words. |
 | `kernel/0005-board-hacks.patch` | 8 | +111/−3 | **Board hacks and vendor enablement, deliberately quarantined:** `omap4-common.c` (DRAM barrier off), `clk-twl.c` (clk32kg force-enable), `twl-core.c` (watchdog reload), `wm8994-core.c` (runtime-PM forbid), `omap_hsmmc.c` (the CMD0 stray-stat fix plus a runtime-PM device link to its ti-sysc parent), `io.c` (the DEBUG_LL ring mapping) and the `pvrsgx` Kconfig/Makefile hooks. **None of these should go upstream as they are**; each needs a proper fix, and they are separated here so they cannot hide inside the real patches. **Functional only** — all PB tracing is gone (session 95 and 96) — and **compile-checked**. |
+| `kernel/0006-vendor-prefixes.patch` | 1 | +4/−0 | **Registers the `blackberry,` and `rim,` vendor prefixes** in `vendor-prefixes.yaml`. Without it every board node fails `dtbs_check` with "does not match any of the regexes" — the kind of thing an upstream reviewer rejects on sight, so it is its own patch. |
 | `kernel/0900-debug-instrumentation.patch` | 22 | +904/−8 | **Bring-up instrumentation, debug only.** `pb_event`/`pb_state` checkpoints across `mm/`, `init/`, `kernel/async.c`, `base/power/runtime.c`, `base/dd.c`, `bus/ti-sysc.c`, `gpio-omap.c`, `mmc/core`, `irqchip/irq-gic.c`, the DEBUG_LL ring (`omap4bc.S`, `uncompress.h`) and the early-entry markers in `head.S`/`compressed/*`. **Never ship this.** |
 
-Totals: **67 files, +7403/−85** — the same file set as the original patch, all
-accounted for.  Against the original **+7546/−84** the difference is the
-bring-up tracing that `0005` no longer carries: 30 `pb_event()` lines (session
-95) and the `PBX`/`PBIRQ`/`PBREQ`/`PBSIO`/`PBM`/`PBINI` `pr_debug()`/`pr_info()`
-tracing plus its `pb_trace` parameter and `pb_mmc_state()` helper (session 95, continued).
-That is a deliberate change, not a split error.
+Totals: the production series (0001–0006) is **46 files, +6503/−77**, and with
+`0900` (debug builds only) **68 files, +7407/−85** — see the measured table at the
+end.  That is a deliberate change from the original **67 files, +7546/−84**, not a
+split error.
+
+## Device-tree bindings — required to upstream, and the original patch had none
+
+`kernel/bindings/` holds a YAML binding for each device with a `compatible`
+string, because **upstream will not take a driver with no binding** — and the
+original 67-file patch contained **zero** of them (verified: no
+`Documentation/devicetree/bindings` hunk and no `.yaml` in it at all).  Each is
+written to be dropped straight into the kernel at this path:
+
+| binding | goes to |
+|---|---|
+| `rim,playbook-munin.yaml` | `Documentation/devicetree/bindings/input/touchscreen/` |
+| `capella,cm3217.yaml` | `Documentation/devicetree/bindings/iio/light/` |
+| `fairchild,fan5702.yaml` | `Documentation/devicetree/bindings/leds/` |
+| `intersil,isl9519.yaml` | `Documentation/devicetree/bindings/power/supply/` |
+
+They were validated with the kernel's own tooling, not by eye — `dt-doc-validate`
+for the schema and `dt-validate` against the real board DTB inside a full
+bindings tree.  **All four validate clean, and the four board nodes
+(`touchscreen@65`, the charger, the `led@` children, the light sensor) report no
+errors against them.**  Two things this found and fixed:
+
+* `rim,playbook-munin`'s calibration is **four** u32 cells, not three — the DTS
+  carries the QNX `scaling.conf` four-point form (`172 1108 102 922`), and the
+  binding now says so;
+* the `rim,` and `blackberry,` prefixes were **not registered upstream**, which
+  is why `0006-vendor-prefixes.patch` exists.
+
+`dt-validate` over the **whole** DTB still reports ~273 lines, and **none are
+from these four bindings**: they are pre-existing board issues in the upstream DT
+(`simple-pm-bus` nodenames, `clock-output-names` without `#clock-cells`, several
+`ti,abb-v2` properties, the `tc358764` binding wanting three supplies the board
+does not model, `panel-lvds` without a panel-specific compatible).  Those are a
+real upstreaming to-do and are **not** fixed here — fixing the DT is a larger job
+than splitting the patch, and it is recorded under `7a-port-clean`.
 
 ## The hard fact, and how it was resolved
 
@@ -117,14 +162,18 @@ task.  `device.json` records what works and what is missing on the unit.
 | `0002-new-drivers.patch` | 19 | 3567 | 0 |
 | `0003-generic-fixes.patch` | 8 | 101 | 9 |
 | `0004-display.patch` | 4 | 1202 | 58 |
-| `0005-board-hacks.patch` | 8 | 226 | 5 |
+| `0005-board-hacks.patch` | 8 | 111 | 3 |
+| `0006-vendor-prefixes.patch` | 1 | 4 | 0 |
 | `0900-debug-instrumentation.patch` | 22 | 904 | 8 |
-| **total** | **67** | **7518** | **87** |
+| **production total (0001–0006)** | **46** | **6503** | **77** |
+| **with 0900 (debug builds only)** | **68** | **7407** | **85** |
 
-Against the original **67 files, +7546/−84**: the −30/+3 difference is the
-`pb_event()` tracing removed from `0005` (28 calls plus 2 includes) and the
-three context lines that became deletions when the `if`/`else` arms around them
-were joined.  Nothing functional moved: every board hack's marker was checked
-present in the built tree (`dram barrier disabled`, `clk32kg`, `twl6030` PM_MASTER
-timeout, `pm_runtime_forbid`, the CMD0 `stray stat` fix, the `DEBUG_LL`
-`0xFE800000` aliases, the `pvrsgx` Kconfig/Makefile hooks).
+Against the original **67 files, +7546/−84**: the difference is the bring-up
+tracing `0005` no longer carries — 30 `pb_event()` lines plus the
+`PBX`/`PBIRQ`/`PBREQ`/`PBSIO`/`PBM`/`PBINI` calls, the `pb_trace` parameter and
+`pb_mmc_state()` — less the four lines `0006` adds.  Nothing functional moved:
+every board hack's marker was checked present in the built tree
+(`dram barrier disabled`, `clk32kg`, the `twl6030` PM_MASTER timeout,
+`pm_runtime_forbid`, the CMD0 `stray stat` fix, the `0xFE800000` DEBUG_LL
+aliases, and the `pvrsgx` Kconfig/Makefile hooks), and the series **builds a
+zImage** (7 462 920 B).

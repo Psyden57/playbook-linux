@@ -43,10 +43,11 @@ are placed in the image behind them.  (The separate 2.1.0.1917 work rebuilds the
 imagefs itself behind the same prefix; see `docs/parked/IFS-REBUILD.md`.)  A
 small ARM chainloader at image offset `0x800` copies the 7.3.3 `zImage` and the
 board DTB to high DRAM, checks the DTB magic, and jumps with the ARM boot
-protocol.  The kernel is upstream Linux 7.3.3 plus one patch set
-(`kernel/patches/0001-playbook-winchester-7.3.3.patch`, 53 files / 7,773 lines) and the board
-config `kernel/winchester-7.3.3.config`; the 6.15.11 tree and patch are kept as
-the reference.  The initramfs contains a static PID 1 and a purpose-built
+protocol.  The kernel is upstream Linux 7.3.3 plus a patch series split by purpose
+(`devices/blackberry-playbook/kernel/`, mirrored by symlink in
+`kernel/patches/7.3.3-series/`) and the board config
+`kernel/winchester-7.3.3.config`; the 6.15.11 tree and patch are kept as the
+reference.  The initramfs contains a static PID 1 and a purpose-built
 console (the initramfs itself has no busybox or shell) whose commands read and
 write device registers and buses directly, with every hardware access performed
 in a forked worker so a bus abort cannot wedge the console.  It then mounts the

@@ -357,13 +357,14 @@ command, the three states, the A/B),
   (DECISIONS §148).  Numbers and the `glFinish` trap: `tools/bench/gpu/README.md`,
   `pvr-gles-bench.c`.
 
-* **(7a-port-clean) the split is DONE; two things remain before submission
-  (session 95).**  `kernel/patches/0001-playbook-winchester-7.3.3.patch` (**67
-  files, +7546/−84**) is now split by purpose into
-  **`devices/blackberry-playbook/kernel/`**, in the shape
-  `local/work/cheip-os/docs/PORTING.md` defines — numbered patches with headers,
-  a `device.json`, and a README saying what each part is for.  Every file is
-  assigned and the assignments are **disjoint**:
+* **(7a-port-clean) the split and the bindings are DONE; the DT and a boot
+  remain (session 95).**  The monolith (**67 files, +7546/−84**, now archived at
+  `kernel/archive/monolith/`) is split by purpose into
+  **`devices/blackberry-playbook/kernel/`** — canonical there, in the shape
+  `local/work/cheip-os/docs/PORTING.md` defines, with `kernel/patches/7.3.3-series/`
+  as **symlinks** to it so both the build notes and the Cheip layout resolve to
+  one file.  The folder **passes Cheip's own `tools/device_check.py`**.  Every
+  file is assigned and the assignments are **disjoint**:
 
   | patch | files | + | − | purpose |
   |---|---|---|---|---|
@@ -372,7 +373,20 @@ command, the three states, the A/B),
   | `0003-generic-fixes` | 8 | 101 | 9 | u_ether, omap2430, twl6030-usb, omap-usb2, wl12xx, mcbsp |
   | `0004-display` | 4 | 1202 | 58 | dsi, pll, dss, tc358764 |
   | `0005-board-hacks` | 8 | 111 | 3 | DRAM barrier, clk32kg, watchdog, runtime-PM, hsmmc, pvrsgx |
+  | `0006-vendor-prefixes` | 1 | 4 | 0 | registers `blackberry,` and `rim,` for dtbs_check |
   | `0900-debug` | 22 | 904 | 8 | pb_event/DEBUG_LL checkpoints — **never ship** |
+
+  **The DT bindings existed nowhere and now do.**  The original patch contained
+  **zero** bindings — no `Documentation/devicetree/bindings` hunk, no `.yaml` —
+  and upstream does not take a driver without one.  Four are in
+  `devices/blackberry-playbook/kernel/bindings/` at the paths they would be
+  submitted to (`input/touchscreen`, `iio/light`, `leds`, `power/supply`), and
+  they were validated with the kernel's own tooling: `dt-doc-validate` for the
+  schema, `dt-validate` against the real board DTB in a full bindings tree.
+  **All four validate clean and the four board nodes report no errors.**  That
+  found two things: the touchscreen calibration is **four** u32 cells (the first
+  draft said three), and neither `rim,` nor `blackberry,` was a registered vendor
+  prefix — hence `0006`.
 
   **The brief's key requirement is met:** the production series (0001–0005)
   applies to a pristine 7.3.3 tree **with no `0900`**, the result contains no
@@ -390,15 +404,22 @@ command, the three states, the A/B),
   board DTB (96 507 B).  The strip also **fixed a real bug**: `device_link_add()`
   had been an argument *inside* a multi-line `pr_debug()`, so its side effect
   only happened with debug output enabled; it is now a statement.
-  **Still open before submission:** (1) the **wl12xx threaded-IRQ recovery loop**
-  the session-95 bench exposed (17 `wlcore/main.c:880` warnings — a nonzero IRQ
-  return makes `wlcore` reload the firmware; our CAM/4-sr fixes cover the ELP and
-  5-sr-panic bugs, not this one, trap 487); (2) a **boot of the built image** —
-  the build proves it compiles, not that it boots, and that is a flash cycle.
-  **Closes when:** the production series is only (a)+(b)+(c)+display, **it
-  boots**, the debug patch can be dropped with no capability lost, and the
-  operator has approved a from-scratch bare-7.3.3 + fresh-postmarketOS cycle
-  (`SAFETY.md`, trap 353, hd3 `5d3eac8f…` as the way back).
+  **Still open before submission, and it is more than "a boot":**
+  (1) **the board DT fails `dtbs_check`** — ~273 lines from *pre-existing* issues
+  (`simple-pm-bus` nodenames, `clock-output-names` without `#clock-cells`,
+  several `ti,abb-v2` properties, the upstream `toshiba,tc358764` binding wanting
+  three supplies the board does not model, `panel-lvds` with no panel
+  compatible).  **None are from the new bindings**; fixing the DT is the next
+  real upstreaming task and is larger than the split was.
+  (2) **a boot of the built image** — the build proves it compiles, not that it
+  boots, and that is a flash cycle.
+  (3) the **wl12xx cold-boot association delay** (`7a-wifi`) if it turns out to
+  be driver-side rather than NM's.
+  **Closes when:** the production series is only (a)+(b)+(c)+display, **every
+  binding validates and `dtbs_check` is clean on this board**, **it boots**, the
+  debug patch can be dropped with no capability lost, and the operator has
+  approved a from-scratch bare-7.3.3 + fresh-postmarketOS cycle (`SAFETY.md`,
+  trap 353, hd3 `5d3eac8f…` as the way back).
 
 
 * **(7a-cpu) attach the CPU supply, or confirm 1.35 V for all OPPs and settle the

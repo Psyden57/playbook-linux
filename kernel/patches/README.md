@@ -1,10 +1,48 @@
 # Kernel patches — PlayBook "winchester" (7.3.3 current; 6.15.11 reference)
 
+## Read this first: the patch is now a SERIES, not one file
+
+**The 7.3.3 patch is split by purpose.**  Apply the series in
+`7.3.3-series/` — the files there are **symlinks** to the canonical copies in
+[`../../devices/blackberry-playbook/kernel/`](../../devices/blackberry-playbook/kernel/),
+which is the layout `cheip-os/docs/PORTING.md` expects for upstreaming:
+
+```
+0001-board-dts.patch          board description; the DTS is the real upstream vehicle
+0002-new-drivers.patch        munin, wm8994, isl9519, cm3217, fan5702, pbmon
+0003-generic-fixes.patch      u_ether, omap2430, twl6030-usb, omap-usb2, wl12xx, mcbsp
+0004-display.patch            dsi, pll, dss, tc358764
+0005-board-hacks.patch        DRAM barrier, clk32kg, watchdog, runtime-PM, hsmmc, pvrsgx
+0006-vendor-prefixes.patch    register blackberry, and rim, for dtbs_check
+0900-debug-instrumentation.patch   bring-up trace — NEVER ship this
+```
+
+```sh
+cd linux-7.3.3
+for p in devices/blackberry-playbook/kernel/000*.patch \
+         devices/blackberry-playbook/kernel/0900-*.patch; do
+    git apply "$p"
+done
+```
+
+**The old single file is archived**, not deleted:
+`kernel/archive/monolith/0001-playbook-winchester-7.3.3-monolith.patch`.  It is
+the source of the split and is kept because the commentary below — which records
+what each change was for — was written against it and still describes the same
+content.  **Do not build from it any more:** it still carries all the bring-up
+tracing that `0005` no longer has, so a build from it does not match the tree the
+bench runs.
+
+The `devices/` README records the split's totals, the `pb_event` entanglement and
+how it was resolved, and the dt-bindings, which are **new and required for
+upstreaming** (the original patch had none — see below).
+
 ## Current base: 7.3.3 (session 30)
 
-`0001-playbook-winchester-7.3.3.patch` is the patch the project builds today:
-**9 136 lines / 67 files** against pristine **linux-7.3.3**
-(sha256 `d19adff8…`, session-67 export).  It was verified by applying it to
+The single `0001-playbook-winchester-7.3.3.patch` this section describes is now
+**archived** (`kernel/archive/monolith/`); it was **9 136 lines / 67 files**
+against pristine **linux-7.3.3** (sha256 `d19adff8…`, session-67 export), and
+those 67 files are the same set the series carries.  It was verified by applying it to
 pristine 7.3.3 targets and comparing all 67 files byte-for-byte with the
 intended contents — 0 rejects, 67/67 identical.  **Session 67** re-exports it:
 `drivers/usb/musb/omap2430.c` now keeps the `set_mailbox_lock` mutex **and runs
