@@ -5185,6 +5185,76 @@ report 121 §3/§11/§12.
           capture `docs/captures/kumo-null-srcsync-2026-12-06.txt`; module
           reverted to `1b561565…` and proven, 0 `S91LIFE` lines.)
 
+477. **A userspace array that is filled by a count and drained by a count must be
+          validated in BOTH places — and a count copied unconditionally over an
+          array copied conditionally is the same bug seen from the other end.**
+          The Kumo fault was chased for three sessions as an ABI, a type and a
+          lifetime question.  Reading the source settled it in one pass: the
+          DDK's source-sync list is written by `AttachTextureDependency` (1.8
+          name) and read by `SGXKickTA`, and **neither checks that the sync
+          info's `hKernelSyncInfo` is non-zero**:
+
+          * **producer** — shipped `libGLESv2_PVR_MESA` `0xba80`: de-duplicate on
+            `[entry + 20]` (= the handle), cap the count at 32, `str` the sync
+            info, `str` the new count.  No branch rejects a zero handle.
+          * **consumer** — shipped `libsrv_um` `SGXKickTA` `0xb2f2`:
+            `ldr r1, [r1, #20]` → `sCCBKick.ahSrcKernelSyncInfo[i]`, then
+            `str.w ip, [r5, #500]` (the count).  No validity check.
+
+          The *reference* 1.8 source shows the mirror shape plainly:
+          `sgxif.c` copies `ui32NumSrcSyncs = psRenderSurface->ui32NumSrcSyncs;`
+          and then copies each entry **only** `if (psRenderSurface->
+          apsSrcSurfSyncInfo[i])`.  A NULL slot therefore leaves a zero in the
+          kick while the count still includes it — "count says N, array says 0",
+          which trap 476 named from the kick's side.
+
+          **The rules.**  (a) When an array is populated by a producer and drained
+          by a consumer through a count, the *producer* must not increment for an
+          entry the consumer cannot use — validating only at the consumer leaves
+          the count and the array inconsistent for every other reader.
+          (b) A conditional copy of the elements beside an unconditional copy of
+          the count is the same defect one layer up; grep for the pair, not for
+          the check.  (c) Read the shipped *binary* for the claim (trap 463) and
+          compile the header for the *offset* — a 64-bit host build of the same
+          `offsetof` program gives `hKernelSyncInfo +24` where the unit's 32-bit
+          ABI gives **`+20`**, so a host build would have decoded the wrong
+          instruction.  (Session 92; report 298; source read only — no flash, no
+          module, one boot to read the bench.)
+
+478. **Do not free space for a binary patch by deleting instructions that look
+          like slack — read what they guard, and model the control flow before
+          writing.**  Adding a two-byte guard to a stripped ARM library needs two
+          bytes from somewhere, and two obvious-looking candidates were both
+          wrong:
+
+          1. **`b.n <next>` to the immediately following address.**  This one is
+             genuinely redundant (control falls through), so deleting it is safe
+             and is where the space came from.
+          2. **A `cmp`/`beq` pair near the top of a loop.**  These are the loop's
+             *guard*.  Deleting them makes the loop run past the end of the
+             array.
+          3. **A `cbz r5, <elsewhere>` that a later compare seems to duplicate.**
+             It is not a duplicate: the loop reads `array[0]` *before* its first
+             compare, so with `count == 0` it reads an element that does not
+             exist.  The `cbz` exists precisely to stop that — it is the
+             first-entry path on a fresh surface.
+
+          **The rule:** before patching, write the control flow out for every
+          input class (empty, one entry, duplicate, full, and the value that
+          motivates the patch) and assert that only the intended class changes.
+          Session 92 did that and caught two bad drafts — one of which would have
+          made the compositor read out of bounds on the *first* texture
+          dependency of every surface.  A patch tool that cannot show you the
+          before/after behaviour for the empty case is not finished.
+
+          **Corollary for the tooling.**  A hand-written instruction table will
+          eventually get a byte order or an offset wrong (one here had
+          `cmp r4,r6` byte-swapped, and a decoder run started one halfword
+          mid-instruction and invented an immediate).  Verify with the real
+          disassembler, from the real function entry, and refuse to write on any
+          mismatch.  (Session 92; `tools/bench/gpu/gles2-srcsync-guard.py`;
+          report 298 §10; DECISIONS §143.)
+
 ## 3. Corrections to older reports
 These corrections are preserved deliberately.
 

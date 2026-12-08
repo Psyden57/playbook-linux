@@ -6,6 +6,32 @@ state is [`docs/project/STATE.md`](../project/STATE.md).
 
 ## Previous states
 
+## Previous state — 2026-12-06 (session 91 close)
+
+Superseded by the session-92 close, which read the DDK source, patched the
+zero-handle source sync and deployed it.  Kept because it is the state the
+session-92 patch was built against — in particular the **stock** GLES library it
+names is the one the patch was made from.
+
+| item | value |
+|---|---|
+| OS | Linux **`7.3.3` `#5 SMP`**, `Nura edge` — **not** TabletOS.  **No restore required** |
+| region 0 | **`0x02C1DDC2`** — no flash.  Read from media (`dd if=/dev/mmcblk1 bs=1M skip=129 count=10 \| head -c 10450520`): sha256 `70474c01…`, identical to `boot/chainloader/kernel.img` |
+| region 1 | sha256 **`20a5edd3…`** — read at `dd bs=1M skip=656 count=64` (raw `0x29000000`) |
+| hd3 | `5d3eac8f…` at `0x4915`, 62.5 G; ext4 magic `53ef` at `0x49000438`, UUID `aed244ce…` |
+| `BOOTCTR_FCTRY` | **`0x31`** (`31000000`, `>= threshold 0x1e, no write`) |
+| CPU | `nproc` 2, PID 1 affinity mask `3` |
+| GPU | `pvrsrvkm` (closed), `card1`/`renderD129`; SGX540 desktop, 8 clients on dev 129, 0 `PVR_K:(Error)`, 0 DSI errors |
+| module | patched `pvrsrvkm_omap4_sgx540_120.ko` `1b561565…` (349 288 B); stock as `…ko.stock-0x56e`; working copy `…ko.work-s91` |
+| modprobe.d | `powervr-closed.conf` = `blacklist powervr_sgx` + `install powervr_sgx /bin/false`; `powervr-open.conf` gone |
+| **GLES lib** | **stock** `libGLESv2_PVR_MESA.so.1.17.4948957` **`ce00fb37…`** — this is the file the session-92 patch was made from |
+| Mesa | `libgbm.so.1.0.0` `3b95d1b8…`, `libEGL_amber.so.0.0.0` `a041c092…` (the matched pair) |
+| libdbm | system copy `fb3b3350…`; the session-90 source fixes in the tree but not deployed |
+| net | `usb0` `169.254.0.1/16` UP, dropbear up; `wlan0` **DOWN** |
+| panel / battery | `connected`, `bl_power` 0; Full, 100 %, 4.146 V |
+| GEM | not read (no `dri/1/gem` on this build); the "8" is the clients count |
+| user state | Kumo not running |
+
 ## Previous state — 2026-11-30 (session 90 close)
 
 Superseded by the session-91 close, which ran Kumo three times against this

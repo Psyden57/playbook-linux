@@ -167,33 +167,44 @@ and it binds.  DECISIONS §140; traps 462 and 381.
   platform code compiles `struct gbm_dri_device`/`gbm_dri_bo`) — install the
   APK, never a single file, or `eglInitialize` segfaults.
 
-  **Where it stands after the Kumo runs: THE BUG IS FOUND, AND IT IS
-  USERSPACE.**  Session 91 instrumented `handle.c` (every `SYNC_INFO`
-  alloc/free) and the kick together:
+  **Where it stands after the Kumo runs: THE GUARD IS DEPLOYED, THE HANDLE ERROR
+  IS GONE, AND THE WEDGE IS NOW A BUSY BRIDGE RETRY.**  Session 91 instrumented
+  `handle.c` (every `SYNC_INFO` alloc/free) and the kick together and found the
+  web process submitting `ui32NumSrcSyncs = 1` with `ahSrcKernelSyncInfo[0] = 0`
+  → `e=149`.  Session 92 read the source and located the defect:
 
-  ```
-  S91LIFE KICK  pid=1818 nsrc=1 s0=0 s1=0 s2=0
-  S91LIFE FAILED at ahSrcKernelSyncInfo[0] (h=0 e=149)
-  ```
+  * **WPE is not the producer.**  `AcceleratedSurface::
+    RenderTargetShareableBuffer::sync()` calls `clientWait()` when `exportFD()`
+    fails and `willRenderFrame()` only `serverWait()`s on a successful import —
+    the "fence counted while it failed" hypothesis is disproved.
+  * **Producer** — `libGLESv2_PVR_MESA` `AttachTextureDependency` (1.8 name; the
+    1.17 binary is stripped) at `0xba80` de-duplicates on `[entry + 20]`
+    (`hKernelSyncInfo`), caps the count at 32, then stores the sync info and
+    bumps the count with **no check that the handle is non-zero**.
+  * **Consumer** — `libsrv_um` `SGXKickTA` (`0xb2f2`) does `ldr r1, [r1, #20]`
+    into `sCCBKick.ahSrcKernelSyncInfo[i]` and writes the count, **unchecked**.
+  * **A zero handle can also originate in the KM**: `PVRSRVMapDmaBufBW` allocates
+    the sync-info handle with the no-return-value `PVRSRVAllocSubHandleNR` and
+    opens **no handle batch**, so a failed allocation leaves 0 silently.
 
-  `pid 1818` is `WPEWebProcess`: it declares **`ui32NumSrcSyncs = 1`** and puts
-  **`ahSrcKernelSyncInfo[0] = 0`** — a NULL — and **no `ALLOC` ever produced
-  `h=0`**, so `HANDLE_TO_INDEX(0) = 0xFFFFFFFF` ⇒ `e=149`.  4 such kicks, 4
-  failures; every `nsrc=0` kick passed.  **The KM is exonerated:** `catacomb`
-  allocates real `SYNC_INFO` handles (`18/22/24/66/68/6a/6c`) and kicks with real
-  source syncs (`0x122`–`0x13a`) and never fails.  The three error codes seen
-  across sessions (149/150/151) are **one userspace defect**.
+  **The guard is installed** (`tools/bench/gpu/gles2-srcsync-guard.py`: 12 bytes
+  at `0xba88..0xba93`, `ldr r6,[r1,#20]` + `cbz r6, baa4`);
+  `libGLESv2_PVR_MESA.so.1.17.4948957` is **`5727eaa7…`**, stock `ce00fb37…`
+  kept as `…stock-s92`.  **Measured: no handle error of any kind** across two
+  full Kumo runs, and the desktop is unregressed.  **But the page still does not
+  composite**, and the wedge changed: `catacomb` **spins** (`wchan` 0, ~39 % of
+  a core) in `ioctl` on `renderD129`, command `401c6440`
+  (`DRM_IOWR(DRM_COMMAND_BASE+0, PVRSRV_BRIDGE_PACKAGE)`), returning `0xb`
+  EAGAIN — with 0 `PVR_K:(Error)` and 0 DSI errors.
 
-  **A "disable dmabuf" build is NOT the fix** — the fence path is exactly what
-  produces the bad source sync.
-
-  **Closes when:** Kumo renders a page.  **Next step needs no bench time** — read
-  `AcceleratedSurface.cpp`'s `sync()`/`willRenderFrame()` (a fence counted while
-  `GLFence::create()`/`importFD()` failed ⇒ 0 in the slot) and `SGXKickTA` in
-  `libsrv_um` (where `ui32NumSrcSyncs` is derived), then pick the patch site.
-  Patching the 1.17 pvrports userspace is allowed (DECISIONS §141) and this is a
-  real defect, not vendor design.  Captures:
-  `docs/captures/kumo-null-srcsync-2026-12-06.txt` (the answer),
+  **Closes when:** Kumo renders a page.  **Next:** identify that bridge command
+  (`/proc/PID/syscall` names the package pointer, which carries the
+  `ui32BridgeID`) and compare it with a healthy client; report 298 §7's
+  instrument 4 (a PID-gated `PVR_DPF` in `PVRSRVMapDmaBufBW`) is the one boot
+  that would settle the KM half.  The 1.17 package ships **blobs only**, so
+  further userspace work is binary patching (DECISIONS §141).  Captures:
+  `docs/captures/kumo-srcsync-guard-run-2026-12-07.txt` (the patched runs),
+  `kumo-null-srcsync-2026-12-06.txt` (the symptom),
   `kumo-kick-values-2026-12-06.txt`, `kumo-kick-field-2026-12-06.txt`.
 * **(7a-a2) a heavy-redraw / frame-latency measurement** — now meaningful twice
   over: the TILER pressure is gone and the renderer is real hardware.  The

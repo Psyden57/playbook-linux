@@ -1,15 +1,15 @@
 # Session numbering
 
-The project spans **ninety-one sessions** so far (and continues).  Two numbering schemes are in use and they
+The project spans **ninety-two sessions** so far (and continues).  Two numbering schemes are in use and they
 must not be confused:
 
 > **Scope.**  These sessions are *this* project: a native, CRC-path boot of
 > a clean mainline kernel.  The pre-Linux sessions are boot-chain research, not a
 > separate OS project.
 
-* **Absolute** (`session-01` … `session-91`, with **73–88 archived**) — chronological, used by the note
+* **Absolute** (`session-01` … `session-92`, with **73–88 archived**) — chronological, used by the note
   files in this directory.  This is the scheme the backfill uses.
-* **Linux-era** ("session 1…84") — used inside the reports and handoffs, because
+* **Linux-era** ("session 1…86") — used inside the reports and handoffs, because
   numbering only began when the CRC boot path was confirmed and the Linux work
   started.  **Linux session N = absolute session N + 6.**
 
@@ -126,7 +126,8 @@ security, IRAM tables, the ROM API, `hd0`, NVRAM records `0x2801`, RPMB, the CRC
 recipe, the loader audit, the pre-OS IFS reflash).
 `103`…`275` are the Linux-era sessions in this tree; **276–297 and the notes for
 sessions 73–88 are archived in `local/open_powervr_sgx/`** (DECISIONS §140) and
-are not in a fresh clone.  The numbering below still applies to them.
+are not in a fresh clone.  Report **298** (session 92) resumes the numbering in
+this tree after the archive.  The numbering below still applies to them.
 
 ## Why the two schemes are kept
 

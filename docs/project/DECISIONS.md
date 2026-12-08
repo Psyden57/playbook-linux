@@ -4761,3 +4761,78 @@ inert.
 `kernel/vendor/dbm-1.17.4948957/dbm.c` and `kernel/vendor/README.md`;
 `tools/bench/gpu/{pvr-import-dumb,pvr-import-stages,pvr-wpe-path,pvr-egl-formats}.py`
 and that directory's `README.md`; STATE.md's Mesa row.
+
+## 143. The Kumo NULL source sync is an unvalidated handle in the DDK userspace — the fix goes at the *producer*, not at WPE and not first in the KM (session 92)
+
+**Decision.**  The remaining Kumo fault is a `PVRSRV_CLIENT_SYNC_INFO` whose
+`hKernelSyncInfo` is 0 being placed in the render surface's source-sync list.  The
+fix belongs in the **producer**, the DDK GLES `AttachTextureDependency` (1.8
+name; the 1.17 binary is stripped), at `0xba80` in
+`libGLESv2_PVR_MESA.so.1.17.4948957`: do not store a
+zero-handle sync info and do not increment the count for it.  §141's permission
+to patch the 1.17 pvrports userspace applies; the package ships **blobs only**, so
+this is a binary patch.  The consumer guard in `libsrv_um` `SGXKickTA`
+(`0xb2f2`) is the fallback if the producer guard proves insufficient.  The KM
+`PVRSRVMapDmaBufBW` batching fix is a **companion**, not the substitute.
+
+**Why — the source read, which overturned the previous hypothesis.**
+
+* **WPE is not the producer.**  `AcceleratedSurface::RenderTargetShareableBuffer::
+  sync()` calls `fence->clientWait()` when `exportFD()` returns nothing, and
+  `willRenderFrame()` only `serverWait()`s when `importFD()` succeeded.  The
+  "fence counted while `createExportable()`/`importFD()` failed" hypothesis that
+  three sessions of inference produced is **disproved** by the source.
+* **The producer stores unchecked.**  Shipped `libGLESv2_PVR_MESA` `0xba80`
+  de-duplicates on `[entry + 20]` (= `hKernelSyncInfo`), caps at 32, `str`s the
+  sync info and `str`s the count — no branch rejects a zero handle.
+* **The consumer copies unchecked.**  Shipped `libsrv_um` `SGXKickTA` `0xb2f2`
+  does `ldr r1, [r1, #20]` into `sCCBKick.ahSrcKernelSyncInfo[i]` and writes the
+  count at `0xb31a`.
+* **Why the producer, not the consumer.**  A consumer clamp fixes this kick; the
+  producer guard restores the invariant that `ui32NumSrcSyncs` counts usable
+  entries, which every other reader of the list depends on.  Trap 477.
+* **Why not WPE.**  Every render target — including `RenderTargetSHMImage` —
+  creates and imports fences, so a "disable dmabuf" build removes the buffer and
+  not the dependency.
+
+**Constraint.**  Unchanged elsewhere: NVRAM/MCT/RPMB (`SAFETY.md`), the parked
+open `powervr_sgx` stack (§140), and the DDK's type-3 gate (§142 — deliberate
+design, do not force it).  The current `.so` files must be kept so the revert is
+a copy-back, and `card1` must be re-checked to render after the patch (trap 467's
+matched-arms rule).
+
+**Carried out in the same session, and the result.**  The guard was implemented,
+deployed and run.  `tools/bench/gpu/gles2-srcsync-guard.py` writes 12 bytes at
+`0xba88..0xba93` (`ldr r6,[r1,#20]` moved up, plus `cbz r6, baa4`), moving
+`ldr r5`/`add r2`/`cbz r5`/`movs r3` down into the bytes the redundant
+`b.n ba98` and the loop's relocated guard freed.  The de-dup loop at
+`ba94..baa2` and the store path at `baaa..bac8` are untouched.  Stock
+`ce00fb37…` -> patched **`5727eaa7…`**; the stock file is on the unit as
+`…so.1.17.4948957.stock-s92` and `--undo` round-trips byte-identically.
+
+**Measured:** **no handle error of any kind** across two full Kumo runs (no 149,
+150 or 151, no `SGXKickSubmit` failure) and the desktop is unregressed (SGX540,
+0 `PVR_K:(Error)`).  **The page still does not composite**, and the wedge changed
+form: `catacomb` now **spins** (`wchan` 0, ~39 % of a core) in `ioctl` on
+`renderD129` with command `0x401c6440` = `DRM_IOWR(DRM_COMMAND_BASE+0,
+PVRSRV_BRIDGE_PACKAGE)` returning `0xb` EAGAIN, with 0 `PVR_K` and 0 DSI errors.
+So this decision closed the source-sync defect and moved the fault to a **busy
+bridge retry** — a new question, recorded in STATE/HANDOFF/ROADMAP.
+
+**A tooling rule this produced.**  Two earlier drafts of the patch were wrong:
+one deleted the de-dup loop's `cmp`/`beq` as "slack", and one dropped
+`cbz r5, bac6` as redundant with the loop's own compare — it is not, because the
+loop reads `array[0]` *before* its first compare, so an empty array would be
+read out of bounds.  The tool now refuses to write unless its output
+disassembles, with the project toolchain's objdump, to the documented listing,
+**and** its control-flow model over seven input classes shows only the
+zero-handle cases change.  Do not hand-edit around it.
+
+**Evidence.**  `docs/reports/298-kumo-srcsync-source-read-2026-12-07.md` (the
+instruction sequences, the measured offsets and §10 the patch and its result);
+`docs/captures/kumo-srcsync-guard-run-2026-12-07.txt`; `docs/sessions/session-92.md`;
+`tools/bench/gpu/gles2-srcsync-guard.py`; the shipped binaries disassembled with
+`local/toolchains/armv7-eabihf/bin/arm-linux-objdump -M force-thumb`; the shipped
+1.17 KM source at `local/kernel-tree/drivers/gpu/drm/pvrsgx/1.17.4948957/
+eurasia_km/` (`bridged_pvr_bridge.c:1584`, `handle.h:536`); the WPE 2.54.3 source
+`AcceleratedSurface.cpp`.

@@ -1,31 +1,35 @@
 # Current state
 
-## Current state — 2026-12-06 (session 91 close)
+## Current state — 2026-12-07 (session 92 close: the zero-handle guard is deployed)
 
-**Bench at the session-91 close — every value below read on the unit after the
-last `reboot -f`.**
+**Bench at the session-92 close — every value below read on the unit this
+session, after the last `reboot -f`, with the patched GLES driver installed.**
 
 | item | value |
 |---|---|
-| OS | Linux **7.3.3** `#5 SMP`, `Nura edge` — **not** TabletOS.  **No restore required** |
-| region 0 | **`0x02C1DDC2`** — **no flash.**  Read from media at the session-91 close (`dd if=/dev/mmcblk1 bs=1M skip=129 count=10 \| head -c 10450520`): sha256 **`70474c0169c8771a29cfa2cf9edea2e196e4d725becd5706b01d23a5bf205975`**, **identical to `boot/chainloader/kernel.img`** (10 450 520 B, magic `0xD7C82D1F`) |
-| region 1 | sha256 **`20a5edd3a791a37ef5e6ab9a50d1c83f8967d8257ed76c9fe23a318d4b887422`** — re-read from media this session (`dd bs=1M skip=656 count=64`); no flash |
-| hd3 | `5d3eac8f…` at `0x4915`, 62.5 G; verified this session by ext4 magic `53ef` at `0x49000438` and UUID `aed244ce021b4bd8903105c4a56dd213`; `/dev/loop0` ext4 rw, 122191872 sectors, 1009 MB used |
-| `BOOTCTR_FCTRY` | **`0x31`** (`pbrpmb: topup: BOOTCTR_FCTRY at block 0x3a record@196 = 31000000`, `0x31 >= threshold 0x1e, no write`) — health check only; `/init` tops it up below `0x1e` |
-| CPU | `nproc` 2, PID 1 affinity mask `3` |
-| GPU | `56000000.gpu` bound to **`pvrsrvkm`** (closed driver), `card1`/`renderD129`; desktop on the **SGX540**, 8 clients on dev 129, **0 `PVR_K:(Error)`**, **0 DSI errors** on the closing boot |
-| module | **patched** `pvrsrvkm_omap4_sgx540_120.ko` md5 **`1b56156591cf0d10a54b4cced306b94c`** (349 288 B) + `drm_dma_helper`; stock kept as `…ko.stock-0x56e` (`56eac1ba…`), working copy as `…ko.work-s91` |
-| modprobe.d | `powervr-closed.conf` = `blacklist powervr_sgx` + `install powervr_sgx /bin/false`; `powervr-open.conf` is gone |
-| **Mesa** | **`mesa-pvr-dri-classic` 21.3.9-r1 REPLACED with the session-90 build**: `libgbm.so.1.0.0` md5 **`3b95d1b8136797b12eeef8508c70b802`**, `libEGL_amber.so.0.0.0` md5 **`a041c092590f1e9150c86b00dcb22b2f`**.  **Rollback:** stock `libgbm` kept as `/usr/lib/libgbm.so.1.0.0.stock-s90` — but `libgbm` and `libEGL_amber` are a **struct-ABI pair** (see trap 470), so restore both |
-| libdbm | **system copy unchanged** (`fb3b3350…`); the session-90 source fixes are in the tree, **not deployed** |
-| net | `usb0` `169.254.0.1/16` **UP**, dropbear running (3 procs).  **`wlan0` DOWN** — DHCP, read it |
-| panel | `card0-LVDS-1` `connected`, dpms `On`, `bl_power` 0 |
-| battery | `Full`, 100 %, **4.146 V** |
-| GEM | **not read in session 91** — `dri/1/gem` does not exist on this build.  Session-90 figures: 8 objects / 14 725 120 B, largest 2 457 600 B (1.00× a frame).  The **8 clients** on dev 129 are a client count, not GEM objects |
-| user state | Kumo **not** running |
+| OS | **Linux `7.3.3` (`7.3.3 #5 SMP`, `armv7l`)**, `PRETTY_NAME="Nura edge"` — **not** TabletOS.  **No restore required.**  `/dev/loop0 on / type ext4 (rw,relatime,nobarrier)` |
+| region 0 | **`0x02C1DDC2`** — **measured this session.**  Read from media at raw `0x8100000` (`dd bs=1M skip=129 count=10 \| head -c 10450520`): sha256 **`70474c0169c8771a29cfa2cf9edea2e196e4d725becd5706b01d23a5bf205975`**, **identical to `boot/chainloader/kernel.img`**; first bytes `fe 01 00 ea`; 10 450 520 B; trailer ends `1f 2d c8 d7 c2 dd c1 02` ⇒ magic `0xD7C82D1F`, CRC **`0x02C1DDC2`** |
+| region 1 | **`20a5edd3a791a37ef5e6ab9a50d1c83f8967d8257ed76c9fe23a318d4b887422`** — **measured this session** at raw `0x29000000` (`dd bs=1M skip=656 count=64`); ext4 magic `53ef` at `+0x438` |
+| hd3 | `5d3eac8f…` at `0x4915`, 62.5 G; measured this session — ext4 magic `53ef` and UUID `aed244ce021b4bd8903105c4a56dd213` at raw `0x49000438` |
+| `BOOTCTR_FCTRY` | **`0x2c`** — `pbrpmb: topup: 0x2c >= threshold 0x1e, no write`.  Health check only; `/init` tops it up below `0x1e`.  **Five `reboot -f` this session** (three to load the patch, two to clear wedges) |
+| CPU | `nproc` 2 |
+| GPU | `56000000.gpu` → `/sys/bus/platform/drivers/pvrsrvkm`; `card1`/`renderD129` = the closed driver, `card0`/`renderD128` = omapdrm; **0 `PVR_K:(Error)`** |
+| module | **`1b56156591cf0d10a54b4cced306b94c`** (the working GEM build); the session-91 instrumented modules are gone |
+| **GLES lib** | **PATCHED** `libGLESv2_PVR_MESA.so.1.17.4948957` = **`5727eaa776110534e9fd6df7fdb615c1`** (the zero-handle guard, report 298 §10).  **Rollback:** stock is on the unit as `…so.1.17.4948957.stock-s92` = **`ce00fb378c0efc99d4974333c9cc8e18`** (`cp` it back), or `tools/bench/gpu/gles2-srcsync-guard.py --undo` |
+| Mesa | `libgbm.so.1.0.0` **`3b95d1b8136797b12eeef8508c70b802`** (the session-90 patched pair) |
+| desktop | **SGX540** — `epitaph: GL renderer "PowerVR SGX 540", version "OpenGL ES 2.0 build 1.17@4948957"`; clients `catacomb`×2, `tabula`×2, `epitaph`×2, `elogind`×1; `catacomb` in `do_epoll_wait` at idle (the healthy baseline) |
+| net | `usb0` `169.254.0.1/16` **UP** (the bench link, `PB_LINK=usb`); dropbear up (**3** procs).  **`wlan0` UP and associated this boot** (`192.168.0.231/24`) — read it every time, never inherit |
+| panel | `card0-LVDS-1` `connected`, `bl_power` 0 |
+| battery | `Full`, 100 %, **4.152 V** (`VOLTAGE_NOW=4152000`) |
+| Kumo | **not running** |
 
 **No restore is required.**  The unit is on the image the project wants; the
 factory counter is above threshold and self-replenishes.
+
+**The one device-side file this session changed** is
+`/usr/lib/libGLESv2_PVR_MESA.so.1.17.4948957` (`ce00fb37…` → `5727eaa7…`), with
+the stock copy preserved beside it.  Nothing else is modified: **no flash, no
+module change, no RPMB/NVRAM/MCT write.**
 
 **THE pvr RENDER NODE NOW EXPORTS — the buffer wall is gone; the browser is not
 yet** (session 90).  `gbm_bo_create(GBM_BO_USE_RENDERING)` on `renderD129`
@@ -68,45 +72,51 @@ package, not individual files.
 `On`, `bl_power` 0, 0 `PVR_K` errors, and a fresh client still renders
 (CPU-verified dumb-buffer readback).
 
-**NEXT: the bug is found, and it is in USERSPACE — the web process sends a
-NULL source-sync handle.**  Session 91 instrumented `handle.c` (every `SYNC_INFO`
-alloc/free) *and* the kick together:
+**NEXT: the zero-handle guard is DEPLOYED and the handle error is GONE — the
+remaining wedge is a busy retry in the pvr bridge.**  The history in one line:
+session 91 found the symptom (`WPEWebProcess` kicks with `ui32NumSrcSyncs = 1`
+and `ahSrcKernelSyncInfo[0] = 0` → `e=149`); session 92 read the source, found
+the defect is an **unvalidated sync-info handle** in the DDK userspace, patched
+the producer, and deployed it.
 
-```
-S91LIFE KICK  pid=1818 nsrc=1 s0=0 s1=0 s2=0
-S91LIFE FAILED at ahSrcKernelSyncInfo[0] (h=0 e=149)
-```
+* **The defect** — the shipped `libGLESv2_PVR_MESA` `AttachTextureDependency`
+  (1.8 name; the 1.17 binary is stripped) stored a sync info and bumped
+  `ui32NumSrcSyncs` with **no check that `hKernelSyncInfo` is non-zero**, and
+  `libsrv_um` `SGXKickTA` copied it unchecked into the kick.  A second origin
+  exists in the KM (`PVRSRVMapDmaBufBW` allocates the handle with the
+  no-return-value `PVRSRVAllocSubHandleNR` and opens no handle batch).
+* **The patch, installed on the unit** — `tools/bench/gpu/gles2-srcsync-guard.py`
+  writes 12 bytes at `0xba88..0xba93`: `ldr r6,[r1,#20]` moved up and a
+  `cbz r6, baa4` that returns without storing.  `libGLESv2_PVR_MESA.so.1.17.4948957`
+  is now **`5727eaa7…`**; the stock file is kept as `…so.1.17.4948957.stock-s92`
+  (**`ce00fb37…`**) and `--undo` restores it byte-identically.
+* **Measured: no handle error of any kind** across two full Kumo runs — no 149,
+  150, 151 and no `SGXKickSubmit` failure.  The desktop is unregressed (SGX540,
+  `catacomb`/`tabula`/`epitaph` on dev 129, 0 `PVR_K:(Error)`).
+* **BUT the page still does not composite, and the wedge has CHANGED.**  It is no
+  longer a blocked fence: `catacomb` now **spins** — wchan 0, ~39 % of a core,
+  half its samples in `ioctl` on fd 27 (`/dev/dri/renderD129`) command
+  `0x401c6440` (= `DRM_IOWR(DRM_COMMAND_BASE+0, PVRSRV_BRIDGE_PACKAGE)`)
+  returning `0xb` **EAGAIN**.  `epitaph` freezes and `grim` cannot complete.
+  **No kernel-side error accompanies it.**
 
-* `pid 1818` = **`WPEWebProcess`**.  The kick declares
-  **`ui32NumSrcSyncs = 1`** and sets **`ahSrcKernelSyncInfo[0] = 0`** — a
-  **NULL**.
-* **No `ALLOC` in the entire log ever produced `h=0`**
-  (`INDEX_TO_HANDLE(i) = i + 1`), so `HANDLE_TO_INDEX(0) = 0xFFFFFFFF` ⇒
-  `e=149` `INDEX_OUT_OF_RANGE`.  **4** such kicks, **4** failures; every
-  `nsrc=0` kick passed.
-* **The KM is exonerated:** in the same log `catacomb` allocates real
-  `SYNC_INFO` handles (`18/22/24/66/68/6a/6c`) and kicks with real source syncs
-  (`0x122`–`0x13a`, `nsrc` 1–2) throughout, **never failing**.
-* The three earlier error codes (149/150/151) are **one userspace defect** with
-  whatever value happened to occupy that slot.
+**So the next question is a fresh one:** why does the compositor busy-retry in
+`PVRSRV_BRIDGE_PACKAGE` with EAGAIN after Kumo's first frames?  Capture
+`docs/captures/kumo-srcsync-guard-run-2026-12-07.txt` has the fd, command,
+return code and CPU profile.  Full analysis and both rejected patch drafts:
+**report 298** (`docs/reports/298-kumo-srcsync-source-read-2026-12-07.md`).
 
-**So the remaining work is in userspace** — `libsrv_um`/`libpvr_dri_support` or
-WPE's `AcceleratedSurface` fence path — not in the driver, not in Mesa's buffer
-path, and not in the DDK's handle machinery.  The leading hypothesis is a fence
-whose `eglCreateSyncKHR`/import failed while `ui32NumSrcSyncs` was already
-incremented.  **No bench time is needed for the next step: read
-`AcceleratedSurface.cpp`'s `sync()`/`willRenderFrame()` and `SGXKickTA` in
-`libsrv_um`.**
+**The wedge victim and form vary.**  Before the patch it was a *blocked* fence in
+`LinuxEventObjectWait` (system compositor usually, the web process's
+`ThreadedCompositor` once); after it, the *spin* above.  Both have **0**
+`HWRecoveryResetSGX` and **0** DSI errors, and `reboot -f` clears both; closing
+Kumo is never needed.  Tell them apart by `catacomb`'s `wchan` (a pathname =
+blocked; `0` = spinning) and by `/proc/PID/syscall`.
 
-**The wedge victim varies** (system compositor in most runs, the web process's
-own `ThreadedCompositor` in one), always in `LinuxEventObjectWait` on the refused
-kick's fence, with **0** `HWRecoveryResetSGX` and **0** additional DSI errors.
-`reboot -f` clears it; closing Kumo is never needed.
-
-Captures: `docs/captures/kumo-null-srcsync-2026-12-06.txt` (**the answer**),
-`kumo-kick-values-2026-12-06.txt`, `kumo-kick-field-2026-12-06.txt` (values are
-`%p` hashes; trap 475).  Analysis and the next step:
-`docs/contradictions/kumo-handle-type-mismatch.md`.
+Captures: `docs/captures/kumo-srcsync-guard-run-2026-12-07.txt` (the patched
+runs), `kumo-null-srcsync-2026-12-06.txt` (the symptom), `kumo-kick-values-2026-12-06.txt`,
+`kumo-kick-field-2026-12-06.txt` (values are `%p` hashes; trap 475).  Analysis:
+report 298 (session 92) and `docs/contradictions/kumo-handle-type-mismatch.md`.
 
 **And closing Kumo wedges the GPU** (trap 472): the operator swiped the window
 away and `HWRecoveryResetSGX` looped with `SGXInitialise failed (24)` =

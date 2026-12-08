@@ -85,6 +85,34 @@ hand back a usable, exportable, renderable buffer?" — the call WebKit's
 | `pvr-wpe-path.py` | the exact WPE sequence on `renderD129`: GBM BO → `gbm_bo_get_fd_for_plane` → `eglCreateImage(DMA_BUF)` → FBO clear | **PASS** after the Mesa `gbm_dri` patch; was `fd=-1` before |
 | `pvr-egl-formats.py` | why `eglCreateImage` returned `0x300c` | **`0x300c` is `EGL_BAD_PARAMETER`, not `EGL_BAD_MATCH`**: `EGL_LINUX_DMA_BUF_EXT` requires `ctx == EGL_NO_CONTEXT` (`eglapi.c`). Passing a context is a probe error, and session 89 recorded it as a driver refusal |
 
+### Session 92 — the DDK userspace source-sync guard (the first binary patch we ship)
+
+`gles2-srcsync-guard.py` patches `libGLESv2_PVR_MESA.so.1.17.4948957` so the GLES
+driver stops recording a source sync whose `hKernelSyncInfo` is 0 (report 298,
+DECISIONS §143).  It is **not** a probe: it writes the library, so it carries its
+own ABI and shipping rules.
+
+```sh
+# stock -> patched (md5 ce00fb37… -> 5727eaa7…)
+python3 tools/bench/gpu/gles2-srcsync-guard.py <stock.so> <out.so>
+# patched -> stock, byte-for-byte
+python3 tools/bench/gpu/gles2-srcsync-guard.py <patched.so> <out.so> --undo
+```
+
+* It writes **12 bytes at file offset `0xba88`** (the file vaddr == offset: this
+  library's text is one LOAD segment at base 0).  It refuses if the bytes it
+  finds are not the known stock ones, so it cannot be applied twice.
+* **It verifies itself with the project toolchain's `arm-linux-objdump`** and
+  refuses to write unless the result disassembles to the documented listing.
+  Override the objdump with `ARM_OBJDUMP=`.
+* **It models the control flow over seven input classes** (empty array, one
+  entry, duplicate, full array, and the zero-handle case) and refuses unless only
+  the zero-handle cases change behaviour.  This is what caught two wrong drafts
+  — see trap 478.  Do not hand-edit around it.
+* **On the unit**, keep the stock file alongside as
+  `…so.1.17.4948957.stock-s92`; rollback is a `cp` of that, or `--undo` on a
+  saved copy.  The installed patched md5 is **`5727eaa7…`**.
+
 **Traps this table encodes.**
 
 * `glReadPixels` on a pvr EGL image **segfaults**, so verify a render through

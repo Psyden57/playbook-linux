@@ -1,0 +1,98 @@
+# Kumo with the zero-handle guard applied — no handle error, and a different wedge
+
+Session 92 (absolute).  The producer guard (report 298 §6, patch 1) applied to
+`libGLESv2_PVR_MESA.so.1.17.4948957` at `0xba88` and deployed to the unit.
+
+## The patch
+
+    ba88  ldr  r6, [r1, #20]   ; reordered from ba8e
+    ba8a  cbz  r6, baa4        ; <- NEW: candidate handle 0 -> return without storing
+    ba8c  ldr  r5, [r0, r2]
+    ba8e  add  r2, r0
+    ba90  cbz  r5, bac6        ; empty-array case, unchanged
+    ba92  movs r3, #0
+    ba94  cmp  r3, r5          ; de-dup loop, unchanged (the old `b.n ba98` at ba92
+    ba96  beq.n baaa           ;   was redundant and its 2 bytes became the cbz)
+
+Only bytes `0xba88..0xba93` change.  `bac6` and everything after are untouched.
+
+* stock   md5 `ce00fb378c0efc99d4974333c9cc8e18` (346 364 B) — kept on the unit as
+  `/usr/lib/libGLESv2_PVR_MESA.so.1.17.4948957.stock-s92`
+* patched md5 `5727eaa776110534e9fd6df7fdb615c1` (same size)
+
+The tool that makes it is `tools/bench/gpu/gles2-srcsync-guard.py`.  It refuses
+to write unless the result disassembles, with the project toolchain's objdump, to
+the documented listing, and it models the control flow for seven input classes
+(asserting that only the zero-handle cases change).  `--undo` round-trips
+byte-identically to the stock file.
+
+## Run 1 — Kumo on `http://169.254.0.2:8000/` (host-served, usbstick link)
+
+Started at t≈0, page fetched (`GET /` 200 ×5 in the host log), four
+`WPEWebProcess` + one `WPENetworkProcess` spawned, 8 dev-129 DRM clients from the
+web process, **0 `PVR_K:(Error)`**, **0 `SGXKickSubmit` failures**, **0**
+`GetHandleStructure`/`PVRSRVLookupHandle` lines.  The `e=149` refusal that
+defined the previous four sessions **did not occur**.
+
+The panel wedged.  State at the wedge:
+
+    catacomb (main)     LinuxEventObjectWait      <- blocked, the session-91 signature
+    web process threads all poll_schedule_timeout (healthy, not blocked)
+
+## Run 2 — the same, sampled every 5 s for 55 s
+
+    t=5s  .. t=55s   gem_lines=1  clients=17  webprocs=4  pvrerr=0
+
+Clients 7 -> 17 and stayed; no errors at any sample; nothing advanced.
+
+## Run 3 — sampled harder, at the wedge
+
+This run found a DIFFERENT state from session 91:
+
+    catacomb (main)   wchan 0            <- RUNNING, not blocked
+    cpu               39 % of one core, steady
+    /proc/PID/syscall 54 (ARM ioctl) ~half the samples, "running" the other half
+    ioctl cmd         0x401c6440  = DRM_IOWR(DRM_COMMAND_BASE+0, PVRSRV_BRIDGE_PACKAGE)
+    fd                0x1b = 27 = /dev/dri/renderD129
+    return            0xb (EAGAIN)
+    epitaph draws     53 -> 53 in 6 s    <- frozen
+    grim              hung, killed at 20 s <- the compositor cannot service screencopy
+
+So on the patched library `catacomb` is not parked on a fence; it is **spinning
+in the pvrsrvkm bridge ioctl, getting EAGAIN**.  That is a different failure from
+session 91's blocked `LinuxEventObjectWait`, and it is *not* accompanied by any
+kernel-side error.
+
+## What this establishes
+
+1. **The guard works as designed.**  Across two full runs there is not one
+   handle error of any kind (149/150/151 all absent).  The defect report 298 §2/§3
+   named is fixed: a zero-handle sync info no longer reaches the kick.
+2. **The patch does not regress the desktop.**  After each reboot the desktop is
+   on the SGX540 (`GL renderer "PowerVR SGX 540"`, `catacomb`/`tabula`/`epitaph`
+   on dev 129), `catacomb` sits in `do_epoll_wait` (the healthy idle state), and
+   `PVR_K:(Error)` is 0.
+3. **The page still does not composite, and the remaining wedge is a busy
+   retry loop in the pvr bridge**, not a blocked fence.  Whether the page drew
+   before the spin could not be confirmed visually (the operator saw gray), and
+   `grim` could not capture.  This is now the next question, not the same one.
+
+## Bench after the runs (read on a clean boot)
+
+| item | value |
+|---|---|
+| lib | `libGLESv2_PVR_MESA.so.1.17.4948957` **`5727eaa7…`** (patched); stock `ce00fb37…` as `.stock-s92` |
+| GPU | `pvrsrvkm`; `card1`/`renderD129` + `card0`/`renderD128` |
+| desktop | clients `catacomb`×2, `tabula`×2, `epitaph`×2, `elogind`×1; `catacomb` in `do_epoll_wait` |
+| `PVR_K:(Error)` | **0** |
+| `BOOTCTR_FCTRY` | `0x2c` after the runs (`>= threshold 0x1e, no write`) |
+| panel | `connected`, `bl_power` 0 |
+| Kumo | not running |
+
+## Artefacts
+
+* `tools/bench/gpu/gles2-srcsync-guard.py` — the patch tool (self-verifying).
+* dmesg of run 1: the 921-line boot log; run 3: 815 lines.  The only
+  non-boot warning in either is a `wlcore` recovery warning (WLAN), unrelated.
+* No flash, no module change, no RPMB/NVRAM/MCT write.  Four `reboot -f` (two
+  to load the patch, two to clear the wedges).

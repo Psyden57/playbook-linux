@@ -323,3 +323,16 @@ alloc/free + the kick):
 | file | what it shows |
 |---|---|
 | `kumo-null-srcsync-2026-12-06.txt` | **The decisive result.** `WPEWebProcess` (pid 1818) submits a kick with **`ui32NumSrcSyncs = 1` and `ahSrcKernelSyncInfo[0] = 0`** — a **NULL** handle — and **no `ALLOC` in the whole log ever hands out `h=0`**.  `HANDLE_TO_INDEX(0) = 0xFFFFFFFF` ⇒ `e=149 INDEX_OUT_OF_RANGE`.  4 such kicks, 4 failures; every `nsrc=0` kick passed.  `catacomb` (pid 1553) kicks with real source syncs (`0x122`–`0x13a`, `nsrc` 1–2) and never fails, so the **KM's handle machinery is correct and the bug is userspace**.  The three observed errors (149/150/151) are the same defect with whatever value happened to be in that slot. |
+
+Session **92** added one capture, for the patched run (the evidence is a log
+this time, because the patched library was actually deployed):
+
+| file | what it shows |
+|---|---|
+| `kumo-srcsync-guard-run-2026-12-07.txt` | The **zero-handle guard** (report 298 §10, `tools/bench/gpu/gles2-srcsync-guard.py`) applied to `libGLESv2_PVR_MESA` at `0xba88` — `ldr r6,[r1,#20]` + `cbz r6, baa4` — stock `ce00fb37…` → patched **`5727eaa7…`**.  **Result: not one handle error of any kind** across two full Kumo runs (no 149/150/151, no `SGXKickSubmit` failure), and the desktop unregressed (SGX540, 0 `PVR_K`).  **But the page still does not composite, and the wedge changed:** `catacomb` now *spins* (`wchan` 0, ~39 % of a core) in `ioctl` on fd 27 (`/dev/dri/renderD129`), command `0x401c6440` = `DRM_IOWR(DRM_COMMAND_BASE+0, PVRSRV_BRIDGE_PACKAGE)`, returning `0xb` EAGAIN; `epitaph` freezes; `grim` hangs.  0 `PVR_K:(Error)`, 0 DSI, no `HWRecoveryResetSGX`.  Also records the two patch drafts that were rejected (deleting the loop's `cmp`/`beq`; dropping `cbz r5, bac6`) and why. |
+
+The source read itself is in report 298: the shipped `libGLESv2_PVR_MESA`
+producer, the shipped `libsrv_um` consumer, and the shipped KM source in
+`local/kernel-tree/drivers/gpu/drm/pvrsgx/1.17.4948957/eurasia_km/`.  The three
+`kumo-*-2026-12-06.txt` captures above remain the *symptom*; report 298 is the
+*cause*.
