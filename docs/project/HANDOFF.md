@@ -5,8 +5,8 @@ Numbering: the reports call the Linux-era sessions "session 1…N", i.e. absolut
 `N+6` — this handoff is for **absolute 95 = Linux-era 89**, written at the
 session-94 close.  See `docs/sessions/NUMBERING.md`.
 
-> **SESSION 94 RESULT: the desktop UI IS Cheip OS, catacomb is gone, and the
-> renderer question is measured.**
+> **SESSION 94 RESULT: the desktop UI IS Cheip OS, catacomb is gone — and the
+> removal took 215 packages with it — and the renderer question is measured.**
 >
 > **Done:** Cheip OS cross-built for armv7 musl on the host, installed and
 > running as the tinydm session from a normal boot, touch working; `catacomb`,
@@ -64,25 +64,8 @@ session-94 close.  See `docs/sessions/NUMBERING.md`.
 >
 > ---
 >
-> **What follows is the session-94 brief, kept for its reasoning.  Everything in
-> it was executed; read it as history, not as a task list.**
->
-> **What session 93 found on the Kumo line, in one paragraph** (for when it is
-> resumed, not for now): the compositor stops in `EVENT_OBJECT_WAIT` (bridge 73)
-> and its **`SGX_DOKICK` is never refused** (every kick `eError=0`), so the fence
-> is not advanced by a *succeeding* kick; the wait returns both `OK` and
-> `TIMEOUT`; and there are **three states** — healthy (IRQ 147 ~13/s), **blocked
-> fence** (`state=S`, 0 % CPU, IRQ 0/s) and **interrupt storm** (`state=R`, ~49 %
-> CPU, IRQ 13 000–26 000/s, trap-423/424 class, sustained).  The "0xb/EAGAIN"
-> was never a bridge return (trap 479).  Capture:
-> `docs/captures/kumo-wedge-eventobjectwait-2026-12-08.txt` (read its two
-> ADDENDA — they supersede the first draft).
->
-> **Guard/Mesa/libdbm state is unchanged and good:** `libGLESv2_PVR_MESA`
-> `5727eaa7…` (guard), `libdbm` `fb3b3350…` (**the deployed patched pitch fix**
-> — the `LD_PRELOAD` shim is retired on purpose; §4), `libgbm` `3b95d1b8…`,
-> module `1b561565…`, driver `pvrsrvkm`, 0 `PVR_K:(Error)`, desktop on the
-> SGX540.
+> **What follows (§0 … §0e) is the session-93/94 record, kept for its reasoning.
+> It was executed.  Read it as history, not as a task list.**
 
 ## 0. The job, and where it stands
 
@@ -93,26 +76,32 @@ with a GPU-accelerated desktop (compositor **and** clients), and a modern
 browser.  Linux, the root, the display, the peripherals, SSH, and a
 GPU-composited desktop **on the closed stack** are **done**.
 
-**Two things are open, and only the first is this session's:** the **desktop
-UI** — replace catacomb with Cheip OS (**§0e**) — and the **browser**, which is
-**parked** with the rest of the Kumo line (§0d is its record, not a task).  The
-browser is no longer a driver gap: session 89 gave the pvr DRM driver
-GEM/dumb/PRIME, session 90 made the render node export a buffer, session 91
-instrumented the remaining fault to a NULL source-sync handle, session 92 traced
-that to an unvalidated sync-info handle in the DDK userspace and patched it (the
-handle error is gone), and **session 93 named the remaining wedge but showed the
-kick is never refused** — a fence that a *succeeding* kick does not advance
-(§0d).
+**Where it stands (session 94 close).**  Linux, the root, the display, the
+peripherals, SSH and a working desktop are **done**, and the desktop is now
+**Cheip OS** (catacomb removed).  What is open is *not* a missing capability but
+quality and cleanliness: the **GPU is slower than the software renderer** for the
+renderer in use (`7a-cheip-renderer`), the port is one 67-file patch that cannot
+be offered upstream (`7a-port-clean`), a GL glyph/icon artifact is open and
+intermittent (`7a-cheip-gl`), **and the session-94 `apk del` purged 215 system
+packages on the unit** (`7a-restore` — Wi-Fi, audio and Bluetooth are down until
+that is fixed; see the banner above).  The **browser** stays **parked** with the
+whole Kumo line (§0d is its record, not a task); it is not a driver gap any more
+— session 89 gave the pvr DRM driver GEM/dumb/PRIME, session 90 made the render
+node export a buffer, session 91/92 traced and fixed the NULL source-sync handle,
+and session 93 named the remaining fence wedge but showed the kick is never
+refused (§0d).
 
 ## 0a. Where the graphics work has got to — the closed stack is LIVE, patched, and renders
 
 * **Measured state at the session-90 close; unchanged at the session-91,
-  session-92 and session-93 closes except where §0d differs:** `56000000.gpu` bound to
+  session-92 and session-93 closes except where §0d differs, and with ONE further
+  change at the session-94 close: the kernel module is now the VENDOR-STOCK
+  `56eac1ba…`, not the GEM build `1b561565…` (§1).**  `56000000.gpu` bound to
   `/sys/bus/platform/devices/56000000.gpu/driver` → `pvrsrvkm`; `card1`
-  `DRIVER=pvrsrvkm`; module `pvrsrvkm_omap4_sgx540_120` md5
-  **`1b56156591cf0d10a54b4cced306b94c`** (the **patched** GEM build, 349 288 B)
-  plus `drm_dma_helper`; `PVR_K: UM DDK-(4948957) and KM DDK-(4948957) match.
-  [ OK ]`; desktop on the SGX540; 0 `PVR_K:(Error)`, 0 DSI errors.  **GEM
+  `DRIVER=pvrsrvkm`; module `pvrsrvkm_omap4_sgx540_120`, **GEM build
+  `1b56156591cf0d10a54b4cced306b94c`** (349 288 B, kept on the unit as
+  `…ko.keep-s94-gem`) plus `drm_dma_helper`; `PVR_K: UM DDK-(4948957) and KM
+  DDK-(4948957) match.  [ OK ]`; 0 `PVR_K:(Error)`, 0 DSI errors.  **GEM
   8 objects / 14 725 120 B, largest 2 457 600 B (1.00× a frame) is a session-90
   reading and was NOT re-read in session 91** — `dri/1/gem` does not exist on
   this build (`ls /sys/kernel/debug/dri/1/` = `clients`, `gem_names`, `name`),
@@ -217,10 +206,12 @@ not drift into this; it is a decision.**
 
 ## 0d. THE PARKED KUMO LINE — the wedge is named: `EVENT_OBJECT_WAIT` (id 73), with the kick NEVER refused
 
-**PARKED — this is the record, not session 94's task** (§0e is).  The buffer
+**PARKED — this is the record, not a task** (§0e is the session-94 history).  The buffer
 gate is passed, the source-sync guard is installed, and the remaining wedge is
 named.  Do not redo the Mesa/libdbm work, the unpark, or the guard patch.
-Verify in four commands:
+Verify in four commands — **and note the module line: a session-95 reader will
+see `56eac1ba…` (vendor stock), NOT the `1b561565…` below, because session 94
+swapped it for the glyph test; restore `…ko.keep-s94-gem` before any Kumo work**:
 
 ```sh
 readlink /sys/bus/platform/devices/56000000.gpu/driver   # .../drivers/pvrsrvkm
@@ -333,6 +324,7 @@ ssh command can die with the session and **silently not reboot**.  Use
 
 **Operator direction, session 93.**  Full brief: **report 299**
 (`docs/reports/299-cheip-os-ui-route-2026-12-08.md`).  Do not re-derive it.
+**Everything below in §0e is what was then executed in session 94 — history.**
 
 **What it is.**  [`cheipstudio-cmyk/cheip-os`](https://github.com/cheipstudio-cmyk/cheip-os),
 GPL-3.0-later: a **Rust + Slint 1.19** shell on **mainline Linux +
@@ -499,11 +491,18 @@ build to run** (two modprobe.d files, §0a; the kernel patch is already built an
 installed, `kernel/vendor/README.md`).  This recipe matters only if the open
 stack is resumed, or if the next region-0 image has to change — e.g. to drop both
 the cmdline `modprobe.blacklist=` and `powervr-open.conf` from a shipped rootfs
-instead of patching them on the unit.  For a closed-stack kernel rebuild the tree
+instead of patching them on the unit).  For a closed-stack kernel rebuild the tree
 is `local/kernel-tree` (`CONFIG_SGX=y`, `CONFIG_PVRSGX_1_17_4948957=y`), the
 driver comes from the vendored archive plus
 `kernel/vendor/patches/0001-pvrsgx-gem-dumb-prime.patch`, and the loop is
 DEVELOPMENT.md §3, which builds region 0 and flashes block `0x825`.
+
+**Do not be confused by `/proc/config.gz` on the unit: it says `# CONFIG_SGX is
+not set`, while `local/kernel-tree/.config` says `CONFIG_SGX=y`.**  Both are
+correct and it does not matter for loading: the running *kernel image* was built
+before the module existed, and `CONFIG_SGX` is only the in-tree Makefile switch
+that builds `pvrsrvkm_*.ko` — not a built-in core the module links against
+(trap 461).  The module is built out of that tree with `M=` and loads anyway.
 
 ```bash
 # ALL paths below are relative to the CLONE (local/work/powervr_sgx), which is
@@ -563,7 +562,7 @@ material was archived in session 88; `local/` and `local/work/` are gitignored.
   **This is where traps 416+ and §107–139 now live**; the stubs in the tracked
   docs point here.
 * **For the closed route:** `kernel/vendor/pvrsgx-1.17.4948957-101c687a.tar.xz`,
-  `kernel/vendor/patches/0001-pvrsgx-gem-dumb-prime.patch` (this session's GEM
+  `kernel/vendor/patches/0001-pvrsgx-gem-dumb-prime.patch` (the session-89 GEM
   work) and `kernel/vendor/README.md` (source, licence, sha256, the copy step,
   the build recipe and the `depmod` step) — the closed DDK is vendored and
   `local/kernel-tree` is the tree that builds it.
@@ -676,6 +675,14 @@ identically-armed boots differ; and **the bridge ioctl cannot return `0xb` or
 EAGAIN** — the "busy retry with EAGAIN" in the session-92 record is withdrawn
 (trap 479).
 
+**Settled in session 94 — do not re-derive (session note):** Cheip OS is the
+session and runs at 30 fps on the **software** renderer; the GL path is 3 fps
+because the closed DDK charges ~0.16 ms per draw call while fill rate is fine
+(`tools/bench/gpu/pvr-gles-bench.c`, reproduced at the wrap-up); the driver's own
+GL texture paths — upload, atlas sub-rectangles, filtered sampling — measure
+**faithful**; and `sgx-ddk-um` ships **no patches**, so DDK `.so` A/Bs are valid.
+**Not settled:** the GL glyph/icon artifact (intermittent — trap 485).
+
 **Everything below is PARKED with the line** — it is a ledger for when Kumo is
 resumed, not work in play.  The one item that also touches the new UI route is
 named as such.
@@ -715,6 +722,12 @@ named as such.
   question** (report 266), **PID-1 affinity** (report 266), **the heavy-redraw
   measurement** — all still open and unchanged; they are ROADMAP 7a's non-GPU
   items.
+* **The 215-package purge is DEFERRED, not dismissed** — the operator chose to
+  document rather than restore at the session-94 close.  It is bounded and
+  recoverable: the exact versions are in `local/work/nura/work/cache_apk_armv7/`,
+  the recipe is trap 483, and ROADMAP `7a-restore` carries the close test.
+  *Settle with:* `nmcli dev wifi list` returning networks and `wlan0` at
+  `state UP`.
 
 
 ## 6. Paste-ready kickoff prompt
@@ -797,9 +810,9 @@ Read it before anything else; it sets the order.
   separates damage tracking from AA.
 
 READ FIRST: docs/project/SAFETY.md, STATE.md, HANDOFF.md (this file), then
-docs/sessions/session-95.md (the brief), ROADMAP.md 7a-cheip-renderer and
-7a-cheip-gl, KNOWN-ISSUES.md §2 traps 473/481/485/485a, DECISIONS.md §146,
-docs/sessions/session-94.md.
+docs/sessions/session-95.md (the brief), ROADMAP.md 7a-RESTORE first and then
+7a-cheip-renderer / 7a-cheip-gl / 7a-port-clean, KNOWN-ISSUES.md §2 traps
+473/481/483/485/485a, DECISIONS.md §146/§147, docs/sessions/session-94.md.
 
 THE PARKED KUMO/WebKit LINE — NOT this session.  Sessions 88-93; HANDOFF §0d is
 the record.  Its next step, if ever resumed: a pid-gated PVR_DPF in SGXDoKickBW
@@ -815,12 +828,15 @@ catacomb/tabula/epitaph uninstalled (APKs in /root/retired-s94/);
 libGLESv2_PVR_MESA 5727eaa7... (guard), libdbm fb3b3350..., libgbm 3b95d1b8...,
 0 PVR_K:(Error).  THE KERNEL MODULE IS VENDOR-STOCK 56eac1ba... (swapped in for
 the glyph test): restore ...ko.keep-s94-gem (1b561565...) before any Kumo work.
-region 0 0x02C1DDC2, region 1 20a5edd3..., hd3 5d3eac8f at 0x4915 — NOT re-read
-in session 94 (no flash); read them before relying on them.  usb0
-169.254.0.1/16 UP, dropbear; wlan0 DOWN at the close (DHCP, read it).  Panel
-connected, bl_power 0, battery Full 4.126 V.  BOOTCTR_FCTRY was 0x27 at the
-session-94 start and several reboots were spent through it; read it, do not
-inherit a value.
+region 0 0x02C1DDC2 verified from the image FILE at the wrap-up (its trailer CRC
+recomputes); region 1 20a5edd3... and the hd3 image 5d3eac8f... were NOT re-read
+in session 94 (no flash) -- the hd3 FILESYSTEM was verified (ext4 magic 53ef at
+raw 0x49000000+1024, UUID aed244ce-021b-4bd8-9031-05c4a56dd213).  usb0
+169.254.0.1/16 UP, dropbear; wlan0 DOWN and UNFIXABLE until the purge is
+restored (no NetworkManager, no system D-Bus -- see the top of this prompt).
+Panel connected, bl_power 0, battery Full 4.135 V.  BOOTCTR_FCTRY is UNREAD at
+the close (dmesg had wrapped at 2:39 uptime); it was 0x27 at the session start.
+Read it fresh, never inherit a value.
 
 BENCH: usb0 169.254.0.1/16 (PB_LINK=usb tools/pbssh.sh; if it times out check the
 cable, the host VPN (341) and ufw (342) first).  nproc 2; panel bl_power 0.
