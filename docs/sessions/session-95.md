@@ -34,9 +34,39 @@ Two things are therefore in scope that were not in session 94:
 per-device layout `devices/<codename>/kernel/*.patch`, `device.json`, and the
 bring-up order display → touch → USB → battery → Wi-Fi → **GPU** → …).
 
+## Step 0a — RESTORE THE SYSTEM STACK FIRST (found at the session-94 close)
+
+**This comes before everything else in this document.**  The catacomb removal in
+session 94 ran `apk del postmarketos-ui-catacomb …` and **purged 215 packages**,
+because that UI package was the dependency hub for the whole Nura system stack.
+Gone: `networkmanager` (+ wifi/cli/tui/wwan), `wpa_supplicant`, **`dbus`**,
+`polkit`, `elogind`, `pipewire` (×6), `pulseaudio` (×6), `alsa-utils`/`-ucm-conf`,
+`bluez`, `plymouth`, and basics such as `dmesg`, `lsblk`, `findmnt`, `flock`,
+`hexdump`, `ifupdown-ng-*`.  On the unit that means **no Wi-Fi** (Cheip's Wi-Fi
+page drives `nmcli`, which does not exist, and there is no system D-Bus), **no
+audio**, no Bluetooth, no boot splash, and **no DNS** — so it cannot repair
+itself online.  Display, touch, the session and `usb0`/ssh are unaffected.
+
+**Why it is first:** a Wi-Fi-less unit cannot fetch a build dependency, and a
+half-system cannot be offered as a clean port.  Everything below assumes a
+working system.
+
+**How.**  Offline, from the host cache `local/work/nura/work/cache_apk_armv7/`
+(every purged version is there; the unit's own list is `/var/log/apk.log`,
+`grep Purging`, 224 lines).  Push and `apk add --allow-untrusted` in closures —
+**dbus + dbus-openrc first**, then `networkmanager` +
+`networkmanager-wifi`/`-openrc`, `wpa_supplicant` + `wpa_supplicant-openrc`
+(**not `iw`** — never installed, not purged) — then `rc-update add dbus default`, `rc-update add NetworkManager default`,
+start them, and confirm with `nmcli dev wifi list`.  Restore audio/Bluetooth/
+plymouth the same way afterwards if wanted.  **Full recipe: trap 483.**
+
+**Verify before moving on:** `nmcli -t -f RUNNING,STATE general`, a non-empty
+`nmcli dev wifi list`, and `wlan0` reaching `state UP`.
+
 ## Step 0 — decide the renderer question with one measurement, not a build
 
-**Do this before anything else; it decides whether the rest is worth it.**
+**Do this after step 0a, and before any build; it decides whether the rest of
+the GPU work is worth it.**
 
 The claim to test: a **batching** GL renderer fixes the 3 fps.  Before building
 `device-skia` (heavy: skia-safe, clang, libstdc++ for armv7), prove the premise —
@@ -130,3 +160,4 @@ Cheip OS is the session (software renderer, 30 fps), catacomb removed, the Mesa
 and libdbm patches live, GLES guard deployed, 0 `PVR_K:(Error)`.  Full table in
 `STATE.md`.  **The unit is on the vendor-stock `pvrsrvkm`** at the close —
 restore `…ko.keep-s94-gem` (`1b561565…`) before any Kumo work.
+**And 215 packages are missing — see step 0a.**

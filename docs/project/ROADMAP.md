@@ -5,8 +5,9 @@ Open work only; closed and parked item history is archived in
 item states the evidence that would close it.  Completed *steps* are kept inline
 only where an open item's sequence needs them (item 7a), marked "Done (session N)".
 
-**Current focus: GPU rendering from the bottom up, and a clean, upstreamable
-port (session 95).**  Brief: `docs/sessions/session-95.md`.  The desktop UI is
+**Current focus: restore the system stack (session 94's `apk del` purged 215
+packages — `7a-restore`), then GPU rendering from the bottom up, and a clean,
+upstreamable port (session 95).**  Brief: `docs/sessions/session-95.md`.  The desktop UI is
 **done** — Cheip OS is the session and catacomb is gone (§146).  What is open is
 (a) **speed on the GPU**, which is currently slower than the CPU for the renderer
 in use (`7a-cheip-renderer`), (b) **cleaning the 67-file kernel patch** into
@@ -236,6 +237,21 @@ command, the three states, the A/B),
   over: the TILER pressure is gone and the renderer is real hardware.  The
   `epitaph` draw counters (`render=`/`swap=`) are already in the tinydm log and
   are the cheap instrument.  Also the cosmetic-glitch item (trap 350).
+
+* **(7a-restore) RESTORE THE PURGED SYSTEM STACK — do this first** — the
+  session-94 catacomb removal (`apk del postmarketos-ui-catacomb …`) **purged 215
+  packages**, because that UI package was the dependency hub for the whole Nura
+  stack: `networkmanager` (+ wifi/cli/tui/wwan), `wpa_supplicant`, **`dbus`**,
+  `polkit`, `elogind`, `pipewire`, `pulseaudio`, `alsa-utils`, `bluez`,
+  `plymouth`, and basics like `dmesg`/`lsblk`/`findmnt`.  On the unit that is
+  **no Wi-Fi** (Cheip's page drives `nmcli`, absent; no system D-Bus), no audio,
+  no Bluetooth, and **no DNS**, so it cannot fetch anything to repair itself.
+  **Closes when** `nmcli -t -f RUNNING,STATE general` answers, `nmcli dev wifi
+  list` returns networks, `wlan0` is `state UP`, and (if wanted) audio and
+  Bluetooth work.  **Recipe:** trap 483 — offline from the host cache
+  `local/work/nura/work/cache_apk_armv7/` (all verified present), closures in
+  order (dbus first, then NetworkManager/wpa_supplicant — **not `iw`**, which was
+  never installed), then the OpenRC runlevels.
 
 * **(7a-cheip) DONE (session 94) — the desktop UI is Cheip OS and catacomb is
   removed.**  Full history, settings and traps in

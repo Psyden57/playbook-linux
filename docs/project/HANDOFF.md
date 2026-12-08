@@ -31,6 +31,20 @@ session-94 close.  See `docs/sessions/NUMBERING.md`.
 > purpose before rebuilding anything from scratch** (step 1) — the knowledge of
 > which hunks are essential lives in the tree as it is now.
 >
+> **THE UNIT IS MISSING MOST OF ITS SYSTEM STACK — read this before planning any
+> bench work.**  `apk del postmarketos-ui-catacomb` (the session-94 catacomb
+> removal) **purged 215 packages**: `networkmanager` (+ wifi/cli/tui/wwan),
+> `wpa_supplicant`, **`dbus`**, `polkit`, `elogind`, `pipewire`, `pulseaudio`,
+> `alsa-utils`, `bluez`, `plymouth`, and basics like `dmesg`/`lsblk`/`findmnt`.
+> Consequences on the unit **right now**: **no Wi-Fi** (Cheip's page scans through
+> `nmcli`, which does not exist; nothing listens on the system D-Bus), **no
+> audio**, no Bluetooth, no boot splash, and **no DNS**, so `apk` cannot reach a
+> mirror to fix it.  The session, display, touch and `usb0`/ssh are fine.
+> **Foreground task for session 95: restore it offline** from the host cache
+> `local/work/nura/work/cache_apk_armv7/` — recipe and the full reasoning in
+> **trap 483**.  Do this *before* any GPU work, because a Wi-Fi-less unit cannot
+> fetch a build dependency and a half-system cannot be called a clean port.
+>
 > **One defect is still open and is INTERMITTENT:** the GL renderer damages
 > small glyphs and icons (the lock icon).  Seen at `SLINT_SCALE_FACTOR` 1.0, 1.5
 > and 2.0 on different runs; the driver and every one of our patches were
@@ -713,6 +727,23 @@ Workspace: this repository — a git checkout.  Map: docs/README.md.
 THE JOB THIS SESSION: GET THE DESKTOP RENDERING ON THE GPU, SMOOTHLY — AND MAKE
 THE PORT CLEAN ENOUGH TO UPSTREAM.  Full brief: docs/sessions/session-95.md.
 Read it before anything else; it sets the order.
+
+  FIRST, AND BEFORE ANY OTHER BENCH WORK — RESTORE THE SYSTEM STACK.
+  Session 94's catacomb removal (apk del postmarketos-ui-catacomb ...) PURGED
+  215 PACKAGES: networkmanager (+wifi/cli/tui/wwan), wpa_supplicant, dbus,
+  polkit, elogind, pipewire, pulseaudio, alsa-utils, bluez, plymouth, and basics
+  like dmesg/lsblk/findmnt.  On the unit that is NO WI-FI (Cheip's page drives
+  nmcli, which does not exist, and nothing listens on the system D-Bus), no
+  audio, no Bluetooth, no boot splash, and NO DNS — so it cannot repair itself
+  online.  Session, display, touch and usb0/ssh are fine.  Restore it OFFLINE
+  from local/work/nura/work/cache_apk_armv7/ (every purged version is there), in
+  closures: dbus + dbus-openrc first, then networkmanager +
+  networkmanager-wifi/-openrc, wpa_supplicant + wpa_supplicant-openrc (NOT iw --
+  never installed, not purged); then
+  rc-update add dbus default, rc-update add NetworkManager default, start them,
+  and confirm with nmcli dev wifi list.  Full recipe: KNOWN-ISSUES trap 483.
+  Verify: nmcli -t -f RUNNING,STATE general answers, nmcli dev wifi list is
+  non-empty, wlan0 is state UP.
 
   WHERE IT STANDS.  Cheip OS is the desktop session (tinydm, no compositor,
   direct DRM/KMS), and it runs on the SOFTWARE renderer at 30 fps.  The GPU path

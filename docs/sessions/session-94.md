@@ -256,15 +256,35 @@ overturned by another run (trap 485).
 
 ### The other failures, and what each cost
 
-* **Removing the UI meta-package removes the session manager.**  `apk del
-  postmarketos-ui-catacomb` also removed **`tinydm`**, which it depends on, and
-  the unit then booted with **no session at all**.  Reinstalled from the host's
-  pmbootstrap APK cache (`local/work/nura/work/cache_apk_armv7/`: `tinydm`,
-  `tinydm-openrc`, `setpriv`, `libcap-ng`, `autologin`) because the unit had no
-  DNS.  Trap 483.
-* **The reinstall reset `/etc/conf.d/tinydm`**, so `AUTOLOGIN_UID` went back to
-  the commented default 1000 and `tinydm` refused to start ("unable to find user
-  with uid 1000"; `playbook` is 10000).  Set `AUTOLOGIN_UID=10000`.
+* **`apk del` on the UI meta-package PURGED 215 PACKAGES — the session's worst
+  mistake.**  The operator asked to remove catacomb for cleanliness; I ran
+  `apk del postmarketos-ui-catacomb postmarketos-ui-catacomb-openrc catacomb
+  epitaph tabula` and `apk` removed **215 packages**, because the UI package was
+  the dependency hub for the whole Nura system stack: `networkmanager` (+
+  `-wifi`/`-cli`/`-tui`/`-wwan`), `wpa_supplicant`, **`dbus`** (so no system bus),
+  `polkit`, `elogind`, `pipewire`, `pulseaudio`, `alsa-utils`/`-ucm-conf`,
+  `bluez`, `plymouth`, and even `dmesg`/`lsblk`/`findmnt`/`flock`/`hexdump`.
+  **What I did see:** `apk del` printed `1 error; … 333 packages`, and `tinydm`
+  refused to start — I fixed `tinydm` and treated the rest as fine.  **What I
+  did not do:** read the purge list `apk` had just printed, or check
+  `/var/log/apk.log`, where all 224 lines were.
+  **The symptom surfaced an hour later, from the operator**: Wi-Fi in Settings
+  says "scanning" forever and finds nothing, because Cheip drives Wi-Fi through
+  `nmcli` (`shell/src/system.rs`) and `nmcli`, the NetworkManager daemon and
+  `/run/dbus/system_bus_socket` no longer exist.  Audio, Bluetooth and the boot
+  splash are gone the same way, and the unit lost DNS (its resolver was
+  NetworkManager's), so it cannot repair itself online.
+  **Recovery is known and NOT done** (operator: "don't touch it — document and
+  defer"): the exact versions of all 215 packages are in the host cache
+  `local/work/nura/work/cache_apk_armv7/`, and trap 483 has the offline restore
+  recipe.  **The removal itself was right; the unexamined dependency closure was
+  the error,** and the durable lesson is trap 483: read the list `apk` prints.
+* **Removing the UI meta-package also removed the SESSION MANAGER** (`tinydm`),
+  so the unit booted with no session at all; it was reinstalled from the host's
+  pmbootstrap APK cache, and **the reinstall reset `/etc/conf.d/tinydm`**, putting
+  `AUTOLOGIN_UID` back to the commented default 1000 (`playbook` is 10000), so
+  `tinydm` refused to start ("unable to find user with uid 1000").  Set
+  `AUTOLOGIN_UID=10000`.
 * **`/dev/tty0` is 0620 root:tty — write-only for the group — and the console
   helper opens it `O_RDWR`.**  So the shell could not set `KD_GRAPHICS` and
   warned "Could not open /dev/tty0".  Fixed with a udev rule

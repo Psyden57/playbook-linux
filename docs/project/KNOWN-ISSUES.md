@@ -5359,21 +5359,45 @@ report 121 §3/§11/§12.
            path is measured faithful (`tools/bench/gpu/pvr-gles-{upload,atlas,filter}.c`).
            The visible defect is **open and intermittent** — trap 485.  (Session 94.)
 
-483. **Removing a UI meta-package can remove the SESSION MANAGER, and
-           reinstalling it resets its config file.**  `apk del
-           postmarketos-ui-catacomb` also removed **`tinydm`**, because that UI
-           package depends on it; the unit then booted with **no session at all**
-           (`ps` showed no `tinydm`, no shell).  Reinstalling `tinydm` from the
-           pmbootstrap APK cache then **reset `/etc/conf.d/tinydm`**, putting
-           `AUTOLOGIN_UID` back to the commented default **1000** while `playbook`
-           is **10000**, so `tinydm` refused to start ("unable to find user with
-           uid 1000").  Two rules: **read the reverse dependencies before
-           removing a package**, and **re-check a package's `/etc/conf.d` (and
-           any other edited config it owns) after reinstalling it**.  Recover
-           offline with the host's cache at
-           `local/work/nura/work/cache_apk_armv7/` (`tinydm`, `tinydm-openrc`,
-           `setpriv`, `libcap-ng`, `autologin`) when the unit has no DNS.
-           (Session 94.)
+483. **Removing a UI meta-package can purge most of the system: `apk del` on
+           `postmarketos-ui-catacomb` removed 215 packages, not the 5 named.**
+           The UI package was the dependency hub for the whole Nura system stack.
+           **Gone:** `networkmanager` (+ `-wifi`/`-cli`/`-tui`/`-wwan`/`-openrc`),
+           `wpa_supplicant`, **`dbus`** (so no system bus at all), `polkit`,
+           `elogind` (+ `-common`/`-openrc`), `pipewire` (×6), `pulseaudio` (×6),
+           `alsa-utils`/`alsa-ucm-conf`, `bluez`, `plymouth` (×3), plus things as
+           basic as `dmesg`, `lsblk`, `findmnt`, `flock`, `hexdump`, `ifupdown-ng-*`
+           and `postmarketos-base-ui-*`.  Full list: the unit's `/var/log/apk.log`
+           (`grep Purging`), 224 lines; every package's exact version is in the
+           host cache `local/work/nura/work/cache_apk_armv7/`.
+           **The visible symptom is silent:** Cheip's Wi-Fi page says "scanning" and
+           never finds a network, because it drives Wi-Fi entirely through `nmcli`
+           (`shell/src/system.rs`) and `nmcli`, the NetworkManager daemon and
+           `/run/dbus/system_bus_socket` no longer exist.  Audio, Bluetooth and the
+           boot splash are gone the same way.
+           **Why it was missed:** `apk del` printed `1 error; … 333 packages` and
+           that was read as harmless, and `tinydm` was the only casualty checked
+           (it broke loudly by refusing to start).  `apk` names every package it
+           removes as it removes it — **read that list, do not skim it.**
+           **Recovery (NOT yet performed — the operator chose to defer, session 94
+           close):** the unit had no DNS (its resolver is NetworkManager's), so
+           restore offline from the host cache: push the needed `*.apk` files from
+           `local/work/nura/work/cache_apk_armv7/` and
+           `apk add --allow-untrusted /path/*.apk` — one closure at a time
+           (`dbus` + `dbus-openrc` first, then `networkmanager` +
+           `networkmanager-wifi`/`-openrc` + `wpa_supplicant` +
+           `wpa_supplicant-openrc`), then `rc-update add dbus default`,
+           `rc-update add NetworkManager default`, start them, and check
+           `nmcli dev wifi list`.  **All of those are in the host cache**
+           (verified session 94: `dbus-1.16.2-r4`, `networkmanager-1.58.1-r1` and
+           its `-wifi`/`-openrc`, `wpa_supplicant-2.11-r4`).  **`iw` is NOT
+           needed** — it was never installed and was not purged; `nmcli` talks to
+           the daemon.  Installing the `postmarketos-base-ui-*` metapackages
+           instead drags in the rest of the 215.
+           **Do not** assume `apk` can reach a mirror to fix it.
+           (Session 94; the mistake was made by the session, at the operator's
+           direction to remove catacomb — the removal itself was right, the
+           unexamined dependency closure was the error.)
 
 484. **A probe that reports 100 % wrong, uniformly, is usually the probe — not
            the device.**  A first run of the GL texture-atlas probe reported all
