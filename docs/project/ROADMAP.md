@@ -398,7 +398,8 @@ command, the three states, the A/B),
   | `0009-wdt2-pet-timer` | 1 | 92 | 0 | extracted from `0900`: a real WDT2 requirement |
   | `0900-debug` | 21 | 869 | 6 | pb_event/DEBUG_LL checkpoints — **never ship**; its functional parts now live in 0007–0009 |
 
-  Measured totals (`git apply --numstat` vs pristine 7.3.3): **70 files,
+  Measured totals (`git apply --numstat` against the pristine tarball — trap 491):
+  **70 files,
   +7491/−85** — the original was 67 files, +7546/−84.  The production series
   alone (0001–0009) is **49 files, +6622/−79**.
 
@@ -414,9 +415,13 @@ command, the three states, the A/B),
   draft said three), and neither `rim,` nor `blackberry,` was a registered vendor
   prefix — hence `0006`.
 
-  **The brief's key requirement is met:** the production series (0001–0005)
-  applies to a pristine 7.3.3 tree **with no `0900`**, the result contains no
-  `pb_event` reference, and `0900` still layers on top for a debug build.  That
+  **The build-side requirement is met** (the *boot* requirement is not — see
+  `7a-port-boot`): all ten patches apply **in order** to a genuinely pristine
+  7.3.3 tree with **0 rejects**, and `0900` also applies alone.  **Use
+  `local/pristine/linux-7.3.3.tar.xz`, not the `local/pristine/linux-7.3.3/`
+  directory** — that directory is a *patched* tree, so checks against it are
+  meaningless (trap 491); session 95 made that mistake and it hid a real
+  `0900`-on-top-of-`0009` collision (trap 492, fixed in `601bcda`).  That
   took real work — `0005` originally carried 30 lines of `pb_event()` tracing
   that only `0900` defines, so the production series **did not build** without
   the debug patch.  Those lines were tracing, not behaviour, and were removed

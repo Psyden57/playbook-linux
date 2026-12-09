@@ -206,6 +206,19 @@ not to be attempted without a deterministic reproducer.
 * **“Early printk to UART1 hangs the boot.”**  A plausible theory with a real
   mechanism (UART1 is absent from the board DTS), but **not the cause**: a
   `DEBUG_LL=n` build fails too, and differently.
+* **“Applies to pristine 7.3.3 — verified.”**  Said repeatedly, in commits and in
+  the docs.  **Current:** the reference tree used was
+  `local/pristine/linux-7.3.3/`, which is **not pristine** — it is a patched
+  working tree (`grep -c PlayBook …/irq-gic.c` = 4) and it is gitignored, so
+  `git status` there reports the enclosing repo.  Every applicability check in
+  this session was therefore invalid, and the one that mattered — does `0900`
+  still apply on top of `0009`? — was answered wrongly (it did not).  Both were
+  re-tested against `local/pristine/linux-7.3.3.tar.xz` and now hold: **all ten
+  patches apply in order with 0 rejects**, and `0900` applies alone.
+  [traps 491/492]
+* **“`0900` is now trace-only and stacks on `0009`.”**  Only after a second fix:
+  it still carried the whole WDT2 block and two redundant includes, so the two
+  patches collided.  Fixed in `601bcda`; verified in both orders.
 
 ## Unknown / open questions
 

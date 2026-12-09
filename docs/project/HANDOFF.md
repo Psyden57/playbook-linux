@@ -47,7 +47,7 @@ a reproducer), then the from-scratch rebuild.
 
 | item | value |
 |---|---|
-| OS | **Linux `7.3.3 #2 SMP Tue Dec 8 21:08:38`** `armv7l` — built from the split series + `0900` |
+| OS | **Linux `7.3.3 #2 SMP Tue Dec 8 21:08:38`** `armv7l` — built from the split series + `0900` **as it was before the functional hunks were extracted**.  The same *code* is now `0001–0009` + the stripped `0900`; only the patch split changed, so a rebuild today gives the same behaviour, not the same bytes.  Do not try to reproduce this image byte-for-byte from the current patches — use the saved binary. |
 | region 0 | **`0xD68C2EF8`** — measured from media: `LoadEnd` at `+0x08` → `0x9F7814` bytes from raw `0x8100000`; `end-8` magic `0xD7C82D1F`; CRC recomputes.  sha256 `ec4dc7a2…` |
 | region 1 | **`20a5edd3a791…`** — measured, 64 MiB at raw `0x29000000`.  Unchanged |
 | hd3 | ext4 magic **`53 ef`** at raw `0x49000000 + 1024 + 0x38`; root `/dev/loop0` ext4, `LABEL="pmOS_root"`, UUID `aed244ce-021b-4bd8-9031-05c4a56dd213` |
@@ -97,11 +97,14 @@ batched numbers were lower bounds.  Re-measured with a readback barrier: femtovg
 
 ### The split
 
-`devices/blackberry-playbook/kernel/` is canonical — nine patches plus four DT
-bindings that validate clean — with `kernel/patches/7.3.3-series/` as **symlinks**
-to it and the monolith archived at `kernel/archive/monolith/`.  The folder passes
-Cheip's `tools/device_check.py`.  **Do not regenerate `0005` from the original
-patch**: that reintroduces the `pb_event` dependency (trap 483-adjacent, §149).
+`devices/blackberry-playbook/kernel/` is canonical — **ten patches** (`0001`–`0009`
+plus `0900`) and four DT bindings that validate clean — with
+`kernel/patches/7.3.3-series/` as **symlinks** to it and the monolith archived at
+`kernel/archive/monolith/`.  The folder passes Cheip's `tools/device_check.py`.
+**All ten apply in order to pristine 7.3.3 with 0 rejects**, and `0900` also
+applies alone (verified against `local/pristine/linux-7.3.3.tar.xz` — see the
+warning in §4).  **Do not regenerate `0005` from the original patch**: that
+reintroduces the `pb_event` dependency (`DECISIONS §149`).
 
 ## 3. THE NEXT EXPERIMENT — read a failed boot's ring (one flash, no guessing)
 
@@ -116,7 +119,8 @@ Session 95 **verified** this: a dump of `0x90000000` returned 32 768 bytes with
   on the unit during session 95).
 * The candidate image: `/tmp/img9/kernel.img`, crc **`0x69E1949D`**, i.e.
   `0001–0009` with **no `0900`**.  If `/tmp` is gone, rebuild it: apply `0001`–`0009`
-  to `local/pristine/linux-7.3.3`, extract
+  to **a tree extracted from `local/pristine/linux-7.3.3.tar.xz`** (the
+  `local/pristine/linux-7.3.3/` directory is lazily patched — trap 491), extract
   `kernel/vendor/pvrsgx-1.17.4948957-101c687a.tar.xz` into
   `drivers/gpu/drm/` and apply
   `kernel/vendor/patches/0001-pvrsgx-gem-dumb-prime.patch`, configure from
@@ -150,10 +154,16 @@ Session 95 **verified** this: a dump of `0x90000000` returned 32 768 bytes with
 4. The failed boot's last `pb_event` code names the hunk.  Look it up in `0900`.
 
 **What each result means.**
-* **Last code in the WDT2/GIC block** (`0xb0xx`, `pb_wdt_*`, `pb_state_init`, or
-  the `pb_gic_census`/`pb_secure_prep` calls) → it is the *ordering* relative to
-  `gic_of_init` that matters.  Fix it by moving `pb_state_init` and the early
-  `pb_wdt_probe()` kick into `0009`, not by adding a patch.
+* **Last code in the GIC block** — after the WDT hunks were extracted, what
+  remains there is `pb_state_init` (`pb_event_init` + the CM1/CM2/MPU_PRM/
+  SYNC32K/WDT2 `ioremap`s), `pb_state_tick`, `pb_gic_census`, `pb_secure_prep`
+  and `pb_smc_tick`.  If the last code is one of those, the missing piece is an
+  **ordering** dependency at `gic_of_init` time, not a driver: the likely fix is
+  to move the `pb_state_init` mapping/kick into `0009` so it happens at the same
+  point without the trace patch.  (`pb_wdt_*` are `0009`'s now, not `0900`'s.)
+* **Last code is `0x8000`/`0x8100`/`0x8200`** (initcall level markers) → the
+  failure is *after* the GIC probe and the answer is in initcall order, not the
+  watchdog; look at what probes immediately after.
 * **Last code somewhere unexpected** (mm, initcall, mmc) → that hunk is
   functional; extract it into its own production patch exactly as
   `0007`/`0008`/`0009` were done, and re-test.
@@ -166,7 +176,7 @@ Session 95 **verified** this: a dump of `0x90000000` returned 32 768 bytes with
 ## 4. Useful local extracts
 
 * **The split's home:** `devices/blackberry-playbook/` — README (totals, the
-  `pb_event` story, "THE DISQUALIFIER"), `device.json`, nine patches,
+  `pb_event` story, "THE DISQUALIFIER"), `device.json`, ten patches,
   `kernel/bindings/` (four validated YAML bindings).
 * **The deep boot record:** `docs/sessions/session-95-boot-investigation.md` —
   what was ruled out and how, plus the ring-readback procedure.
@@ -177,8 +187,15 @@ Session 95 **verified** this: a dump of `0x90000000` returned 32 768 bytes with
   run as root with `MESA_LOADER_DRIVER_OVERRIDE=pvr`.
 * **The restore:** trap 483; `tools/bench/push-apk95.sh`; the host cache
   `local/work/nura/work/cache_apk_armv7/` (945 files, 817 MB).
-* **The pristine tree:** `local/pristine/linux-7.3.3` — **no `.git`**, so
-  `git apply` resolves paths from the caller's cwd.
+* **The pristine tree — read this before any "applies to pristine" test.**
+  `local/pristine/linux-7.3.3/` is **NOT pristine**: it is a patched working tree
+  (it has `PlayBook` markers in `drivers/irqchip/irq-gic.c`), and it is
+  gitignored, so `git status` there proves nothing.  Session 95 ran a whole set of
+  "applies to pristine" checks against it and they were meaningless.  **Extract
+  the real thing** from `local/pristine/linux-7.3.3.tar.xz` (162 MB) —
+  `grep -c PlayBook <tree>/drivers/irqchip/irq-gic.c` must be **0** before you
+  trust a result.  It needs ~2 GB, and `/tmp` is a 7.8 GB tmpfs that fills after
+  two such trees: extract one at a time and delete it.
 * **Parked Kumo line:** `docs/parked/KUMO-LINE.md`.  Never close or kill Kumo
   (trap 472); do not re-test the WPE permutations or `WPE_DRM_DEVICE=/dev/dri/card1`.
 
@@ -206,7 +223,7 @@ Workspace: this repository — a git checkout.  Map: docs/README.md.
 
 THE ONE JOB: find the remaining functional hunk in
 devices/blackberry-playbook/kernel/0900-debug-instrumentation.patch, so the
-production series 0001-0006 boots WITHOUT it.  Read HANDOFF.md §3 first: it is
+production series 0001-0009 boots WITHOUT it.  Read HANDOFF.md §3 first: it is
 one experiment, its exact inputs, and what each result means.  Do not re-derive
 the diagnosis; session 95 measured it.
 
@@ -214,12 +231,19 @@ WHERE IT STANDS.  The unit is healthy, running 7.3.3 #2 SMP from region 0 crc
 0xD68C2EF8 (the split series 0001-0006 PLUS 0900): panel correct, desktop up,
 Wi-Fi connected, 0 PVR_K errors, BOOTCTR_FCTRY 0x30.  The system stack is
 restored and Wi-Fi is FIXED (it was NetworkManager's per-scan MAC randomisation,
-trap 487).  What does NOT work: 0001-0006 (and 0001-0009) WITHOUT 0900 resets
+trap 487).  What does NOT work: 0001-0009 WITHOUT 0900 resets
 1-2 s after SMP — panel lights, both Tux, then reset, looping.  panic=0 is in the
 bootargs, so that is WDT2 (loader window 7.812 s, WLDR 0xfffc1800), not a panic.
 Three functional pieces were already extracted from 0900 — 0007 (XZ decompressor
 over-read), 0008 (ti-sysc no-idle-on-init), 0009 (WDT2 pet timer) — and it STILL
 fails, so at least one more functional hunk is in there.
+
+TEST AGAINST A REAL PRISTINE TREE.  local/pristine/linux-7.3.3/ is NOT pristine
+(it is a patched working tree, and it is gitignored so `git status` there reports
+the wrong repo).  Extract local/pristine/linux-7.3.3.tar.xz and confirm
+`grep -c PlayBook drivers/irqchip/irq-gic.c` is 0 before trusting any
+patch-applicability result — trap 491.  As of now all ten patches apply in order
+to a real pristine tree with 0 rejects, and 0900 also applies alone.
 
 HOW TO FIND IT — the breadcrumb ring is readable from the running kernel, so the
 read needs no readback image (trap 489):

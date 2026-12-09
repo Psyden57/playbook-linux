@@ -5742,6 +5742,48 @@ report 121 §3/§11/§12.
            `#if defined(CONFIG_DEBUG_LL)`-guarded.  **Never test a config's
            buildability by hand-invoking an object target.**  (Session 95.)
 
+491. **`local/pristine/linux-7.3.3/` is NOT pristine — every "applies to pristine"
+           check run against it proves nothing, and `git status` there cannot tell
+           you.**  It is a *patched working tree* (`grep -c PlayBook
+           local/pristine/linux-7.3.3/drivers/irqchip/irq-gic.c` returns **4**) and
+           it is gitignored (`local/` in `.gitignore`), so `git status` reports the
+           enclosing repository's state, not the tree's.  Session 95 used it as
+           the reference for a whole set of patch-applicability checks; they were
+           all meaningless, and the one that mattered (does `0900` still apply on
+           top of `0009`?) was answered wrongly.
+
+           **The real pristine tree is the tarball:**
+           `local/pristine/linux-7.3.3.tar.xz` (162 426 868 B).  Extract it and
+           **verify before trusting any result**:
+           ```sh
+           tar -xJf local/pristine/linux-7.3.3.tar.xz -C /tmp/vN
+           grep -c PlayBook /tmp/vN/linux-7.3.3/drivers/irqchip/irq-gic.c   # must be 0
+           ```
+           It needs ~2 GB of space and `/tmp` is a 7.8 GB tmpfs: **one tree at a
+           time**, delete it after.  Filling `/tmp` mid-extraction produces a
+           half-tree whose patches "fail" for a reason that has nothing to do with
+           them — which is also how session 95 wasted two rounds.
+
+           **Two corollaries.**  (a) `patch -p1 --dry-run` against a *partially*
+           extracted tree reports "can't find file to patch", which is not a
+           failure of the patch; extract everything first.  (b) "Reversed (or
+           previously applied)" on *every* patch in a series is the signature of a
+           fully-patched tree, not of ten broken patches.  (Session 95.)
+
+492. **A debug/instrumentation patch that is meant to stack on top of the
+           production series must be tested stacked, not just alone.**  `0900`
+           applied cleanly to pristine but **failed on top of `0009`**, because
+           both defined the WDT2 pet timer and both added `<linux/delay.h>`/
+           `<linux/timer.h>` — and `0900`'s include hunk was anchored on an order
+           that only exists when certain patches are already applied.  A patch
+           that is documented as "apply 0001–0009, then this" **must** be verified
+           in that exact order; checking it alone tests half the contract.
+
+           The fix shape that worked: keep each symbol owned by exactly one patch,
+           drop redundant includes, and anchor an include hunk on lines whose
+           order cannot change (`of_irq.h`/`acpi.h`), never on a line another
+           patch inserts.  (Session 95.)
+
 ## 3. Corrections to older reports
 These corrections are preserved deliberately.
 

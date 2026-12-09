@@ -38,7 +38,9 @@ build from it — it still carries the bring-up tracing `0005` no longer has.
 | `kernel/0009-wdt2-pet-timer.patch` | 1 | +92/−0 | **Extracted from `0900` — a real requirement.**  The loader arms WDT2 with a 7.812 s window (`WLDR = 0xfffc1800`) and nothing in mainline pets it, so the board resets a few seconds into boot.  Reprograms to 58.6 s and pets every 10 s from a `late_initcall`.  Belongs in the watchdog driver; lives here because WDT2 must be petted before any driver can probe. |
 | `kernel/0900-debug-instrumentation.patch` | 21 | +869/−6 | **Bring-up instrumentation, debug only.** `pb_event`/`pb_state` checkpoints across `mm/`, `init/`, `kernel/async.c`, `base/power/runtime.c`, `base/dd.c`, `bus/ti-sysc.c`, `gpio-omap.c`, `mmc/core`, `irqchip/irq-gic.c`, the DEBUG_LL ring (`omap4bc.S`, `uncompress.h`) and the early-entry markers in `head.S`/`compressed/*`. **Never ship this.** |
 
-Totals (measured, `git apply --numstat` against pristine 7.3.3): the production
+Totals (measured, `git apply --numstat` against pristine 7.3.3 — see trap 491,
+`local/pristine/linux-7.3.3/` is **not** pristine; use
+`local/pristine/linux-7.3.3.tar.xz`): the production
 series **0001–0009 is 49 files, +6622/−79**; adding `0900` (debug builds only)
 gives **70 files, +7491/−85**.  The original was **67 files, +7546/−84** — the
 difference is the bring-up tracing that no longer ships plus the lines the new
@@ -132,8 +134,10 @@ losing a capability" false.
 module parameter, no `pb_mmc_state()`, no `PB*` `pr_debug()`/`pr_info()`.  What
 remains is behaviour.  **Verified four ways:**
 
-1. the five production patches apply to a pristine 7.3.3 tree with **no `0900`**
-   and contain no `pb_` reference;
+1. all ten patches apply **in order** to a genuinely pristine 7.3.3 tree (from
+   `local/pristine/linux-7.3.3.tar.xz`, verified `PlayBook` count 0) with **0
+   rejects**, and `0900` also applies alone — see trap 491 for why the
+   `local/pristine/linux-7.3.3/` directory must not be used for this;
 2. the resulting `omap_hsmmc.c` **compiles with no warnings and no errors**
    (`make ARCH=arm CROSS_COMPILE=arm-linux- drivers/mmc/host/omap_hsmmc.o`);
 3. the whole series **builds** a zImage and the board DTB from pristine 7.3.3 +
