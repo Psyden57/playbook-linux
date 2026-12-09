@@ -1,0 +1,132 @@
+Subject: [PATCH] irqchip: gic: pet the PlayBook WDT2 through boot
+
+The bootloader leaves WDT2 armed with WLDR = 0xfffc1800, a 7.812 s window, and
+nothing in mainline pets it.  On the BlackBerry PlayBook (OMAP4430 "winchester")
+the watchdog therefore fires a few seconds into boot -- after SMP comes up and
+before userspace -- and the unit resets in a loop with the panel lit and no
+console output.
+
+Reprogram WLDR to 0xffe2b400 (58.6 s) and pet the timer every 10 s from a
+late_initcall (2 s if the reprogram did not take).  The window is why this
+cannot wait for a driver to bind: gic init completes around 0.8 s and the
+late_initcall runs about 2.3 s in, inside the original 7.8 s.
+
+This belongs in the watchdog driver rather than the irqchip; it lives here
+because WDT2 must be petted before any driver can probe, and the mapping is a
+few registers.  A proper fix is an early watchdog registration that owns WDT2
+from the first moment it can be touched.
+
+Signed-off-by: Psyden57 <42501054+Psyden57@users.noreply.github.com>
+
+---
+ drivers/irqchip/irq-gic.c | 102 ++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 102 insertions(+)
+
+--- a/drivers/irqchip/irq-gic.c
++++ b/drivers/irqchip/irq-gic.c
+@@ -28,6 +28,8 @@
+ #include <linux/cpu_pm.h>
+ #include <linux/cpumask.h>
+ #include <linux/io.h>
++#include <linux/delay.h>
++#include <linux/timer.h>
+ #include <linux/of.h>
+ #include <linux/of_address.h>
+ #include <linux/of_irq.h>
+@@ -1512,6 +1514,96 @@
+ 	gic_cnt++;
+ 	return 0;
+ }
++/*
++ * PlayBook (winchester): WDT2 pet timer.
++ *
++ * The bootloader arms WDT2 with WLDR = 0xfffc1800, i.e. a 7.812 s window
++ * (0xfffc1800 / 32768 Hz).  Nothing in mainline pets it, so on this board the
++ * watchdog fires a few seconds into boot, right after SMP comes up, and the
++ * unit resets in a loop with the panel lit.  Reprogram WLDR to 0xffe2b400
++ * (58.6 s) and pet it every 10 s (2 s if the reprogram did not take).
++ *
++ * The window is why this cannot wait for a driver: gic init completes around
++ * 0.8 s and this late_initcall runs about 2.3 s in, well inside 7.8 s.
++ */
++#define PB_WDT2_BASE		0x4a314000
++#define PB_WDT_LOAD		0xffe2b400	/* 58.6 s at 32.768 kHz */
++#define PB_WDT_KICK_SEC		10
++#define PB_WDT_KICK_SEC_FAST	2
++#define PB_WDT_WWPS		0x34
++#define PB_WDT_PEND_WSPR	(1u << 4)
++#define PB_WDT_PEND_WTGR	(1u << 3)
++#define PB_WDT_PEND_WLDR	(1u << 2)
++
++static void __iomem *pb_wdt2;
++static struct timer_list pb_wdt_timer;
++static bool pb_wdt_58s;
++
++static inline void pb_wdt_kick(void)
++{
++	/* WSPR: sequence 0xaaaa then 0x5555 triggers a reload. */
++	__raw_writel(0xaaaa, pb_wdt2 + 0x48);
++	__raw_writel(0x5555, pb_wdt2 + 0x48);
++}
++
++static void __init pb_wdt_wait(u32 bit)
++{
++	int i;
++
++	for (i = 0; i < 1000; i++) {
++		if (!(readl_relaxed(pb_wdt2 + PB_WDT_WWPS) & bit))
++			return;
++		udelay(10);
++	}
++}
++
++/* Stop, rewrite WLDR, start.  Returns true if the new load read back. */
++static bool __init pb_wdt_reprogram(void)
++{
++	__raw_writel(0xaaaa, pb_wdt2 + 0x48);		/* WSPR: stop, step 1 */
++	pb_wdt_wait(PB_WDT_PEND_WSPR);
++	__raw_writel(0x5555, pb_wdt2 + 0x48);		/* stop, step 2 */
++	pb_wdt_wait(PB_WDT_PEND_WSPR);
++	__raw_writel(PB_WDT_LOAD, pb_wdt2 + 0x2c);	/* WLDR */
++	pb_wdt_wait(PB_WDT_PEND_WLDR);
++	__raw_writel(0xbbbb, pb_wdt2 + 0x48);		/* start, step 1 */
++	pb_wdt_wait(PB_WDT_PEND_WSPR);
++	__raw_writel(0x4444, pb_wdt2 + 0x48);		/* start, step 2 */
++	pb_wdt_wait(PB_WDT_PEND_WSPR);
++	pb_wdt_kick();
++	pb_wdt_wait(PB_WDT_PEND_WTGR);
++
++	return readl_relaxed(pb_wdt2 + 0x2c) == PB_WDT_LOAD;
++}
++
++static void pb_wdt_kick_fn(struct timer_list *t)
++{
++	pb_wdt_kick();
++	mod_timer(&pb_wdt_timer,
++		  jiffies + (pb_wdt_58s ? PB_WDT_KICK_SEC : PB_WDT_KICK_SEC_FAST) * HZ);
++}
++
++static int __init pb_wdt_timer_init(void)
++{
++	if (!of_machine_is_compatible("blackberry,omap4-winchester"))
++		return 0;
++
++	pb_wdt2 = ioremap(PB_WDT2_BASE, 0x1000);
++	if (!pb_wdt2)
++		return 0;
++
++	pb_wdt_58s = pb_wdt_reprogram();
++	pr_info("PlayBook WDT2: pet every %ds (%s)\n",
++		pb_wdt_58s ? PB_WDT_KICK_SEC : PB_WDT_KICK_SEC_FAST,
++		pb_wdt_58s ? "58.6 s window" : "reprogram failed");
++
++	timer_setup(&pb_wdt_timer, pb_wdt_kick_fn, 0);
++	mod_timer(&pb_wdt_timer,
++		  jiffies + (pb_wdt_58s ? PB_WDT_KICK_SEC : PB_WDT_KICK_SEC_FAST) * HZ);
++	return 0;
++}
++late_initcall(pb_wdt_timer_init);
++
+ IRQCHIP_DECLARE(gic_400, "arm,gic-400", gic_of_init);
+ IRQCHIP_DECLARE(arm11mp_gic, "arm,arm11mp-gic", gic_of_init);
+ IRQCHIP_DECLARE(arm1176jzf_dc_gic, "arm,arm1176jzf-devchip-gic", gic_of_init);

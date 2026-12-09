@@ -1,0 +1,42 @@
+Subject: [PATCH] bus: ti-sysc: keep PlayBook L4 targets clocked through probe
+
+On the BlackBerry PlayBook (OMAP4430 "winchester") a child driver's
+runtime-resume does not resume its ti-sysc parent.  The init epilogue gates the
+module clocks before of_platform_populate() probes the child, so the child's
+first register access (omap2_mcspi's WAKEUPENABLE is the observed one) stalls
+forever on an idled L4 target and the watchdog resets the unit.
+
+Set SYSC_QUIRK_NO_IDLE_ON_INIT for this machine so every target stays clocked
+for the existing 3 s window instead of gating immediately.
+
+This is a board workaround, not an upstream-ready fix: the real fault is that
+the parent is not kept resumed across the child's probe, which wants fixing in
+ti-sysc's runtime PM rather than gated on a compatible string.
+
+Signed-off-by: Psyden57 <42501054+Psyden57@users.noreply.github.com>
+
+---
+ drivers/bus/ti-sysc.c | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+--- a/drivers/bus/ti-sysc.c
++++ b/drivers/bus/ti-sysc.c
+@@ -3173,6 +3173,18 @@
+ 	if (error)
+ 		return error;
+ 
++	/*
++	 * PlayBook (winchester): a child driver's runtime-resume does not resume
++	 * this ti-sysc parent, and the init epilogue gates the module clocks
++	 * before of_platform_populate() probes the child.  The child's first
++	 * register access (e.g. omap2_mcspi's WAKEUPENABLE) then stalls forever
++	 * on an idled L4 target, and the watchdog resets the unit.  Keep every
++	 * target clocked for the existing 3 s NO_IDLE_ON_INIT window instead of
++	 * gating immediately.
++	 */
++	if (of_machine_is_compatible("blackberry,omap4-winchester"))
++		ddata->cfg.quirks |= SYSC_QUIRK_NO_IDLE_ON_INIT;
++
+ 	error = sysc_map_and_check_registers(ddata);
+ 	if (error)
+ 		return error;

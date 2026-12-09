@@ -5695,6 +5695,53 @@ report 121 §3/§11/§12.
            any build.  The same hazard class as trap 484 — a tool that answers
            confidently to a question it does not understand.  (Session 95.)
 
+489. **The early-boot breadcrumb ring IS readable from the running kernel via
+           `/dev/mem` — you do not need a readback image, or a flash, to see a
+           failed boot's log.**  Session 95 spent ~15 boot cycles on hypotheses
+           that this would have answered in one.  `CONFIG_DEVMEM=y` and there is
+           **no `CONFIG_STRICT_DEVMEM`**, so:
+
+           ```sh
+           cat local/work/ringdump | tools/pbssh.sh 'cat > /tmp/ringdump && chmod +x /tmp/ringdump'
+           tools/pbssh.sh '/tmp/ringdump 90000000 8000 /tmp/ring.bin'
+           tools/pbssh.sh 'cat /tmp/ring.bin' > /tmp/ring.bin     # then decode
+           ```
+
+           `ringdump` takes `<physaddr-hex> <size-hex> [outfile]`.  Ring 2 at PA
+           `0x90000000` is the canonical one.  Layout (`tools/pb_ring.py`'s
+           docstring is authoritative): `+0x80` character count, `+0x84`
+           wrapping write index, `+0xB8` `"RHND"` (`0x444e4852`), `+0xBC`/`+0xC0`
+           prev entry count/index, `+0xC4`/`+0xC8` prevprev, `+0x100…` the
+           character stream.  **The chainloader does not clear the ring**, so a
+           failed boot's log survives the reset and is read from the *next*
+           successful boot as the `--boot prev` segment.
+
+           **Two gotchas found the hard way:** `pb_ring.py decode` wants a
+           `"%08x: %08x"` word listing, not the binary — convert first, or use
+           `dump`; and `pb_ring.py dump` shells out to the **QNX** `memdump3`,
+           so it does not work against our Linux image (use `ringdump`
+           directly).  That a `ringdump` of the *current* boot shows live
+           console text is the proof the channel works; verify that before
+           trusting an empty result.  (Session 95.)
+
+490. **A kernel that "builds" may not have built the files you changed.**  A
+           config edit in session 95 left a stale `arch/arm/kernel/debug.o`;
+           `make` reported success, the zImage was assembled from the old object,
+           and **two flashed images were not the build the config described**.
+           The trap is broader than Kconfig: any time a `.config` change alters
+           *which* objects are compiled (`obj-$(CONFIG_X) += y.o`), a stale `.o`
+           is invisible to `make`.
+
+           **Check before flashing:** `ls -l <file>.o` must be **newer** than
+           `<file>`, and if a config change *removed* a file from the build,
+           `rm` its `.o` first.  A related trap from the same session: forcing a
+           target by hand (`make arch/arm/kernel/debug.o`) bypasses the Makefile's
+           own gating and produced a bogus "this config does not compile"
+           conclusion — `obj-$(CONFIG_DEBUG_LL) += debug.o` means that object is
+           simply not built when `DEBUG_LL=n`, and the include is
+           `#if defined(CONFIG_DEBUG_LL)`-guarded.  **Never test a config's
+           buildability by hand-invoking an object target.**  (Session 95.)
+
 ## 3. Corrections to older reports
 These corrections are preserved deliberately.
 

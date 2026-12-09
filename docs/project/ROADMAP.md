@@ -357,8 +357,27 @@ command, the three states, the A/B),
   (DECISIONS §148).  Numbers and the `glFinish` trap: `tools/bench/gpu/README.md`,
   `pvr-gles-bench.c`.
 
-* **(7a-port-clean) the split and the bindings are DONE; the DT and a boot
-  remain (session 95).**  The monolith (**67 files, +7546/−84**, now archived at
+* **(7a-port-boot) THE PRODUCTION SERIES DOES NOT BOOT — the split's blocking
+  item (session 95, measured).**  `0001–0006` **+ `0900`** boots and runs
+  (`7.3.3 #2 SMP`, panel correct, desktop up, 0 `PVR_K:(Error)`); `0001–0006`
+  **without** `0900` (and `0001–0009` without it) resets **1–2 s after SMP** —
+  panel lights, both Tux, then reset, in a loop.  `panic=0` is in the bootargs,
+  so it is not a panic: the board is being reset by **WDT2**, whose loader window
+  is 7.812 s (`WLDR = 0xfffc1800` at 32.768 kHz) and which nothing in mainline
+  pets.  Three functional pieces were already found inside `0900` and extracted —
+  `0007` (XZ decompressor over-read), `0008` (`ti-sysc`
+  `SYSC_QUIRK_NO_IDLE_ON_INIT`), `0009` (WDT2 pet timer) — **and it still
+  fails**, so `0900` holds at least one more functional dependency.  Also, the
+  tracked config `kernel/winchester-7.3.3.config` requires
+  `CONFIG_DEBUG_PLAYBOOK_BC=y`, **defined only in `0900`**.
+  **Closes when** `0001–0006` + a production config builds **and boots** with no
+  `0900`, verified on the unit.  **The one experiment that settles it** is in
+  `HANDOFF.md` §3: read the failed boot's breadcrumb ring (trap 489 — it is
+  readable from the running kernel, no readback image needed).  Full record:
+  `docs/sessions/session-95-boot-investigation.md`.
+
+* **(7a-port-clean) the split and the bindings are DONE; the DT and the boot
+  above remain (session 95).**  The monolith (**67 files, +7546/−84**, now archived at
   `kernel/archive/monolith/`) is split by purpose into
   **`devices/blackberry-playbook/kernel/`** — canonical there, in the shape
   `local/work/cheip-os/docs/PORTING.md` defines, with `kernel/patches/7.3.3-series/`
@@ -374,7 +393,14 @@ command, the three states, the A/B),
   | `0004-display` | 4 | 1202 | 58 | dsi, pll, dss, tc358764 |
   | `0005-board-hacks` | 8 | 111 | 3 | DRAM barrier, clk32kg, watchdog, runtime-PM, hsmmc, pvrsgx |
   | `0006-vendor-prefixes` | 1 | 4 | 0 | registers `blackberry,` and `rim,` for dtbs_check |
-  | `0900-debug` | 22 | 904 | 8 | pb_event/DEBUG_LL checkpoints — **never ship** |
+  | `0007-decompressor-xz-lookahead` | 1 | 15 | 2 | extracted from `0900`: a real XZ over-read |
+  | `0008-ti-sysc-no-idle-on-init` | 1 | 12 | 0 | extracted from `0900`: a real L4 stall workaround |
+  | `0009-wdt2-pet-timer` | 1 | 92 | 0 | extracted from `0900`: a real WDT2 requirement |
+  | `0900-debug` | 21 | 869 | 6 | pb_event/DEBUG_LL checkpoints — **never ship**; its functional parts now live in 0007–0009 |
+
+  Measured totals (`git apply --numstat` vs pristine 7.3.3): **70 files,
+  +7491/−85** — the original was 67 files, +7546/−84.  The production series
+  alone (0001–0009) is **49 files, +6622/−79**.
 
   **The DT bindings existed nowhere and now do.**  The original patch contained
   **zero** bindings — no `Documentation/devicetree/bindings` hunk, no `.yaml` —
@@ -402,24 +428,23 @@ command, the three states, the A/B),
   *inside* a multi-line `pr_debug()`, so its side effect only happened with
   debug output enabled; it is now a statement.
 
-  **BUT IT DOES NOT BOOT WITHOUT `0900`, and that is the real finding
-  (session 95, measured on the unit).**  `kernel/winchester-7.3.3.config` carries
-  `CONFIG_DEBUG_PLAYBOOK_BC=y`, and **that symbol is defined only in `0900`**.
-  Without it kconfig drops the unknown symbol *silently*, `DEBUG_LL_INCLUDE`
-  falls through to `debug/8250.S`, and `EARLY_PRINTK=y` then writes to **UART1
-  at 0x4806a000 — which the board DTS does not enable** (only `&uart2` is).
-  Measured: `0001–0006 + 0900` **boots** (`7.3.3 #2 SMP`, desktop up, panel
-  correct); `0001–0006` without `0900` lights the backlight, shows both Tux, then
-  **resets in 1–2 s in a loop**.  So "it builds" was true and "it boots" was
-  false, and the earlier note here that called the build proof a boot proof was
-  wrong.
+  **BUT IT DOES NOT BOOT WITHOUT `0900` — see `7a-port-boot` above, which is
+  the blocking item and holds the measurement.**  In one line: `0001–0006` +
+  `0900` boots and runs; without `0900` the unit resets 1–2 s after SMP, i.e.
+  WDT2, and three functional pieces already extracted from `0900`
+  (`0007`/`0008`/`0009`) did not fix it.  Two corrections to what this item
+  previously implied:
 
-  **The first task is therefore not a boot test but a fix:** move
-  `DEBUG_PLAYBOOK_BC` and the safe `omap4bc.S` backend out of `0900` into the
-  production series, and give the production config no dependency on `0900` —
-  noting that setting `DEBUG_LL=n` alone is not enough, because upstream 7.3.3
-  falls back to a `mach/debug-macro.S` that does not exist for OMAP
-  (`arch/arm/Kconfig.debug:1536`) and `debug.o` then fails to compile.
+  * **The config is part of the problem.**  `kernel/winchester-7.3.3.config`
+    requires `CONFIG_DEBUG_PLAYBOOK_BC=y`, a symbol **defined only in `0900`**;
+    without `0900` kconfig drops it silently and `DEBUG_LL_INCLUDE` resolves to
+    `debug/8250.S`.
+  * **The UART1 theory was wrong.**  A `DEBUG_LL=n`/`EARLY_PRINTK=n` build
+    compiles fine and *still* fails, and with a different signature (no panel at
+    all).  `DEBUG_LL=n` does not hit a missing
+    `mach/debug-macro.S` either — `obj-$(CONFIG_DEBUG_LL) += debug.o` means the
+    object is simply not built, and the include is guarded.  An earlier note
+    here said that build "fails to compile"; it does not.  [trap 490]
   **Still open before submission, and it is more than "a boot":**
   (1) **the board DT fails `dtbs_check`** — ~273 lines from *pre-existing* issues
   (`simple-pm-bus` nodenames, `clock-output-names` without `#clock-cells`,

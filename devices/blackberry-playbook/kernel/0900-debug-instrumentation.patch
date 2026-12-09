@@ -87,48 +87,6 @@ Files:
  		mov	r0, #0			@ must be 0
  		mov	r1, r7			@ restore architecture number
  		mov	r2, r8			@ restore atags pointer
---- a/arch/arm/boot/compressed/misc.c
-+++ b/arch/arm/boot/compressed/misc.c
-@@ -135,6 +135,14 @@
- {
- 	int ret;
- 
-+	/* PlayBook CRC path: MMU-on markers in the first non-cacheable
-+	 * section of the decompressor's page table (0x90000000). */
-+	*(volatile unsigned int *)0x90000020 = 0x51000006;
-+	*(volatile unsigned int *)0x90000034 = (unsigned int)output_start;
-+	*(volatile unsigned int *)0x90000038 = (unsigned int)free_mem_ptr_p;
-+	*(volatile unsigned int *)0x9000003c = (unsigned int)free_mem_ptr_end_p;
-+	*(volatile unsigned int *)0x90000040 = (unsigned int)(input_data_end - input_data);
-+
- 	output_data		= (unsigned char *)output_start;
- 	free_mem_ptr		= free_mem_ptr_p;
- 	free_mem_end_ptr	= free_mem_ptr_end_p;
-@@ -146,8 +154,22 @@
- 	arch_decomp_setup();
- 
- 	putstr("Uncompressing Linux...");
--	ret = do_decompress(input_data, input_data_end - input_data,
--			    output_data, error);
-+	/*
-+	 * PlayBook CRC path: the LZMA range decoder keeps a lookahead window
-+	 * and reads a few bytes past the end marker.  input_data_end is the
-+	 * piggy-size bound and leaves no slack, so rc_read() runs off the
-+	 * supplied buffer with fill == NULL and faults.  Hand it the whole
-+	 * initialized-data range instead; the decoder stops at the end
-+	 * marker and ignores the trailing GOT/padding bytes.
-+	 */
-+	{
-+		extern char _edata[];
-+		ret = do_decompress(input_data,
-+				    _edata - (char *)input_data,
-+				    output_data, error);
-+	}
-+	*(volatile unsigned int *)0x90000028 = 0x51000008;
-+	*(volatile unsigned int *)0x9000002c = (unsigned int)ret;
- 	if (ret)
- 		error("decompressor returned an error");
- 	else
 --- a/arch/arm/include/debug/omap4bc.S
 +++ b/arch/arm/include/debug/omap4bc.S
 @@ -0,0 +1,129 @@
@@ -601,24 +559,6 @@ Files:
  	ddata = devm_kzalloc(&pdev->dev, sizeof(*ddata), GFP_KERNEL);
  	if (!ddata)
  		return -ENOMEM;
-@@ -3173,6 +3188,17 @@
- 	if (error)
- 		return error;
- 
-+	/*
-+	 * PlayBook bring-up: a child driver's runtime-resume does not resume
-+	 * this parent, and the init epilogue gates the module clocks before
-+	 * of_platform_populate() probes the child.  The first register access
-+	 * (e.g. omap2_mcspi's WAKEUPENABLE) then stalls on an idled L4 target.
-+	 * Keep every target clocked for the existing 3 s NO_IDLE_ON_INIT
-+	 * window instead of gating immediately.
-+	 */
-+	if (of_machine_is_compatible("blackberry,omap4-winchester"))
-+		ddata->cfg.quirks |= SYSC_QUIRK_NO_IDLE_ON_INIT;
-+
- 	error = sysc_map_and_check_registers(ddata);
- 	if (error)
- 		return error;
 @@ -3223,6 +3249,7 @@
  		pm_runtime_disable(ddata->dev);
  		goto unprepare;

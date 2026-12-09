@@ -14,7 +14,14 @@ which is the layout `cheip-os/docs/PORTING.md` expects for upstreaming:
 0004-display.patch            dsi, pll, dss, tc358764
 0005-board-hacks.patch        DRAM barrier, clk32kg, watchdog, runtime-PM, hsmmc, pvrsgx
 0006-vendor-prefixes.patch    register blackberry, and rim, for dtbs_check
+0007-decompressor-xz-lookahead.patch  do not read past the XZ payload (real bug)
+0008-ti-sysc-no-idle-on-init.patch    keep L4 targets clocked through probe
+0009-wdt2-pet-timer.patch             pet WDT2 (loader window is 7.8 s)
 0900-debug-instrumentation.patch   bring-up trace — NEVER ship this
+
+**Caveat, measured in session 95: apply `0001`–`0006` alone and it does not
+boot.**  Even with `0007`–`0009` it still resets 1–2 s after SMP (WDT2), so
+`0900` holds at least one more functional hunk.  See `ROADMAP 7a-port-boot`.
 ```
 
 ```sh

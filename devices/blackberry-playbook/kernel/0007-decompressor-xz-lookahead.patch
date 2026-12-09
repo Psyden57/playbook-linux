@@ -1,0 +1,48 @@
+Subject: [PATCH] ARM: decompressor: do not read past the compressed image
+
+The PlayBook boots a bzImage-style zImage whose payload is XZ/LZMA
+(CONFIG_KERNEL_XZ=y, required to stay inside the region-0 IFS slot).  The LZMA
+range decoder keeps a lookahead window and reads a few bytes beyond the end
+marker.  input_data_end is the piggy-size bound and leaves no slack, so
+rc_read() runs off the supplied buffer with fill == NULL and faults before the
+kernel Image is ever produced.
+
+Hand the decoder the whole initialized-data range instead: it still stops at
+the end marker and ignores the trailing GOT/padding bytes.  On this board that
+is the difference between booting and a watchdog reset with the panel lit.
+
+Observed on the BlackBerry PlayBook (OMAP4430 "winchester"); the same latent
+fault applies to any XZ kernel whose piggy data is tightly sized.
+
+Signed-off-by: Psyden57 <42501054+Psyden57@users.noreply.github.com>
+
+---
+ arch/arm/boot/compressed/misc.c | 17 +++++++++++++----
+ 1 file changed, 13 insertions(+), 4 deletions(-)
+
+--- a/arch/arm/boot/compressed/misc.c
++++ b/arch/arm/boot/compressed/misc.c
+@@ -146,8 +146,21 @@
+ 	arch_decomp_setup();
+ 
+ 	putstr("Uncompressing Linux...");
+-	ret = do_decompress(input_data, input_data_end - input_data,
+-			    output_data, error);
++	/*
++	 * PlayBook (winchester): the LZMA range decoder keeps a lookahead
++	 * window and reads a few bytes past the end marker.  input_data_end
++	 * is the piggy-size bound and leaves no slack, so rc_read() runs off
++	 * the supplied buffer with fill == NULL and faults.  Hand it the
++	 * whole initialized-data range instead; the decoder stops at the end
++	 * marker and ignores the trailing GOT/padding bytes.
++	 */
++	{
++		extern char _edata[];
++
++		ret = do_decompress(input_data,
++				    _edata - (char *)input_data,
++				    output_data, error);
++	}
+ 	if (ret)
+ 		error("decompressor returned an error");
+ 	else

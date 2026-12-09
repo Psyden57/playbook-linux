@@ -1,8 +1,23 @@
 # Current state
 
-## Current state — 2026-12-08 (session 95: system stack restored, renderer decided by measurement, port split)
+## Current state — 2026-12-08 (session 95 close: stack restored, Wi-Fi fixed, renderer measured, port split — and the split does not yet boot)
 
-**The unit is whole again and online.**  Session 94's `apk del` had purged 215
+**The split kernel series does NOT boot without `0900`, and that is the top open
+item.**  `0001–0006` + `0900` **boots and runs** — that is what is on the unit
+(`7.3.3 #2 SMP`, region 0 crc `0xD68C2EF8`, panel correct, desktop up, 0
+`PVR_K:(Error)`).  `0001–0006` — and `0001–0009` — **without** `0900` resets 1–2 s
+after SMP: panel lights, both Tux, then reset.  `panic=0`, so it is the WDT2
+window, not a panic.  Three functional pieces were found inside `0900` and
+extracted — **`0007`** XZ decompressor over-read, **`0008`** `ti-sysc`
+no-idle-on-init, **`0009`** WDT2 pet timer — and it **still fails**, so `0900`
+holds at least one more functional dependency.  **Also:** the tracked config
+`kernel/winchester-7.3.3.config` requires `CONFIG_DEBUG_PLAYBOOK_BC=y`, a symbol
+**defined only in `0900`**; remove it and kconfig silently falls back to 8250
+early printk.  Full record: `docs/sessions/session-95-boot-investigation.md`.
+**Next step:** read a failed boot's ring log — the breadcrumb ring **is** readable
+from the running kernel (trap 489) — to find the remaining piece.
+
+**The unit is whole, online, and healthy.**  Session 94's `apk del` had purged 215
 packages; session 95 **restored them offline** from
 `local/work/nura/work/cache_apk_armv7/` and then online, and the recipe's
 missing piece is now documented (trap 483): **`dbus-daemon-launch-helper`** —
@@ -75,10 +90,10 @@ had made the production series unbuildable without it.  **Still open:** move
 | item | value |
 |---|---|
 | OS | **Linux `7.3.3` (`7.3.3 #5 SMP`, `armv7l`)**, `Nura edge`.  **No restore required** |
-| region 0 | **`0x02C1DDC2`** — image FILE, verified at the session-94 wrap-up.  **Not re-read this session** (no flash, no media write) |
-| region 1 | `20a5edd3…` — **not re-read this session** |
-| hd3 | `5d3eac8f…` at `0x4915`, 62.5 G — **not re-read this session** (no media write) |
-| `BOOTCTR_FCTRY` | **`0x21`** — read fresh after the session-95 boot tests.  It started at `0x31` and the boot-loop experiments spent it down (`0x31→0x30→0x28→0x27→0x22→0x21`); the image's `/init` tops up only **below `0x1e`**, so it had NOT yet replenished.  **Health check, not a budget — but the loops cost real units, so do not boot-loop without a plan.**  A few normal boots will bring it under the threshold and it self-heals |
+| region 0 | **`0xD68C2EF8`** — **measured from media at the session-95 close**: `LoadEnd` at image `+0x08` → `0x9F7814` bytes read from raw `0x8100000`; `end-8` magic `0xD7C82D1F`; CRC recomputes to `0xD68C2EF8`; sha256 `ec4dc7a2…`.  This is the `0001–0006` + `0900` build (the split series plus the debug patch) |
+| region 1 | **`20a5edd3a791…`** — **measured from media at the session-95 close**: 64 MiB at raw `0x29000000`.  Unchanged (no region-1 write) |
+| hd3 | ext4 magic **`53 ef`** at raw `0x49000000 + 1024 + 0x38` (**measured** at the close); root `/dev/loop0` ext4, `LABEL="pmOS_root"`, UUID `aed244ce-021b-4bd8-9031-05c4a56dd213`.  The hd3 **image** sha256 `5d3eac8f…` was not re-read (no media write) |
+| `BOOTCTR_FCTRY` | **`0x30`** at the close (`pbrpmb: topup: … = 30000000`, `>= threshold 0x1e, no write`).  The boot experiments took it `0x31 → 0x16`; the image's `/init` then **topped it up** (`writing 0x16 -> 0x32`, `PASS`), which is the self-healing path working.  Health check, not a budget — but a boot loop does spend real units |
 | CPU | `nproc` 2 |
 | GPU | `56000000.gpu` → `/sys/bus/platform/drivers/pvrsrvkm`; `card0`/`renderD128` = **omapdrm**, `card1`/`renderD129` = the closed pvr driver; **0 `PVR_K:(Error)`** through the whole session, including the five bench runs |
 | module | **vendor-stock `56eac1ba…`** (unchanged this session — no module swap).  Restore `…ko.keep-s94-gem` (`1b561565…`) before any Kumo work |

@@ -33,12 +33,16 @@ build from it — it still carries the bring-up tracing `0005` no longer has.
 | `kernel/0004-display.patch` | 4 | +1202/−58 | **The display chain:** `dsi.c`, `pll.c`, `dss.c` and the `tc358764` bridge. This is the largest *real* work item — the reference-OS DSI timing/PHY register set, the TC358764 programming order and self-test, and the PLL words. |
 | `kernel/0005-board-hacks.patch` | 8 | +111/−3 | **Board hacks and vendor enablement, deliberately quarantined:** `omap4-common.c` (DRAM barrier off), `clk-twl.c` (clk32kg force-enable), `twl-core.c` (watchdog reload), `wm8994-core.c` (runtime-PM forbid), `omap_hsmmc.c` (the CMD0 stray-stat fix plus a runtime-PM device link to its ti-sysc parent), `io.c` (the DEBUG_LL ring mapping) and the `pvrsgx` Kconfig/Makefile hooks. **None of these should go upstream as they are**; each needs a proper fix, and they are separated here so they cannot hide inside the real patches. **Functional only** — all PB tracing is gone (session 95 and 96) — and **compile-checked**. |
 | `kernel/0006-vendor-prefixes.patch` | 1 | +4/−0 | **Registers the `blackberry,` and `rim,` vendor prefixes** in `vendor-prefixes.yaml`. Without it every board node fails `dtbs_check` with "does not match any of the regexes" — the kind of thing an upstream reviewer rejects on sight, so it is its own patch. |
-| `kernel/0900-debug-instrumentation.patch` | 22 | +904/−8 | **Bring-up instrumentation, debug only.** `pb_event`/`pb_state` checkpoints across `mm/`, `init/`, `kernel/async.c`, `base/power/runtime.c`, `base/dd.c`, `bus/ti-sysc.c`, `gpio-omap.c`, `mmc/core`, `irqchip/irq-gic.c`, the DEBUG_LL ring (`omap4bc.S`, `uncompress.h`) and the early-entry markers in `head.S`/`compressed/*`. **Never ship this.** |
+| `kernel/0007-decompressor-xz-lookahead.patch` | 1 | +15/−2 | **Extracted from `0900` — a real bug.**  The LZMA range decoder reads a few bytes past the end marker; `input_data_end` leaves no slack, so `rc_read()` runs off the buffer and faults before the kernel Image exists.  Hands it `_edata` instead.  Session 95 found this by reading `0900` line by line, not by instrumenting. |
+| `kernel/0008-ti-sysc-no-idle-on-init.patch` | 1 | +12/−0 | **Extracted from `0900` — a real workaround.**  A child's runtime-resume does not resume its `ti-sysc` parent, so its first register access can stall on an idled L4 target.  Sets `SYSC_QUIRK_NO_IDLE_ON_INIT` for this machine.  Board workaround, not upstream-ready: the real fix is in `ti-sysc`'s runtime PM. |
+| `kernel/0009-wdt2-pet-timer.patch` | 1 | +92/−0 | **Extracted from `0900` — a real requirement.**  The loader arms WDT2 with a 7.812 s window (`WLDR = 0xfffc1800`) and nothing in mainline pets it, so the board resets a few seconds into boot.  Reprograms to 58.6 s and pets every 10 s from a `late_initcall`.  Belongs in the watchdog driver; lives here because WDT2 must be petted before any driver can probe. |
+| `kernel/0900-debug-instrumentation.patch` | 21 | +869/−6 | **Bring-up instrumentation, debug only.** `pb_event`/`pb_state` checkpoints across `mm/`, `init/`, `kernel/async.c`, `base/power/runtime.c`, `base/dd.c`, `bus/ti-sysc.c`, `gpio-omap.c`, `mmc/core`, `irqchip/irq-gic.c`, the DEBUG_LL ring (`omap4bc.S`, `uncompress.h`) and the early-entry markers in `head.S`/`compressed/*`. **Never ship this.** |
 
-Totals: the production series (0001–0006) is **46 files, +6503/−77**, and with
-`0900` (debug builds only) **68 files, +7407/−85** — see the measured table at the
-end.  That is a deliberate change from the original **67 files, +7546/−84**, not a
-split error.
+Totals (measured, `git apply --numstat` against pristine 7.3.3): the production
+series **0001–0009 is 49 files, +6622/−79**; adding `0900` (debug builds only)
+gives **70 files, +7491/−85**.  The original was **67 files, +7546/−84** — the
+difference is the bring-up tracing that no longer ships plus the lines the new
+patches add.  Not a split error.
 
 ## THE DISQUALIFIER — the tracked config is 0900's config, and booting proved it
 
@@ -214,16 +218,19 @@ defines (see "THE DISQUALIFIER").  Three concrete tasks, in order:
 | `0004-display.patch` | 4 | 1202 | 58 |
 | `0005-board-hacks.patch` | 8 | 111 | 3 |
 | `0006-vendor-prefixes.patch` | 1 | 4 | 0 |
-| `0900-debug-instrumentation.patch` | 22 | 904 | 8 |
-| **production total (0001–0006)** | **46** | **6503** | **77** |
-| **with 0900 (debug builds only)** | **68** | **7407** | **85** |
+| `0007-decompressor-xz-lookahead.patch` | 1 | 15 | 2 |
+| `0008-ti-sysc-no-idle-on-init.patch` | 1 | 12 | 0 |
+| `0009-wdt2-pet-timer.patch` | 1 | 92 | 0 |
+| **production total (0001–0009)** | **49** | **6622** | **79** |
+| `0900-debug-instrumentation.patch` | 21 | 869 | 6 |
+| **with 0900 (debug builds only)** | **70** | **7491** | **85** |
 
 Against the original **67 files, +7546/−84**: the difference is the bring-up
-tracing `0005` no longer carries — 30 `pb_event()` lines plus the
+tracing that no longer ships — 30 `pb_event()` lines plus the
 `PBX`/`PBIRQ`/`PBREQ`/`PBSIO`/`PBM`/`PBINI` calls, the `pb_trace` parameter and
-`pb_mmc_state()` — less the four lines `0006` adds.  Nothing functional moved:
-every board hack's marker was checked present in the built tree
+`pb_mmc_state()` — less the lines the new patches add.  Nothing functional was
+lost: every board hack's marker was checked present in the built tree
 (`dram barrier disabled`, `clk32kg`, the `twl6030` PM_MASTER timeout,
 `pm_runtime_forbid`, the CMD0 `stray stat` fix, the `0xFE800000` DEBUG_LL
 aliases, and the `pvrsgx` Kconfig/Makefile hooks), and the series **builds a
-zImage** (7 462 920 B).
+zImage**.

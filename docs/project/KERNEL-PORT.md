@@ -1,17 +1,23 @@
 # Kernel base — 7.3.3 (port complete; the SGX driver vendored)
 
-> **Session 76: the kernel base and patch are UNCHANGED** — no kernel-source
-> edit, no re-export, no region-0 flash.  That session's work was entirely in the
-> **vendored open SGX driver** (`pvrsgx_*`, a module, in the gitignored
-> `local/work/powervr_sgx` and `local/kernel-tree-sgx`) and in the microkernel.
-> The patch below is the session-67 export and is still current.
+> **Session 95: the patch is now a SERIES, and the series does not yet bootstrap
+> without the debug patch.**  The single `0001-playbook-winchester-7.3.3.patch`
+> below is **archived** at
+> `kernel/archive/monolith/0001-playbook-winchester-7.3.3-monolith.patch`; the
+> current thing to build is `devices/blackberry-playbook/kernel/` (nine numbered
+> patches, mirrored by symlink in `kernel/patches/7.3.3-series/`).  **The unit
+> runs `0001–0006` + `0900`** (region 0 crc `0xD68C2EF8`); the production subset
+> `0001–0006` alone **does not boot yet** — see `ROADMAP 7a-port-boot` and
+> `docs/sessions/session-95-boot-investigation.md`.  The rest of this file
+> describes the archived monolith's content, which the series carries.
 
 The port is **done**: `local/kernel-tree` is upstream **Linux 7.3.3**, the unit
 boots it to the hd3 Nura root (now read-write and grown; report 249) and to the
 region-1 BusyBox userland.
 
 * Base: **upstream 7.3.3** (not the pmOS package, which is still `!armhf`).
-* Patch: `kernel/patches/0001-playbook-winchester-7.3.3.patch`, **67 files /
+* Patch (archived, superseded by the series): `kernel/archive/monolith/
+  0001-playbook-winchester-7.3.3-monolith.patch`, **67 files /
   9 136 lines**, sha256 `d19adff8…`, verified 0 rejects / 67/67 byte-identical
   against pristine 7.3.3 targets (session 67 export).  Session 67 restores the
   **stock `omap_musb_set_mailbox()` call** in `drivers/usb/musb/omap2430.c`

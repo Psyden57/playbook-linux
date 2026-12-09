@@ -5152,3 +5152,34 @@ disturbed (trap 481 avoided).
 `gpu_sync`), `tools/bench/gpu/README.md` ("Session 95" table and the
 `glFinish` trap), five runs at the session-95 bench, and
 `local/kernel-tree/drivers/net/wireless/ti/wlcore/main.c:876-886`.
+
+---
+
+## 149. The debug patch's functional hunks belong in the production series (session 95)
+
+**Decision.**  `0900-debug-instrumentation.patch` is **not** instrumentation only.
+Where a hunk in it changes behaviour, that hunk is moved into its own production
+patch and removed from `0900`.  Three have been moved:
+
+| new patch | what it does | why it was inside `0900` |
+|---|---|---|
+| `0007-decompressor-xz-lookahead` | hands the LZMA decoder `_edata` instead of the tightly sized `input_data_end`, so `rc_read()` cannot run off the buffer | it was added while instrumenting the decompressor |
+| `0008-ti-sysc-no-idle-on-init` | sets `SYSC_QUIRK_NO_IDLE_ON_INIT` for this machine so an idled L4 target cannot stall a child's first register access | it was added while chasing that stall |
+| `0009-wdt2-pet-timer` | reprograms WDT2 to 58.6 s and pets it every 10 s | it was added while instrumenting the GIC probe |
+
+**Why this is a decision and not a cleanup detail.**  The brief's requirement is
+that the debug patch can be dropped without losing a capability.  That was
+believed to be **true** after the `pb_event` calls were removed from `0005`, and
+it is **false**: measured on the unit, `0001–0006` with no `0900` does not boot.
+The three pieces above are necessary-but-insufficient; at least one more
+functional hunk remains in `0900`, and the tracked config additionally requires
+`CONFIG_DEBUG_PLAYBOOK_BC`, a symbol only `0900` defines.
+
+**The rule that follows.**  When a patch is labelled "instrumentation", every
+hunk in it must still be proved non-functional, and the test is a **boot**, not a
+build.  A build proves the symbols resolve; it does not prove the machine runs.
+`ROADMAP 7a-port-boot` carries the measurement and the next experiment.
+
+**Evidence.**  `docs/sessions/session-95-boot-investigation.md` (what was ruled
+out and how), `docs/sessions/session-95.md` "Step 1", `ROADMAP 7a-port-boot`,
+traps 489/490.
