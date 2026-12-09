@@ -398,12 +398,28 @@ command, the three states, the A/B),
   **Later in session 95, `0005` became functional only:** — its remaining
   `PBX`/`PBIRQ`/`PBREQ`/`PBSIO`/`PBM`/`PBINI` tracing, the `pb_trace` parameter
   and `pb_mmc_state()` are gone too, taking `omap_hsmmc.c` from +141/−5 to
-  +26/−3.  **And the series is proven to build:** pristine 7.3.3 + 0001–0005
-  (no `0900`) + `kernel/winchester-7.3.3.config` + the vendored pvrsgx drop
-  produces a **zImage (7 462 920 B, against the running 7 472 136 B)** and the
-  board DTB (96 507 B).  The strip also **fixed a real bug**: `device_link_add()`
-  had been an argument *inside* a multi-line `pr_debug()`, so its side effect
-  only happened with debug output enabled; it is now a statement.
+  +26/−3.  **The strip also fixed a real bug:** `device_link_add()` had been an argument
+  *inside* a multi-line `pr_debug()`, so its side effect only happened with
+  debug output enabled; it is now a statement.
+
+  **BUT IT DOES NOT BOOT WITHOUT `0900`, and that is the real finding
+  (session 95, measured on the unit).**  `kernel/winchester-7.3.3.config` carries
+  `CONFIG_DEBUG_PLAYBOOK_BC=y`, and **that symbol is defined only in `0900`**.
+  Without it kconfig drops the unknown symbol *silently*, `DEBUG_LL_INCLUDE`
+  falls through to `debug/8250.S`, and `EARLY_PRINTK=y` then writes to **UART1
+  at 0x4806a000 — which the board DTS does not enable** (only `&uart2` is).
+  Measured: `0001–0006 + 0900` **boots** (`7.3.3 #2 SMP`, desktop up, panel
+  correct); `0001–0006` without `0900` lights the backlight, shows both Tux, then
+  **resets in 1–2 s in a loop**.  So "it builds" was true and "it boots" was
+  false, and the earlier note here that called the build proof a boot proof was
+  wrong.
+
+  **The first task is therefore not a boot test but a fix:** move
+  `DEBUG_PLAYBOOK_BC` and the safe `omap4bc.S` backend out of `0900` into the
+  production series, and give the production config no dependency on `0900` —
+  noting that setting `DEBUG_LL=n` alone is not enough, because upstream 7.3.3
+  falls back to a `mach/debug-macro.S` that does not exist for OMAP
+  (`arch/arm/Kconfig.debug:1536`) and `debug.o` then fails to compile.
   **Still open before submission, and it is more than "a boot":**
   (1) **the board DT fails `dtbs_check`** — ~273 lines from *pre-existing* issues
   (`simple-pm-bus` nodenames, `clock-output-names` without `#clock-cells`,

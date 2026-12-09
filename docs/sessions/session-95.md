@@ -253,6 +253,45 @@ de-traced `0005` is the one in the tree; the regeneration path is recorded in th
   correctly, and because the six patches are disjoint, checking each
   independently is equivalent to applying them in sequence.
 
+## The boot test — what it proved, and two mistakes made getting there
+
+Asked directly whether the split "builds into something that runs", I built it
+and flashed region 0.  Four flashes, and the honest summary is **one success and
+two invalid experiments**:
+
+1. **`0001–0006` without `0900` → boot loop.**  Backlight on, both Tux (SMP up),
+   then a reset in 1–2 s, repeating.  The panel *did* light that time, so it was
+   dying after SMP init, not in the decompressor.
+2. **`0001–0006 + 0900` → BOOTS.**  `7.3.3 #2 SMP Tue Dec 8 21:08:38`, panel
+   correct, desktop up, `cheip-shell` holding `card0`, 0 `PVR_K:(Error)`, touch
+   and audio present.  **This is the first kernel built from the split series,
+   and it runs.**
+3. **A "production" build with `DEBUG_LL` disabled → did not actually build.**
+   The config edit left a stale `arch/arm/kernel/debug.o`, so `make` reported
+   success while reusing the old object.  Flashing it was pointless.
+4. **Then `DEBUG_LL=n` failed to compile at all**, because upstream 7.3.3's
+   `DEBUG_LL_INCLUDE` falls back to `mach/debug-macro.S`, which does not exist
+   for OMAP (`arch/arm/Kconfig.debug:1536`).
+
+**The finding is real and it disqualifies the split as an upstream submission
+today:** `kernel/winchester-7.3.3.config` carries `CONFIG_DEBUG_PLAYBOOK_BC=y`,
+a symbol **defined only in `0900`**.  Without `0900` kconfig drops it silently,
+`DEBUG_LL_INCLUDE` resolves to `debug/8250.S`, and `EARLY_PRINTK` then writes to
+**UART1 at 0x4806a000 — which the board DTS does not enable** (only `&uart2`).
+That is a hang, and the watchdog resets into the loop in (1).  **"It builds" was
+true; "it boots" was false; and I had written the build up as if it proved the
+second.**
+
+**Cost:** the loops spent `BOOTCTR_FCTRY` from `0x31` to `0x21`.  It tops up only
+below `0x1e`, so it had not yet self-healed — a few normal boots will do it.  A
+lesson for the traps: a failed boot image is not free, and an unverified build
+must not be flashed at all.
+
+**The way out was verified before any of this:** the running image was read back
+off media (`LoadEnd` at `+0x08` → `0x9F7658` bytes → CRC `0x02C1DDC2`
+recomputing), saved to `local/work/region0-wayback/`, and used to restore the
+unit twice.
+
 ## Not attempted, deliberately
 
 * **Step 3, the glyph/icon defect.**  It is intermittent, every session-94 A/B

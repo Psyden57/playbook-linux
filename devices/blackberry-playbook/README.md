@@ -40,6 +40,45 @@ Totals: the production series (0001–0006) is **46 files, +6503/−77**, and wi
 end.  That is a deliberate change from the original **67 files, +7546/−84**, not a
 split error.
 
+## THE DISQUALIFIER — the tracked config is 0900's config, and booting proved it
+
+**The production series (0001–0006) compiles, but it does not boot, and the
+reason is the config, not the patch.**  `kernel/winchester-7.3.3.config` carries
+`CONFIG_DEBUG_PLAYBOOK_BC=y`, and **that symbol is defined only in `0900`**
+(`arch/arm/Kconfig.debug`).  Apply 0001–0006 without `0900` and kconfig drops the
+unknown symbol **silently**, then `DEBUG_LL_INCLUDE` falls through its default
+chain to `debug/8250.S`, pulling in `DEBUG_OMAP2UART1=y` and `DEBUG_UART_8250=y`
+— early printk aimed at **UART1 at 0x4806a000**, which the board DTS does not
+enable (only `&uart2` is).  With `EARLY_PRINTK=y` the kernel writes to an
+unclocked target before `omapdrm` probes.
+
+**Measured, not reasoned** (session 95, on the unit):
+
+| build | result |
+|---|---|
+| 0001–0006 **+ 0900**, tracked config | **boots**; `7.3.3 #2 SMP`, desktop up, panel correct |
+| 0001–0006 **without 0900**, same config | backlight on, both Tux on screen, then **resets in 1–2 s**, looping |
+
+So "the production series builds and has no `pb_event` dependency" was true but
+**incomplete**: it has a *runtime* dependency on `0900`'s Kconfig, which is worse
+because it fails silently.  **This is a real upstreaming disqualifier** and it is
+not yet fixed.  What a fix has to do (not done):
+
+* move `DEBUG_PLAYBOOK_BC` out of `0900` into `0005`/its own patch, so the
+  symbol exists in the production series and the safe `omap4bc.S` backend is
+  available without the tracing patch; or
+* ship a production config that does not reference `DEBUG_PLAYBOOK_BC` and sets
+  `DEBUG_LL=n`, `EARLY_PRINTK=n` — **and removes `CONFIG_DEBUG_LL_INCLUDE`
+  entirely**, because with `DEBUG_LL` off this kernel's Kconfig falls back to
+  `mach/debug-macro.S` (which does not exist for OMAP) and `debug.o` fails to
+  compile.  That dangling fallback is upstream 7.3.3's own bug
+  (`arch/arm/Kconfig.debug:1536`), so the config must not rely on it.
+
+Two flashing mistakes made while finding this are recorded as traps so they are
+not repeated: a build that "succeeds" while reusing a stale `debug.o` is not a
+build (the config edit looked validated and was not), and `build_kernel_image.py`
+overwrites the tracked image on *any* argument (trap 488).
+
 ## Device-tree bindings — required to upstream, and the original patch had none
 
 `kernel/bindings/` holds a YAML binding for each device with a `compatible`
@@ -93,13 +132,16 @@ remains is behaviour.  **Verified four ways:**
    and contain no `pb_` reference;
 2. the resulting `omap_hsmmc.c` **compiles with no warnings and no errors**
    (`make ARCH=arm CROSS_COMPILE=arm-linux- drivers/mmc/host/omap_hsmmc.o`);
-3. **the whole series builds a bootable kernel** — pristine 7.3.3 + `0001`–`0005`
-   (no `0900`) + `kernel/winchester-7.3.3.config` + the vendored pvrsgx drop
-   produces `arch/arm/boot/zImage` at **7 462 920 B**, against the running
-   kernel's 7 472 136 B (a 9 KB difference — the tracing that is no longer
-   there), and `omap4-winchester.dtb` at 96 507 B with the board's own nodes
-   present;
+3. the whole series **builds** a zImage and the board DTB from pristine 7.3.3 +
+   `0001`–`0006` (no `0900`) + `kernel/winchester-7.3.3.config` + the vendored
+   pvrsgx drop;
 4. `0900` still applies cleanly on top for a debug build.
+
+**But it does not BOOT, and that is the finding of this session** — see "THE
+DISQUALIFIER" above.  Compiling was the wrong test; the config silently requires
+a symbol `0900` defines, and without it early printk is aimed at a UART the board
+does not wire, so the kernel dies 1–2 s after SMP with the panel lit and Tux on
+screen.  **"Builds" must never again be written as if it meant "boots".**
 
 (The kernel build was done out-of-tree in a scratch copy, since removed; the bench
 kernel tree was not modified, verified by md5.)
@@ -149,10 +191,18 @@ above is resolved, and it must never be part of a production series.
 
 ## Status
 
-This is **step 1 of session 95**: the inventory and the shape.
-It is **not yet** an upstream submission — `0005` and `0900` are the two
-patches that must change first, and the `pb_event` entanglement is the concrete
-task.  `device.json` records what works and what is missing on the unit.
+**Not ready to submit, and the reason is now proven rather than suspected.**
+The split and the bindings are done, but the **production series does not boot
+without `0900`** because the tracked config requires a symbol only `0900`
+defines (see "THE DISQUALIFIER").  Three concrete tasks, in order:
+
+1. get `DEBUG_PLAYBOOK_BC` (and the safe `omap4bc.S` backend) out of `0900` so
+   the production series can boot on its own — the single most important item;
+2. a production config that does not depend on `0900` *and* does not hit
+   upstream's `mach/debug-macro.S` dangling fallback;
+3. the board DT `dtbs_check` cleanup (~273 pre-existing lines).
+
+`device.json` records what works and what is missing on the unit.
 
 ## Measured totals (authoritative: `git apply --numstat` against pristine 7.3.3)
 

@@ -5652,6 +5652,49 @@ report 121 §3/§11/§12.
            crash looks like a hardware bug.  (Session 95 found the symptom;
            the cause was found later in session 95.)
 
+488. **`tools/build_kernel_image.py` has NO option parsing — ANY argument builds
+           and overwrites `boot/chainloader/kernel.img`.**  It reads
+           `ZIMAGE`/`DTB`/`OUTDIR`/`EP_TICKS`/`BL_PROBE` from the *environment*
+           and ignores `argv` entirely, so the natural habit
+
+           ```
+           python3 tools/build_kernel_image.py --help     # ← THIS BUILDS
+           ```
+
+           silently replaced the running image (`0x02C1DDC2`, sha256
+           `70474c01…`, 10 450 520 B) with an older build from the default
+           `local/kernel-tree` (`0xBC5FB130`, 10 452 788 B, byte-identical to
+           `local/work/kernel-restore-20261126.img`).  **No flash happened, so the
+           unit was never at risk** — but the image FILE is the documented way
+           back for a region-0 flash, and it was the only copy of that build.
+
+           **Recovery, done in session 95, and the reason it worked:** the running
+           image is on media, and the builder's layout makes it trivially
+           recoverable by reading back `LoadEnd` (the builder writes
+           `BASE + end` at image offset `0x08`, so `end = LoadEnd - 0x800FF800`):
+
+           ```python
+           f = open("/dev/mmcblk1", "rb"); f.seek(0x8100000)   # region 0 IFS slot
+           loadend = struct.unpack("<I", f.read(0x40)[8:12])[0]
+           img = open(...  # read (loadend - 0x800FF800) bytes from 0x8100000
+           ```
+
+           That read back exactly `0x9F7658` bytes with `end-8` magic `0xD7C82D1F`
+           and `end-4` CRC **`0x02C1DDC2` recomputing correctly**, i.e. the real
+           running image, byte-for-byte (`sha256 70474c01…`).  Regenerating
+           `chainloader_kernel.S` from those sizes and reassembling reproduced the
+           embedded chainloader **byte-identically**, so the whole working tree is
+           consistent again.  **A copy is now kept at
+           `local/work/region0-wayback/kernel-running-0x02C1DDC2.img`** — do not
+           rely on `boot/chainloader/kernel.img` alone.
+
+           **Rules:** never pass an argument to `build_kernel_image.py` expecting
+           it to be parsed; to build a *test* image, set `OUTDIR=/tmp/…` (or
+           `ZIMAGE=`/`DTB=`) in the environment so the tracked path is untouched;
+           and keep a named copy of the running image under `local/work/` before
+           any build.  The same hazard class as trap 484 — a tool that answers
+           confidently to a question it does not understand.  (Session 95.)
+
 ## 3. Corrections to older reports
 These corrections are preserved deliberately.
 
