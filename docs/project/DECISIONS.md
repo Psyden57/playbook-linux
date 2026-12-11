@@ -5254,11 +5254,12 @@ files cannot load on 7.3.3 (trap 498).
 2. **Device hygiene**: `cheip-device-blackberry-playbook` r3 removes the
    Lumia `cheip-firmware` service from the default runlevel and overrides
    the Lumia `wifi.powersave=2` with `0` (inert on wl12xx, but not ours).
-3. **Pin the OTA**: the Cheip OTA (`cheipstudio-cmyk.github.io`) replaces
-   the A9 shell with upstream builds (0.6.40, vfp4, no retry), so the unit
-   pins that host to `127.0.0.1` and keeps the 0.6.40 binary only as a
-   backup (`/root/cheip-shell-0.6.40-r0.bin`). Any future image must pin
-   or disable the OTA for this device.
+3. **Pin the OTA**: the rootfs was on `cheip-shell` 0.6.40 (source not
+   established — install-time repo vs OTA; no retry, not our A9 0.6.34
+   build), so the unit pins the OTA host (`cheipstudio-cmyk.github.io`) to
+   `127.0.0.1` and keeps the 0.6.40 binary only as a backup
+   (`/root/cheip-shell-0.6.40-r0.bin`). Any future image must pin or
+   disable the OTA for this device.
 
 **Open**: the full-band wl12xx scan is erratic (0–29 BSS; directed scans
 are reliable — trap 502). That is the next experiment (HANDOFF §3).

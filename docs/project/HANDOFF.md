@@ -10,8 +10,8 @@ session-97 close. See `docs/sessions/NUMBERING.md`.
 > **minutes**; the session-96 "Wi-Fi broken" was a **5-second measurement
 > window** and the same multi-minute behaviour reproduces on the catacomb
 > hand stack; Cheip's packages leak a **Lumia `cheip-firmware` service** and
-> `wifi.powersave=2`; its **OTA replaced the A9 shell with 0.6.40**; a
-> patched shell retry + `cheip-device` r3 are deployed.
+> `wifi.powersave=2`; its rootfs was on **`cheip-shell` 0.6.40, not the A9
+> 0.6.34 build**; a patched shell retry + `cheip-device` r3 are deployed.
 
 > **THE ONE JOB NEXT: make Wi-Fi discovery/association reliable** (the
 > full-band scan is erratic — 0–29 BSS, the AP vanishes for minutes) and
@@ -43,7 +43,7 @@ fastboot/pmbootstrap-flash (CRC chainloader + pre-OS 0xF7 flasher,
 | `BOOTCTR_FCTRY` | **`0x2a`** (`pbrpmb: topup: 0x2a >= threshold 0x1e, no write`) — health check; `/init` tops up below `0x1e` |
 | OS/session | **Linux**, clean Cheip stack; shell patched 0.6.34 (`md5 fe2e9dca…`, A9) on the software renderer, 60 fps |
 | `wlan0` | **connected** to `TeleCentro-AW` (`58:90:43:66:e8:77`, ch11/2462, -34 dBm), `192.168.0.232/24` |
-| console | dropbear **enabled in the default runlevel**; **SSH `172.16.42.1`** — the host must add `172.16.42.2/24` to `enp8s0f3u1i2` (the RNDIS function). ACM shell on ttyGS1 (`/dev/ttyACM0`, `pkexec chmod 666`). No QNX door (Linux). The host key files are the project's `local/secrets/rsa` + the operator's `~/.ssh/id_ed25519` |
+| console | **SSH `172.16.42.1`** — served by a dropbear that `cheip-remote` (cheip-shell) launches (`-R -s -g -p 172.16.42.1:22`); there is **no dropbear runlevel service**, so it lives while the shell does (the ACM shell is the fallback). The host must add `172.16.42.2/24` to `enp8s0f3u1i2` (the RNDIS function). ACM shell on ttyGS1 (`/dev/ttyACM0`, `pkexec chmod 666`). No QNX door (Linux). Host keys: the project's `local/secrets/rsa` + the operator's `~/.ssh/id_ed25519` |
 | panel | connected, `bl_power` 0; never-blank timeout |
 | battery | Full, 100 %, 3.917 V |
 
@@ -56,7 +56,7 @@ leave the clean stack (recommended).
 **Device-side files deployed this session** (the `cheip5` image was
 re-flashed, so these were re-applied): `/usr/bin/cheip-shell` =
 `local/work/build96/cheip-shell-r2` (`fe2e9dca…`); backups
-`/root/cheip-shell-0.6.40-r0.bin` (the OTA binary), `/root/cheip-shell.old-r1`;
+`/root/cheip-shell-0.6.40-r0.bin` (the 0.6.40 binary), `/root/cheip-shell.old-r1`;
 `/etc/hosts` pins `cheipstudio-cmyk.github.io` to `127.0.0.1`; the `AW`
 NetworkManager profile (the operator's PSK); `cheip-device` r3 installed
 (its post-install removed `cheip-firmware` from the default runlevel);
@@ -84,10 +84,10 @@ NetworkManager profile (the operator's PSK); `cheip-device` r3 installed
   NULL guards are in `0003` (and were added to the `kernel-tree` and
   `kernel-tree-sgx` trees for this session's A/B builds).
 * **Cheip globals**: `cheip-shell` installs `cheip-firmware` (Lumia
-  wcn36xx loader) and `wifi.powersave=2`; the OTA
-  (`cheipstudio-cmyk.github.io`) replaced the A9 shell with 0.6.40
-  (vfp4, no retry). The device now pins the OTA host and runs the patched
-  0.6.34 binary.
+  wcn36xx loader) and `wifi.powersave=2`. The rootfs was on `cheip-shell`
+  **0.6.40** (source not established — install-time repo vs OTA, §5);
+  0.6.40 lacks the retry and is not our A9 0.6.34 build. The device pins
+  the OTA host and runs the patched 0.6.34 binary.
 * **Scan behaviour**: full-band scans are erratic (0–29 BSS; the AP absent
   for minutes); a directed scan (`iw … scan freq 2462`) is reliable.
 * **No RPMB/NVRAM/MCT write by the agent** (boot-time `/init` top-up only);
@@ -111,7 +111,7 @@ NetworkManager's full-band scan?
 **Steps.**
 1. Confirm the AP is up with a directed scan on 2462; note signal.
 2. Arm A (control): NM default full scan + `nmcli con up`; measure the
-   three metrics over ~5 runs.
+   metrics over ~5 runs.
 3. Arm B: same, with a directed/known-channel scan policy. Options:
    `nmcli` scan config, a supplicant `bgscan`, or (cheapest) have the
    shell/NM scan the known channel before activation. Measure the same.
@@ -165,7 +165,7 @@ r3 apk is built at
   makes it non-blocking. *Settle with:* a non-printk instrument or a
   controlled PA/thermal test.
 * **The intermittent full-band scan** (0–29 BSS). *Settle with:* §3.
-* **The 0.6.40 OTA drift** (how the rootfs got it; whether the 0.6.40 UI is
+* **The 0.6.40 version drift** (how the rootfs got it; whether the 0.6.40 UI is
   expected on this port). *Settle with:* the pmbootstrap install log and the
   Cheip repo's 0.6.40 source (not in the local clone).
 * **The shell r2 apk** was not packaged (the qemu `check()` was killed; the

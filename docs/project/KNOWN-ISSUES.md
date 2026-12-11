@@ -5868,14 +5868,16 @@ report 121 §3/§11/§12.
            `0003` guards fix it; a kernel without them can boot and SSH,
            but not test net. (Session 97.)
 
-500. **The Cheip OTA replaces the device's A9 shell.** The clean rootfs's
-           OTA (`cheipstudio-cmyk.github.io`) updated `cheip-shell` to
-           0.6.40; the upstream binary is not the A9 build (the port's
-           0.6.34 uses `cortex-a9 +neon` without `vfp4`) and lacks the
-           Wi-Fi retry. The unit pins the OTA host to `127.0.0.1` and runs
-           the patched 0.6.34 (`fe2e9dca…`); the 0.6.40 binary is kept at
-           `/root/cheip-shell-0.6.40-r0.bin`. Any image build must pin or
-           disable the OTA for this device. (Session 97.)
+500. **The Cheip rootfs can end up on an upstream `cheip-shell` (0.6.40),
+           not the port's A9 build.** The clean rootfs's apk database listed
+           0.6.40; whether it came from the install-time repo or the OTA
+           (`cheipstudio-cmyk.github.io`) is not established. It lacks the
+           Wi-Fi retry and is not our A9 0.6.34 build (a `vfma`/`vrint`
+           disassembly count is not a discriminator: our A9 build shows a
+           similar count). The unit pins the OTA host to `127.0.0.1` and
+           runs the patched 0.6.34 (`fe2e9dca…`); the 0.6.40 binary is kept
+           at `/root/cheip-shell-0.6.40-r0.bin`. Any image build must pin
+           or disable the OTA for this device. (Session 97.)
 
 501. **Cheip's `cheip-shell` installs Lumia-735-global services and
            configs.** It ships `/etc/init.d/cheip-firmware` + its

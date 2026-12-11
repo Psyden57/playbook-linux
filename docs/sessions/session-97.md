@@ -1,4 +1,4 @@
-# Session 97 (absolute) — the clean stack associates; the "blocker" was a measurement window; Cheip's Lumia-global configs and OTA drift
+# Session 97 (absolute) — the clean stack associates; the "blocker" was a measurement window; Cheip's Lumia-global configs and version drift
 
 > Numbering: absolute 97 = Linux-era 91 (see `NUMBERING.md`).
 
@@ -67,13 +67,17 @@ package + shell retry) before the wrap-up.
   * `/etc/NetworkManager/conf.d/cheip-wifi.conf` with
     `wifi.powersave=2` (a wcn36xx workaround). The wl12xx driver ignores
     mac80211 PS changes, so it is inert here, but it should not apply.
-* **The Cheip OTA replaced the A9 shell.** The clean rootfs's OTA
-  (`https://cheipstudio-cmyk.github.io/cheip-os/ota/stable`) had updated
-  `cheip-shell` to **0.6.40-r0**; that binary contains vfp4
-  (`vfma`/`vrint`) instructions, and it does not have the Wi-Fi retry.
-  The pmaports package is 0.6.34 (the A9 build). The OTA host is now
-  pinned to `127.0.0.1` in `/etc/hosts` on the unit and the 0.6.40 binary
-  is kept at `/root/cheip-shell-0.6.40-r0.bin`.
+* **The rootfs was on `cheip-shell` 0.6.40, not the pmaports 0.6.34.** The
+  apk database listed **0.6.40-r0**. Whether it came from the install-time
+  repo or the OTA (`https://cheipstudio-cmyk.github.io/cheip-os/ota/stable`)
+  is not established (the OTA log shows failed attempts; see Unknown).
+  0.6.40 lacks the Wi-Fi retry (its strings show the single `--wait 40`
+  activation), and it is not our A9 0.6.34 build. A disassembly
+  `vfma`/`vrint` count is **not** a discriminator — our A9 build shows 641
+  hits, the pre-deploy binary 643, the unstripped 0.6.40 968 — so no
+  A9-incompatibility claim is made. The OTA host is now pinned to
+  `127.0.0.1` in `/etc/hosts` on the unit and the 0.6.40 binary is kept at
+  `/root/cheip-shell-0.6.40-r0.bin`.
 * **The robustness fix is deployed.** `cheip-shell`'s `wifi_connect` now
   writes the keyfile with `autoconnect-retries=0` and retries
   `nmcli connection up` for up to 300 s (the UI keeps "Connecting…"),
@@ -93,9 +97,12 @@ package + shell retry) before the wrap-up.
   catacomb stack is `local/work/nura/images/
   blackberry-playbook-root-gpu-20261125.img` (`5d3eac8f…`) + a kernel
   from `local/work/region0-wayback/` (or the re-built working `img99`).
-  Host-side SSH: dropbear is in the default runlevel; the host adds
-  `172.16.42.2/24` to `enp8s0f3u1i2` (the RNDIS function answers at
-  `172.16.42.1`; the NCM `169.254.0.1` appears on the catacomb rootfs).
+  Host-side SSH: dropbear is **not** a runlevel service on this image; it
+  is launched by `cheip-remote` (cheip-shell) as
+  `dropbear -R -s -g -p 172.16.42.1:22`, so it lives while the shell does
+  (the ACM shell is the fallback). The host adds `172.16.42.2/24` to
+  `enp8s0f3u1i2` (the RNDIS function answers at `172.16.42.1`; the NCM
+  `169.254.0.1` appears on the catacomb rootfs).
 
 ## Inferred (reasoning from evidence, not directly measured)
 
@@ -152,7 +159,7 @@ package + shell retry) before the wrap-up.
 * **The intermittent full-band scan** (0–29 BSS, AP absent for minutes).
   *Settle with:* a directed-scan policy or a supplicant `bgscan` tuning;
   measure with the operator's AP back on 2.4 GHz.
-* **The 0.6.40 OTA drift**: how the rootfs got `cheip-shell 0.6.40`
+* **The 0.6.40 version drift**: how the rootfs got `cheip-shell 0.6.40`
   (install-time repo vs the OTA), and whether the 0.6.40 UI is expected
   on this port. The pmaports package is 0.6.34 with the A9 deviation.
   *Settle with:* the pmbootstrap install log and the Cheip repo's 0.6.40
@@ -191,6 +198,6 @@ package + shell retry) before the wrap-up.
   (kernel-tree-sgx working source + guard, `0x0D30D01B`);
   on media: `imgpmb5` (`0x8A551A42`). The catacomb/wayback images are
   unchanged.
-* Device-side: `/root/cheip-shell-0.6.40-r0.bin` (the OTA binary backup),
+* Device-side: `/root/cheip-shell-0.6.40-r0.bin` (the 0.6.40 binary backup),
   `/root/cheip-shell.old-r1` (pre-deploy), the card root, and the
   SSH keys re-installed via ACM (the fresh cheip5 image lacked them).
