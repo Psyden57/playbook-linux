@@ -29,12 +29,12 @@ GPU module loads, audio module loads, USB gadget, ACM shell) works.
 | OS | **Linux `7.3.3 #6-winchester SMP`** (pmbootstrap r5), Cheip OS session via `cheip-shell` service. No restore required |
 | region 0 | crc **`0x8A551A42`** — LoadEnd `0x80B16654` read from media (raw `0x8100000`); image file `local/work/build96/imgpmb5/kernel.img` |
 | region 1 | sha256 **`fe1037c2d3c144fe…`** (64 MiB @ raw `0x29000000`, measured) — **differs from the session-95 close value; cause unknown, see session-96 note** |
-| hd3 | clean cheip rootfs (cheip5 image sha256 `ce71f4fe…`, flashed at `0x4915`); ext4 magic `53ef` at raw `0x49000438`. Way back: `local/work/nura/images/blackberry-playbook-root-gpu-20261125.img` (`5d3eac8f…`) |
+| hd3 | clean cheip rootfs (**cheip4** image content + live-applied NM conf/timeout; cheip5 built but not yet flashed); ext4 magic `53ef` at raw `0x49000438`. Way back: `local/work/nura/images/blackberry-playbook-root-gpu-20261125.img` (`5d3eac8f…`) |
 | `BOOTCTR_FCTRY` | **`0x21`** (`pbrpmb: topup: 0x21 >= threshold 0x1e, no write`) |
 | CPU | `nproc` 2 |
 | GPU | `pvrsrvkm_omap4_sgx540_120` loaded (r5 modules), 0 `PVR_K:(Error)`; scanout `card0-LVDS-1` connected 1024x600; desktop on software renderer |
 | modules | r5-built set in `/lib/modules/7.3.3` (wlcore_sdio + mcbsp load, 0 CRC disagrees); working-kernel set backed up on-device at `/root/modbackup66/` |
-| net | Cheip NCM gadget enumerates (`1d6b:0104`); guest `usb0` 169.254.0.1 (carrier DOWN after NM was stopped for diagnosis — `ip link set usb0 up` or reboot restores); **no sshd** (`--no-sshd` install); ACM shell on ttyGS1 is the dev channel; `wlan0` disconnected (see above) |
+| net | Cheip NCM gadget enumerates (`1d6b:0104`); guest `usb0` 169.254.0.1 (carrier currently DOWN, NM+wpa stopped for diagnosis — `rc-service networkmanager start` or reboot restores); **no sshd** (`--no-sshd` install); ACM shell on ttyGS1 is the dev channel; `wlan0` disconnected (see above) |
 | panel | connected, `bl_power` 0; screen timeout set never-blank live (`prefs.screen_timeout=5` in `/root/.local/share/cheip/data.json`), baked script in cheip-device r2 |
 | battery | `Full`, 100 %, 4.149 V |
 

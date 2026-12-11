@@ -50,12 +50,12 @@ no fastboot/pmbootstrap-flash (CRC chainloader + pre-OS 0xF7 flasher,
 |---|---|
 | region 0 | **crc `0x8A551A42`** — pmbootstrap r5 kernel (`7.3.3 #6-winchester SMP`); LoadEnd `0x80B16654` read from media. File: `local/work/build96/imgpmb5/kernel.img` |
 | region 1 | **`fe1037c2d3c144fe…`** (64 MiB @ raw `0x29000000`, measured) — differs from session-95's `20a5edd3…`; cause unknown (no region-1 write in session-96 flash logs) |
-| hd3 | pmbootstrap `ui=cheip` rootfs (cheip5 image `ce71f4fe…` content + live-applied NM conf/timeout); ext4 magic `53ef`. Way back: `local/work/nura/images/blackberry-playbook-root-gpu-20261125.img` (`5d3eac8f…`) at `0x4915` |
+| hd3 | pmbootstrap `ui=cheip` rootfs (**cheip4** image content + live-applied NM conf/timeout; the cheip5 image `ce71f4fe…` with those baked in is built but **not yet flashed**); ext4 magic `53ef`. Way back: `local/work/nura/images/blackberry-playbook-root-gpu-20261125.img` (`5d3eac8f…`) at `0x4915` |
 | `BOOTCTR_FCTRY` | **`0x21`** (health check; image `/init` tops up below `0x1e`) |
 | OS/session | **Linux, Cheip OS lockscreen up** (software renderer, 60 fps fixed). Shell stable (no crash loop since A9 rebuild) |
 | modules | r5-built set loads clean (0 CRC disagrees): pvrsrvkm, wlcore_sdio, mcbsp ✓. Working-kernel set backed up on-device `/root/modbackup66/` |
 | Wi-Fi | **BROKEN in clean stack** — see §3. Scans work (slow, 1–3 min); auth always times out; FW watchdog counts accumulate |
-| console | **ACM autologin shell on ttyGS1** (host `/dev/ttyACM0`, prompt `playbook:~#`); **no SSH** (`--no-sshd` install; NCM `usb0` carrier may be DOWN after NM stops — `ip link set usb0 up` or reboot). pbcon's prompt matcher doesn't recognise `playbook:~#` — drive ACM with pbraw/short python writes |
+| console | **ACM autologin shell on ttyGS1** (host `/dev/ttyACM0`, prompt `playbook:~#`); **no SSH** (`--no-sshd` install; NCM `usb0` carrier currently DOWN — `ip link set usb0 up` or reboot; a manual dropbear once bound to 169.254.0.1 died with its boot). **NM and wpa_supplicant were stopped for Wi-Fi diagnosis and left stopped** — `rc-service networkmanager start` restores them. pbcon's prompt matcher doesn't recognise `playbook:~#` — drive ACM with pbraw/short python writes |
 | panel | connected, `bl_power` 0; screen timeout set never-blank live (`prefs.screen_timeout=5`) |
 | battery | Full, 100 %, 4.149 V |
 
@@ -76,7 +76,8 @@ Nov-25 hd3 image — or simply leave the clean stack (recommended).
 * `0009` rewritten (trap 493): WSPR enable **resumes**, WTGR **reloads**;
   polled disable at `gic_of_init` bridges the loader window; immediate
   WTGR kick after enable. The old "pet" was a poll-less *disable* — the
-  working kernel has run with WDT2 off since late_initcall all along.
+  working kernel therefore runs with WDT2 off since late_initcall
+  (inferred from mainline register semantics; see session-96 note).
 * `0900` stripped accordingly; still applies on top (verified). 0003
   gained composite.h NULL-guards (trap: u_ether eth_open oops when
   dyndbg fires pre-bind).
@@ -108,7 +109,8 @@ Measured: firmware loads, scans succeed (slowly), auth to the correct
 BSSID times out in ~33 ms (3 tries), FW watchdog fires spontaneously
 (counts climb per boot), MAC stable (trap-487 conf live+baked), both
 NVS variants A/B'd (no change), regulatory fine (ch11 TX allowed,
-20 dBm), NM/wpa versions match hand cache (NM 1.58.1). Hand stack
+20 dBm), NM 1.58.1 matches the hand-cache apk (wpa_supplicant version
+not compared). Hand stack
 (working kernel + hand rootfs) associated 11/11. Prime suspect:
 Alpine-gcc codegen in the pmbootstrap kernel build. The host-built
 kernel (img17) + clean rootfs froze twice at the lockscreen with dead
@@ -125,8 +127,10 @@ tests the compiler cleanly.
   boots and gives an ACM shell. No flash needed to start.
 * Host-built modules already stripped:
   `local/work/build96/hostmods/{wlcore,wl12xx,wlcore_sdio}.ko`
-  (Buildroot-gcc, CRCs verified compatible: source-identical
-  preprocessing, `__pm_runtime_resume 0xa7ec91ee` both sides).
+  (Buildroot-gcc; CRCs *expected* compatible — source/config
+  preprocessing identical, host-side `__pm_runtime_resume 0xa7ec91ee`
+  measured; r5-side value inferred, not directly measured — if the
+  swap fails CRC, that assumption itself is the finding).
 * ACM helper pattern (pbcon's matcher fails on `playbook:~#`; use short
   python writes; long inputs garble — keep commands short).
 
@@ -140,10 +144,11 @@ tests the compiler cleanly.
    NVS transfer in session 96; or start dropbear bound to usb0's
    169.254.0.1 and scp — dropbear host key already generated at
    `/etc/dropbear/` on hd3), `depmod -a 7.3.3`.
-3. `iw dev wlan0 connect TeleCentro-AW 2412 58:90:43:66:e8:77` (2712 =
-   ch11; operator supplies PSK via UI-created profile OR use the
-   saved profile if one persisted), watch dmesg auth lines; also try
-   the UI connect path with NM restarted.
+3. `iw dev wlan0 connect TeleCentro-AW 2412 58:90:43:66:e8:77` (2412 =
+   ch11; open-auth attempt — tests mgmt TX/RX without any PSK), watch
+   dmesg auth lines; also try the UI connect path with NM restarted
+   (operator enters the PSK there; failed attempts do not persist
+   profiles, verified).
 
 **What each result means.**
 * **Auth succeeds with host modules** → Alpine-gcc codegen in wlcore/
@@ -240,8 +245,9 @@ stack (working kernel) associated 11/11.
 
 THE EXPERIMENT (HANDOFF §3, one variable): module-swap bisect.
 Host-gcc wlcore/wl12xx/wlcore_sdio .ko files are stripped at
-local/work/build96/hostmods/ (CRCs compatible: 0xa7ec91ee both
-sides). ACM shell is the dev channel (no sshd; pbcon's matcher fails
+local/work/build96/hostmods/ (CRCs expected compatible: identical
+source/config preprocessing; host-side 0xa7ec91ee measured). ACM
+shell is the dev channel (no sshd; pbcon's matcher fails
 on playbook:~# prompts — drive /dev/ttyACM0 with short python writes,
 or start dropbear bound to 169.254.0.1). Stop NM (can hang ~90 s),
 kill orphaned wpa_supplicant, swap the three modules (backup first),
