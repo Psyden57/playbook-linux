@@ -1,0 +1,7 @@
+#!/bin/sh
+# Re-apply the PlayBook Wi-Fi service fix after a cheip-shell upgrade: the
+# Lumia wcn36xx firmware loader (cheip-firmware) is not for this device.
+# See the post-install script for the details.
+rc-update del cheip-firmware default 2>/dev/null || true
+rc-service cheip-firmware stop 2>/dev/null || true
+exit 0

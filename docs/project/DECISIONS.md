@@ -5223,3 +5223,45 @@ deviation if upstream parameterises the target per device.
 
 **Evidence.**  `docs/sessions/session-96.md`, traps 493–496, ROADMAP
 `7a-port-boot` (closed).
+
+## 151. The clean stack associates; Wi-Fi is a retry-window problem, not a build delta — the port adopts a retry policy and pins the shell/OTA (session 97)
+
+**The session-96 "Wi-Fi association is broken in the clean stack" was a
+5-second measurement window.** r5 + the cheip5 rootfs associates to
+`TeleCentro-AW` after **1–5 minutes and several activation attempts**: the
+first auth exchanges time out (3 tries, ~33 ms) and the firmware watchdog
+(`pc 0xc0011d80`) restarts the firmware, then a later attempt lands
+(`authenticated` → `associated` → `wlcore: Association completed.`), DHCP
+`192.168.0.232/24`, pings 10–17 ms. The catacomb hand stack reproduces the
+same failure/recovery/success, so the behaviour is the unit/firmware, not
+the pmbootstrap build.
+
+**Excluded by measurement** (one variable at a time): the compiler (Alpine
+GCC 15.2.0 vs Buildroot 14.3.0), the full 802.11 module set (host GCC
+force-loaded), the exact working kernel source/config (`kernel-tree-sgx`,
+its embedded config), both NVS files, the regulatory domain (ch11 active,
+20 dBm), the MAC (stable; trap-487 conf), mac80211 PS (`wl1271_op_config`
+ignores `CONF_CHANGE_PS`), the CPU governor and cpuidle. The prescribed
+module-swap bisect was additionally impossible as written: stripped `.ko`
+files cannot load on 7.3.3 (trap 498).
+
+**Decisions.**
+1. **Retry policy**: `cheip-shell`'s `wifi_connect` loads the profile with
+   `autoconnect-retries=0` and retries `nmcli connection up` for up to
+   300 s, keeping the profile on timeout (wrong password still fails
+   fast). Binary `fe2e9dca…`, A9 flags; the source + patch are in pmaports
+   (0.6.34-r2).
+2. **Device hygiene**: `cheip-device-blackberry-playbook` r3 removes the
+   Lumia `cheip-firmware` service from the default runlevel and overrides
+   the Lumia `wifi.powersave=2` with `0` (inert on wl12xx, but not ours).
+3. **Pin the OTA**: the Cheip OTA (`cheipstudio-cmyk.github.io`) replaces
+   the A9 shell with upstream builds (0.6.40, vfp4, no retry), so the unit
+   pins that host to `127.0.0.1` and keeps the 0.6.40 binary only as a
+   backup (`/root/cheip-shell-0.6.40-r0.bin`). Any future image must pin
+   or disable the OTA for this device.
+
+**Open**: the full-band wl12xx scan is erratic (0–29 BSS; directed scans
+are reliable — trap 502). That is the next experiment (HANDOFF §3).
+
+**Evidence.** `docs/sessions/session-97.md`, traps 497–502 and corrections
+3.37–3.40.

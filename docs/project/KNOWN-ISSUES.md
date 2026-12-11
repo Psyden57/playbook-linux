@@ -5839,6 +5839,65 @@ report 121 §3/§11/§12.
            button, touch-wake broken) — all three handled in the same
            device package. (Session 96.)
 
+497. **Measuring Wi-Fi association in seconds reads a false failure.** On
+           the WL1283 the first auth exchanges always time out (3 tries,
+           ~33 ms total) and the firmware watchdog
+           (`wlcore: ERROR HW watchdog interrupt received! … pc:
+           0xc0011d80`) restarts the firmware; NetworkManager then retries
+           and the association lands after **1–5 minutes** (the UI shows
+           "Connecting…"). The clean stack and the catacomb hand stack both
+           behave this way; the session-96 "Wi-Fi broken" was a 5-second
+           measurement window. Judge association only after minutes of
+           retries, and treat the FW watchdog on a failed auth as expected.
+           (Session 97.)
+
+498. **Stripped `.ko` modules cannot load on 7.3.3.** The loader's
+           `elf_validity_cache_index_sym` requires exactly one `SHT_SYMTAB`;
+           a `strip -s` module fails with `Exec format error` and
+           "module has no symbols (stripped?)", returning `-ENOEXEC`.
+           Strip with `--strip-debug` only (keeps the symtab). (Session 97.)
+
+499. **A pre-guard kernel oopses in `eth_open` while holding RTNL — and the
+           leak wedges every later netlink operation.** The five macros in
+           `include/linux/usb/composite.h` dereference `d->gadget`; when
+           u_ether's netdev is opened before the function binds
+           (`gadget == NULL`) the `__dynamic_dev_dbg` path Oopses at
+           `dev_driver_string`. The opener holds RTNL, so the oops leaks it:
+           `NetworkManager` blocks in `rtnl_newlink` and `iw` in
+           `nl80211_pre_doit` (D state) and Wi-Fi cannot be tested. The
+           `0003` guards fix it; a kernel without them can boot and SSH,
+           but not test net. (Session 97.)
+
+500. **The Cheip OTA replaces the device's A9 shell.** The clean rootfs's
+           OTA (`cheipstudio-cmyk.github.io`) updated `cheip-shell` to
+           0.6.40; the upstream binary is not the A9 build (the port's
+           0.6.34 uses `cortex-a9 +neon` without `vfp4`) and lacks the
+           Wi-Fi retry. The unit pins the OTA host to `127.0.0.1` and runs
+           the patched 0.6.34 (`fe2e9dca…`); the 0.6.40 binary is kept at
+           `/root/cheip-shell-0.6.40-r0.bin`. Any image build must pin or
+           disable the OTA for this device. (Session 97.)
+
+501. **Cheip's `cheip-shell` installs Lumia-735-global services and
+           configs.** It ships `/etc/init.d/cheip-firmware` + its
+           default-runlevel link (a wcn36xx firmware loader: scans Windows
+           partitions, `modprobe qcom_wcnss_pil/wcn36xx`, waits for
+           `wlan0`, then `nmcli device connect wlan0`) and
+           `/etc/NetworkManager/conf.d/cheip-wifi.conf`
+           (`wifi.powersave=2`, a wcn36xx workaround). Neither is for the
+           PlayBook; the PS setting is inert on wl12xx
+           (`wl1271_op_config` ignores `CONF_CHANGE_PS`).
+           `cheip-device-blackberry-playbook` r3 removes `cheip-firmware`
+           from the runlevel in post-install/post-upgrade and overrides the
+           PS with `0`. (Session 97.)
+
+502. **Full-band wl12xx scans are erratic; directed scans are not.**
+           Repeated full scans returned 0–29 BSS and the target AP vanished
+           for minutes, while a directed scan (`iw dev wlan0 scan freq
+           2462`) returned 22 BSS in the same window; an AP at -34 dBm can
+           be missing from a full scan. Do not read a full-scan miss as
+           "the AP is off" — scan the known channel before concluding.
+           (Session 97.)
+
 ## 3. Corrections to older reports
 These corrections are preserved deliberately.
 
@@ -6203,6 +6262,34 @@ move the render stall** (trap 426), so trap 401's "this is a real defect and it
 did NOT change the symptom" stands except for the value.  Related: `EUR_CR_USE_CTRL`
 (0x0a00) was also missing on the 540 and is now `0x7c000` (trap 428).  (Session 82;
 `sgxerrata.h` SGX530/SGX531 blocks; capture "SESSION 82 CONTINUATION".)
+
+**3.37 "2412 = channel 11" is wrong.**  2412 MHz is **channel 1**; channel 11
+is **2462 MHz**.  The session-96 handoff (and the kickoff prompts) said
+"2412 = ch11", so `iw dev wlan0 connect TeleCentro-AW 2412 <bssid>` targeted
+the wrong channel.  Measured on the unit: the AP's `DS Parameter set` says
+channel 11 and `freq: 2462.0`.  (Session 97.)
+
+**3.38 The session-96 recovery claim "/root/modbackup66 exists" does not hold
+on the cheip5 rootfs.**  The directory is absent (the clean image was
+re-flashed and the working-kernel module set is not on-device).  Recovery is
+the **host images**: `local/work/build96/imgpmb5/kernel.img`,
+`local/work/build96/rootfs-cheip5.img`, `local/work/region0-wayback/*`, and
+the catacomb image `local/work/nura/images/blackberry-playbook-root-gpu-20261125.img`.
+(Session 97; `ls /root/modbackup66` -> No such file.)
+
+**3.39 Session-95's "there is no `regulatory.db` in `/lib/firmware`" is wrong
+for the Nov-25 image.**  The wayback image
+(`local/work/nura/images/blackberry-playbook-root-gpu-20261125.img`,
+`5d3eac8f…`) contains `/lib/firmware/regulatory.db` (6328 B) and
+`regulatory.db.p7s` (1085 B), the same files as the clean rootfs (read with
+`debugfs` this session).  The 5 GHz `NO_IR` conclusion may still hold from
+the regdb's rules, but the "file absent" premise is incorrect.  (Session 97.)
+
+**3.40 The session-95 "hand stack associated 11/11" is not a robust
+baseline.**  It was a lucky window: the same catacomb hand stack now fails
+the immediate auths and reproduces the same firmware watchdog, and
+associates only after the same multi-minute retries.  The **retry
+behaviour**, not an 11/11 count, is the property to preserve.  (Session 97.)
 
 ## 4. Documentation and tree defects (not behavioural bugs)
 

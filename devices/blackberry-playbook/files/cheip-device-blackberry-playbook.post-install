@@ -1,0 +1,12 @@
+#!/bin/sh
+# The Cheip shell installs a Lumia 735 / wcn36xx firmware loader
+# (/etc/init.d/cheip-firmware) and puts it in the default runlevel.  On the
+# PlayBook the Wi-Fi is a TI WL1283 (wl12xx), so the service is meaningless
+# there: it scans Windows Phone partitions, modprobes qcom_wcnss_pil/wcn36xx,
+# waits for wlan0 and calls `nmcli device connect wlan0` during boot.
+#
+# apk runs this script after cheip-shell's own post-install (this package
+# depends on cheip-shell), so removing it here wins.
+rc-update del cheip-firmware default 2>/dev/null || true
+rc-service cheip-firmware stop 2>/dev/null || true
+exit 0

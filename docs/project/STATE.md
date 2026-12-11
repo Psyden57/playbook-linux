@@ -1,54 +1,53 @@
 # Current state
 
-## Current state — 2026-12-11 (session 96 close: production series boots without 0900; clean pmbootstrap Cheip stack running; Wi-Fi association broken there)
+## Current state — 2026-12-11 (session 97 close: the clean stack associates; the retry window was the "blocker"; Lumia-global Cheip configs and the OTA drift found)
 
-**The split kernel series now boots WITHOUT `0900` — `7a-port-boot` is closed.**
-`0001–0010` (new `0010` + rewritten `0009`, traps 493/494) built from a
-genuinely pristine tree boots to userspace on the unit. `0900` still applies
-on top for debug builds. Full record: `docs/sessions/session-96.md`,
-DECISIONS §150.
+**The clean stack works. Wi-Fi associates.** r5 on region 0 + the cheip5
+rootfs on hd3: NetworkManager needs **1–5 minutes and several activation
+attempts** (`nmcli`/the UI "Connecting…"). The first auth exchanges time
+out and the firmware watchdog (`pc 0xc0011d80`) restarts the firmware; a
+later attempt lands (`authenticated` → `associated` → `wlcore: Association
+completed.`). Measured: DHCP `192.168.0.232/24`, pings to `192.168.0.1`
+and `192.168.0.9` 10–17 ms. The session-96 "Wi-Fi broken in the clean
+stack" was a **5-second measurement window**, not a build defect: the same
+multi-minute behaviour reproduces on the catacomb hand stack, and the
+compiler/module/config/NVS/regulatory/PS/governor hypotheses are excluded
+(`docs/sessions/session-97.md`).
 
-**The unit runs a clean, pmbootstrap-built stack**: source-built kernel
-package (`linux-blackberry-playbook` r5, region 0 crc **`0x8A551A42`**,
-`7.3.3 #6-winchester SMP`) + a pmbootstrap `ui=cheip` rootfs on hd3 with
-Cheip OS on the **software** renderer (60 fps fixed, lockscreen up).
-Device fixes (shell.env, NM MAC conf, WL1283 firmware, ACM getty,
-never-blank timeout) live in `cheip-device-blackberry-playbook`
-(`devices/blackberry-playbook/{APKBUILD,files/}`).
+**Robustness fixes deployed**: `cheip-device-blackberry-playbook` **r3**
+(its post-install/post-upgrade remove the Lumia `cheip-firmware` service
+from the default runlevel; `99-playbook-wifi.conf` overrides the Lumia
+`wifi.powersave=2` with `0`), and a **patched `cheip-shell`** whose
+`wifi_connect` retries `nmcli connection up` for up to 300 s with
+`autoconnect-retries=0` (binary md5 `fe2e9dca…`, A9 flags; source +
+`0001-wifi-retry.patch` in pmaports, 0.6.34-r2 staged). The Cheip OTA host
+(`cheipstudio-cmyk.github.io`) is pinned to `127.0.0.1` in `/etc/hosts`:
+the OTA had replaced the A9 shell with upstream 0.6.40 (vfp4, no retry).
+Open: full-band scans are erratic (0–29 BSS, the AP vanishes for minutes);
+directed scans are reliable.
 
-**Wi-Fi does not associate in the clean stack** (auth TX instantly
-rejected by the firmware; slow scans; spontaneous FW watchdog counts).
-The hand stack associated 11/11 (trap 487 fix applied live + baked).
-Isolation is open — see HANDOFF §3. Everything else (display, touch,
-GPU module loads, audio module loads, USB gadget, ACM shell) works.
-
-**Bench at the session-96 close — measured from media this session.**
+**Bench at the session-97 close — measured from media this session.**
 
 | item | value |
 |---|---|
-| OS | **Linux `7.3.3 #6-winchester SMP`** (pmbootstrap r5), Cheip OS session via `cheip-shell` service. No restore required |
-| region 0 | crc **`0x8A551A42`** — LoadEnd `0x80B16654` read from media (raw `0x8100000`); image file `local/work/build96/imgpmb5/kernel.img` |
-| region 1 | sha256 **`fe1037c2d3c144fe…`** (64 MiB @ raw `0x29000000`, measured) — **differs from the session-95 close value; cause unknown, see session-96 note** |
-| hd3 | clean cheip rootfs (**cheip4** image content + live-applied NM conf/timeout; cheip5 built but not yet flashed); ext4 magic `53ef` at raw `0x49000438`. Way back: `local/work/nura/images/blackberry-playbook-root-gpu-20261125.img` (`5d3eac8f…`) |
-| `BOOTCTR_FCTRY` | **`0x21`** (`pbrpmb: topup: 0x21 >= threshold 0x1e, no write`) |
-| CPU | `nproc` 2 |
-| GPU | `pvrsrvkm_omap4_sgx540_120` loaded (r5 modules), 0 `PVR_K:(Error)`; scanout `card0-LVDS-1` connected 1024x600; desktop on software renderer |
-| modules | r5-built set in `/lib/modules/7.3.3` (wlcore_sdio + mcbsp load, 0 CRC disagrees); working-kernel set backed up on-device at `/root/modbackup66/` |
-| net | Cheip NCM gadget enumerates (`1d6b:0104`); guest `usb0` 169.254.0.1 (carrier currently DOWN, NM+wpa stopped for diagnosis — `rc-service networkmanager start` or reboot restores); **no sshd** (`--no-sshd` install); ACM shell on ttyGS1 is the dev channel; `wlan0` disconnected (see above) |
-| panel | connected, `bl_power` 0; screen timeout set never-blank live (`prefs.screen_timeout=5` in `/root/.local/share/cheip/data.json`), baked script in cheip-device r2 |
-| battery | `Full`, 100 %, 4.149 V |
+| OS | **Linux `7.3.3 #6-winchester SMP`** (pmbootstrap r5), clean `ui=cheip` stack; Cheip shell (patched 0.6.34) on the software renderer, 60 fps |
+| region 0 | crc **`0x8A551A42`** (LoadEnd `0x80B16654`, trailer magic `0xD7C82D1F`, read at raw `0x8100000`); image `local/work/build96/imgpmb5/kernel.img` |
+| region 1 | sha256 **`fe1037c2d3c144fed2980311dc51f018fd05f995c43b7ec1bb13d677aeacb573`** (64 MiB @ raw `0x29000000`, measured; unchanged) |
+| hd3 | `cheip5` rootfs, sha256 **`ce71f4fe4b917d4c…`** at loader block `0x4915`; ext4 magic `53ef` at raw `0x49000438`; way back `local/work/nura/images/blackberry-playbook-root-gpu-20261125.img` (`5d3eac8f…`) |
+| `BOOTCTR_FCTRY` | **`0x2a`** (`pbrpmb: topup: 0x2a >= threshold 0x1e, no write`) |
+| `wlan0` | **connected** to `TeleCentro-AW` (`58:90:43:66:e8:77`, ch11/2462, -34 dBm), `192.168.0.232/24`; AP visibility intermittent |
+| net | dropbear enabled; **SSH `172.16.42.1`** (the host adds `172.16.42.2/24` to `enp8s0f3u1i2`); ACM shell on ttyGS1; no QNX door (Linux) |
+| panel | connected, `bl_power` 0; never-blank timeout |
+| battery | Full, 100 %, 3.917 V |
+| device files | `/usr/bin/cheip-shell` = `fe2e9dca…`; backups `/root/cheip-shell-0.6.40-r0.bin`, `/root/cheip-shell.old-r1`; `/etc/hosts` OTA pin; `AW` NM profile (operator PSK); cheip-device r3; SSH keys (project `rsa` + operator ed25519) in `/root/.ssh/authorized_keys` |
 
-**Device-side changes in session 96:** region-0 flashes (candidates
-A–H, quiet readbacks, r4, r5 — final = r5 `0x8A551A42`); hd3 reflashed
-twice with pmbootstrap cheip rootfs images (final = cheip5 content with
-live-applied NM conf + screen timeout); `/lib/modules/7.3.3` replaced
-with r5-built modules (working set backed up); `/etc/dropbear` host key
-+ a manual dropbear on 169.254.0.1 (diagnostic, died with reboots);
-NVS swap A/B on `/lib/firmware/ti-connectivity/wl128x-nvs.bin`
-(currently the `firmware/` variant `9a7b8418…` — see session note).
-**No RPMB/NVRAM/MCT write by the agent** (image `/init` top-up only).
+**No restore is needed.** To return to the catacomb hand stack, flash
+`local/work/nura/images/blackberry-playbook-root-gpu-20261125.img` at
+`0x4915` and a matching region-0 kernel (e.g. `local/work/build96/img99`);
+or simply leave the clean stack (recommended).
 
-**Next step:** HANDOFF.md §3 (Wi-Fi association isolation experiment).
+**Next step:** the Wi-Fi scan reliability (`7a-wifi`) and the
+`cheip-shell` r2 apk build / version pin — see HANDOFF.
 
 ## SUPERSEDED — the session-94 close, kept as the record
 

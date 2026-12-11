@@ -285,17 +285,25 @@ command, the three states, the A/B),
   it is answered.  (Found at the session-95 close, after the MAC fix was proven
   across a reboot.)
 
-  **UPDATE (session 96): in the clean pmbootstrap stack association never
-  completes at all** — auth to the correct BSSID
-  (`58:90:43:66:e8:77`) gets 3 tries in ~33 ms then times out, scans take
-  1–3 min, and the firmware watchdog fires spontaneously (counts 1–6/boot).
-  The MAC fix is applied (live + baked in cheip-device r2) and the MAC is
-  stable (`14:74:11:8f:9c:c3`); both NVS variants were A/B'd (no change);
-  regulatory is fine (`country 00`, ch11 TX allowed, 20 dBm). The hand
-  stack (working kernel, same firmware/driver source) associates 11/11.
-  Suspects: pmbootstrap (Alpine-gcc) kernel/module codegen vs userspace
-  delta. **Closes when** the clean stack associates unattended and stays
-  up a full session. Experiment and inputs: HANDOFF §3 (session 97).
+  **UPDATE (session 97): the clean stack DOES associate — the session-96
+  reading was a 5-second measurement window.** NetworkManager retries for
+  1–5 min; each early auth gets 3 tries in ~33 ms, the firmware watchdog
+  (`pc 0xc0011d80`) restarts the firmware, then a later attempt lands
+  (`authenticated` → `associated` → `wlcore: Association completed.`),
+  DHCP `192.168.0.232` and pings fine. The catacomb hand stack shows the
+  same failure/recovery/success, so this is the unit/firmware, not a
+  codegen delta (compiler, the full module set, config, both NVS files,
+  regulatory, MAC, PS, governor and cpuidle were all excluded —
+  `docs/sessions/session-97.md`). A retry policy is now in `cheip-shell`
+  (up to 300 s, `autoconnect-retries=0`), and `cheip-device` r3 removes
+  the Lumia `cheip-firmware`/PS defaults and pins the OTA host.
+  **What is still open is discovery**: the full-band scan is erratic
+  (0–29 BSS; the AP can vanish for minutes) while a directed scan on 2462
+  is reliable (trap 502). **Closes when** a scan policy (directed/
+  known-channel scan or `bgscan`) lists the AP on the first attempt and a
+  cold boot associates unattended in a sensible time; **also** finish the
+  `cheip-shell` 0.6.34-r2 apk and the version/OTA pin. Experiment:
+  HANDOFF §3 (session 98). Do not re-open the compiler/module question.
 
 * **(7a-cheip) DONE (session 94) — the desktop UI is Cheip OS and catacomb is
   removed.**  Full history, settings and traps in

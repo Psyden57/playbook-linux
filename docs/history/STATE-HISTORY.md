@@ -5110,3 +5110,18 @@ from a fresh boot (`resets 0`).  `BIF_FAULT 0` at idle; `usb0`
 `169.254.0.1/16` up; **`wlan0` down** (the GPU resets take it down); battery
 `Full` 100 %, 4.150 V; panel `bl_power` 0; desktop llvmpipe.  Twelve boots
 spent, all clean.
+
+---
+
+## Session 96 close (2026-12-11) — production series boots without 0900; clean pmbootstrap stack built and booted; Wi-Fi association read as "broken"
+
+The production series `0001–0010` (no `0900`) boots; the kernel is a
+pmbootstrap source package (`linux-blackberry-playbook` r5); hd3 is a
+pmbootstrap `ui=cheip` rootfs (cheip5 content with the NM conf/timeout
+applied live). Bench: region 0 crc **`0x8A551A42`** (LoadEnd
+`0x80B16654`), region 1 sha256 `fe1037c2d3c144fe…`, hd3 ext4 magic `53ef`,
+`BOOTCTR_FCTRY 0x21`, battery `Full` 100 % 4.149 V. Wi-Fi association was
+recorded as broken in the clean stack; the session-97 note shows that was a
+**5-second measurement window** — it associates after minutes of retries,
+and the catacomb hand stack behaves the same. Full record:
+`docs/sessions/session-96.md`.
