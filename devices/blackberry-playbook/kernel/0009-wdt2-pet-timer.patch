@@ -1,15 +1,30 @@
 Subject: [PATCH] irqchip: gic: pet the PlayBook WDT2 through boot
 
-The bootloader leaves WDT2 armed with WLDR = 0xfffc1800, a 7.812 s window, and
-nothing in mainline pets it.  On the BlackBerry PlayBook (OMAP4430 "winchester")
-the watchdog therefore fires a few seconds into boot -- after SMP comes up and
-before userspace -- and the unit resets in a loop with the panel lit and no
-console output.
+The bootloader leaves WDT2 armed with WLDR = 0xfffc1800, a 7.812 s window,
+and nothing in mainline pets it.  On the BlackBerry PlayBook (OMAP4430
+"winchester") the watchdog therefore fires a few seconds into boot -- after
+SMP comes up and before userspace -- and the unit resets in a loop with the
+panel lit and no console output.
 
-Reprogram WLDR to 0xffe2b400 (58.6 s) and pet the timer every 10 s from a
-late_initcall (2 s if the reprogram did not take).  The window is why this
-cannot wait for a driver to bind: gic init completes around 0.8 s and the
-late_initcall runs about 2.3 s in, inside the original 7.8 s.
+Two facts make this less trivial than it looks (both measured, session 96):
+
+* The window starts when the loader arms it, most of it spent copying and
+  decompressing the kernel, so only ~2 s remain at kernel entry -- the
+  late_initcall below would run after expiry.  Disable WDT2 (polled WSPR
+  sequence) from gic_of_init to bridge the gap; that is fail-safe, since
+  if the reprogram below fails the watchdog simply stays off.
+* WSPR enable (0xBBBB/0x4444) RESUMES the counter from its remaining
+  value; only a WTGR (0x30) write reloads it from WLDR.  The previous
+  version of this patch "petted" by writing the WSPR disable sequence
+  (0xAAAA/0x5555) without WWPS polling, believing it reloaded: it was a
+  stop, and whether it landed was a race -- builds without 0900 bootlooped
+  deterministically while the kernel it was extracted from (whose stop
+  happened to land) ran with WDT2 disabled all along.
+
+So: disable at gic init (polled, like mainline omap_wdt.c), then at
+late_initcall rewrite WLDR to 0xffe2b400 (58.6 s), enable, immediately
+WTGR-kick to load the full window, and re-kick every 10 s (2 s if the
+WLDR write did not take).
 
 This belongs in the watchdog driver rather than the irqchip; it lives here
 because WDT2 must be petted before any driver can probe, and the mapping is a
@@ -19,8 +34,8 @@ from the first moment it can be touched.
 Signed-off-by: Psyden57 <42501054+Psyden57@users.noreply.github.com>
 
 ---
- drivers/irqchip/irq-gic.c | 102 ++++++++++++++++++++++++++++++++++++++++++++++
- 1 file changed, 102 insertions(+)
+ drivers/irqchip/irq-gic.c | 135 ++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 135 insertions(+)
 
 --- a/drivers/irqchip/irq-gic.c
 +++ b/drivers/irqchip/irq-gic.c
@@ -33,7 +48,24 @@ Signed-off-by: Psyden57 <42501054+Psyden57@users.noreply.github.com>
  #include <linux/of.h>
  #include <linux/of_address.h>
  #include <linux/of_irq.h>
-@@ -1512,6 +1514,96 @@
+@@ -1465,6 +1467,8 @@
+ 		vgic_set_kvm_info(&gic_v2_kvm_info);
+ }
+ 
++static void __init pb_wdt_probe(void);
++
+ int __init
+ gic_of_init(struct device_node *node, struct device_node *parent)
+ {
+@@ -1499,6 +1503,7 @@
+ 	if (!gic_cnt) {
+ 		gic_init_physaddr(node);
+ 		gic_of_setup_kvm_info(node);
++		pb_wdt_probe();
+ 	}
+ 
+ 	if (parent) {
+@@ -1512,6 +1517,136 @@
  	gic_cnt++;
  	return 0;
  }
@@ -62,13 +94,6 @@ Signed-off-by: Psyden57 <42501054+Psyden57@users.noreply.github.com>
 +static struct timer_list pb_wdt_timer;
 +static bool pb_wdt_58s;
 +
-+static inline void pb_wdt_kick(void)
-+{
-+	/* WSPR: sequence 0xaaaa then 0x5555 triggers a reload. */
-+	__raw_writel(0xaaaa, pb_wdt2 + 0x48);
-+	__raw_writel(0x5555, pb_wdt2 + 0x48);
-+}
-+
 +static void __init pb_wdt_wait(u32 bit)
 +{
 +	int i;
@@ -80,19 +105,44 @@ Signed-off-by: Psyden57 <42501054+Psyden57@users.noreply.github.com>
 +	}
 +}
 +
-+/* Stop, rewrite WLDR, start.  Returns true if the new load read back. */
++/* WDT2 register sequences (mainline omap_wdt.c): WSPR(0x48) disable =
++ * 0xAAAA/0x5555, enable = 0xBBBB/0x4444, each write polled via WWPS;
++ * WTGR(0x30) write reloads the counter from WLDR.  The old pb_wdt_kick
++ * wrote the poll-less disable sequence believing it reloaded (session
++ * 96): the "pet" was a stop, and whether it landed was a race. */
++static void __init pb_wdt_disable(void)
++{
++	__raw_writel(0xaaaa, pb_wdt2 + 0x48);
++	pb_wdt_wait(PB_WDT_PEND_WSPR);
++	__raw_writel(0x5555, pb_wdt2 + 0x48);
++	pb_wdt_wait(PB_WDT_PEND_WSPR);
++}
++
++static void __init pb_wdt_enable(void)
++{
++	__raw_writel(0xbbbb, pb_wdt2 + 0x48);
++	pb_wdt_wait(PB_WDT_PEND_WSPR);
++	__raw_writel(0x4444, pb_wdt2 + 0x48);
++	pb_wdt_wait(PB_WDT_PEND_WSPR);
++}
++
++static inline void pb_wdt_kick(void)
++{
++	u32 v = readl_relaxed(pb_wdt2 + 0x30);	/* WTGR */
++
++	__raw_writel(v + 1, pb_wdt2 + 0x30);
++}
++
++/* Disable, rewrite WLDR, enable.  Returns true if WLDR read back.
++ * The WTGR kick after enable is load-bearing: WSPR enable RESUMES the
++ * counter from its remaining value (the loader's ~7.8 s window is down
++ * to ~2 s by late_initcall), it does not reload it -- only WTGR does. */
 +static bool __init pb_wdt_reprogram(void)
 +{
-+	__raw_writel(0xaaaa, pb_wdt2 + 0x48);		/* WSPR: stop, step 1 */
-+	pb_wdt_wait(PB_WDT_PEND_WSPR);
-+	__raw_writel(0x5555, pb_wdt2 + 0x48);		/* stop, step 2 */
-+	pb_wdt_wait(PB_WDT_PEND_WSPR);
++	pb_wdt_disable();
 +	__raw_writel(PB_WDT_LOAD, pb_wdt2 + 0x2c);	/* WLDR */
 +	pb_wdt_wait(PB_WDT_PEND_WLDR);
-+	__raw_writel(0xbbbb, pb_wdt2 + 0x48);		/* start, step 1 */
-+	pb_wdt_wait(PB_WDT_PEND_WSPR);
-+	__raw_writel(0x4444, pb_wdt2 + 0x48);		/* start, step 2 */
-+	pb_wdt_wait(PB_WDT_PEND_WSPR);
++	pb_wdt_enable();
 +	pb_wdt_kick();
 +	pb_wdt_wait(PB_WDT_PEND_WTGR);
 +
@@ -106,12 +156,34 @@ Signed-off-by: Psyden57 <42501054+Psyden57@users.noreply.github.com>
 +		  jiffies + (pb_wdt_58s ? PB_WDT_KICK_SEC : PB_WDT_KICK_SEC_FAST) * HZ);
 +}
 +
-+static int __init pb_wdt_timer_init(void)
++static void __init pb_wdt_map(void)
 +{
 +	if (!of_machine_is_compatible("blackberry,omap4-winchester"))
-+		return 0;
++		return;
 +
-+	pb_wdt2 = ioremap(PB_WDT2_BASE, 0x1000);
++	if (!pb_wdt2)
++		pb_wdt2 = ioremap(PB_WDT2_BASE, 0x1000);
++}
++
++/*
++ * From gic_of_init: disable WDT2 (polled).  The loader window expires
++ * ~0.8 s (kernel time) after entry, long before the late_initcall
++ * reprogram below; disabling here bridges the gap fail-safely -- if
++ * the reprogram later fails, WDT2 simply stays off.
++ */
++static void __init pb_wdt_probe(void)
++{
++	pb_wdt_map();
++	if (!pb_wdt2)
++		return;
++
++	pb_wdt_disable();
++	pr_emerg("PLAYBOOK WDT: disabled at gic init\n");
++}
++
++static int __init pb_wdt_timer_init(void)
++{
++	pb_wdt_map();
 +	if (!pb_wdt2)
 +		return 0;
 +

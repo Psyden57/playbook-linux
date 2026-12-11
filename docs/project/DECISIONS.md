@@ -5183,3 +5183,43 @@ build.  A build proves the symbols resolve; it does not prove the machine runs.
 **Evidence.**  `docs/sessions/session-95-boot-investigation.md` (what was ruled
 out and how), `docs/sessions/session-95.md` "Step 1", `ROADMAP 7a-port-boot`,
 traps 489/490.
+
+## 150. The production series is 0001–0010, built by pmbootstrap from source; Cheip device fixes live in a cheip-device package (session 96)
+
+**The last functional pieces moved out of `0900`** (completing §149):
+`0010-debug-ll-backend` (the DEBUG_LL ring backend the tracked config
+selects, the `__vmalloc_node_range_noprof` export the modular PVR driver
+needs, and the `omap-mcbsp-priv.h` fields `0003` uses but never declared),
+and a rewritten `0009` (trap 493: WSPR enable resumes, WTGR reloads; the
+old "pet" was a poll-less disable that had silently disabled WDT2 on the
+working kernel since late_initcall). `0900` shrank accordingly and still
+applies on top (verified). **Criterion met by boot, not build**: 0001–0010
+with no `0900` boots to userspace on the unit (candidates H and the
+pmbootstrap r5; session-96 note).
+
+**The kernel is now a pmbootstrap source package**
+(`linux-blackberry-playbook`, pristine 7.3.3 + 0001–0010 + tracked config
++ vendor drop), replacing the prebuilt-tarball wrapper. The install layout
+(`boot/vmlinuz`, `boot/dtbs`, `lib/modules/7.3.3`) is unchanged because the
+chainloader wrap and rootfs depend on it. Two traps came with it and are
+recorded (495: busybox-find empty cpio — verify embedded initramfs offline
+before flashing; vendor patch named `.txt` so abuild does not auto-apply
+it at the wrong root).
+
+**Device customization follows the Cheip shape**: a
+`cheip-device-blackberry-playbook` package (jflte model) carrying
+`shell.env` (software renderer forced — trap 496), the NM MAC conf
+(trap 487), WL1283 firmware, an ACM autologin getty script, and a
+never-blank screen-timeout script (no power button; touch-wake broken).
+The pmOS `device-blackberry-playbook` package stays deviceinfo + kernel
+and depends on the cheip-device package. Canonical copies live in this
+repo at `devices/blackberry-playbook/{APKBUILD,files/}`.
+
+**One documented deviation**: the cheip-shell APKBUILD's armv7 RUSTFLAGS
+in our pmaports copy target `cortex-a9` without `+vfp4` (upstream tunes
+for the Lumia 735's Cortex-A7+VFPv4; the emitted `vfma`/`vrint` SIGILL on
+OMAP4430). VFPv3 codegen runs fine on A7 hardware too. Remove the
+deviation if upstream parameterises the target per device.
+
+**Evidence.**  `docs/sessions/session-96.md`, traps 493–496, ROADMAP
+`7a-port-boot` (closed).

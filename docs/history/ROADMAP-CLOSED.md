@@ -780,3 +780,30 @@ permanent), 481 (a measurement under another DRM master proves nothing), 482
 removed the session manager), 484 (a probe that fails uniformly is the probe),
 485/485a (an intermittent artifact cannot be judged from one run per arm; the
 GPU is slower than the CPU for a per-path renderer here).
+
+
+## 7a-port-boot — CLOSED (session 96)
+
+* **(7a-port-boot) THE PRODUCTION SERIES DOES NOT BOOT — the split's blocking
+  item (session 95, measured).**  `0001–0006` **+ `0900`** boots and runs
+  (`7.3.3 #2 SMP`, panel correct, desktop up, 0 `PVR_K:(Error)`); `0001–0006`
+  **without** `0900` (and `0001–0009` without it) resets **1–2 s after SMP** —
+  panel lights, both Tux, then reset, in a loop.  `panic=0` is in the bootargs,
+  so it is not a panic: the board is being reset by **WDT2**, whose loader window
+  is 7.812 s (`WLDR = 0xfffc1800` at 32.768 kHz) and which nothing in mainline
+  pets.  Three functional pieces were already found inside `0900` and extracted —
+  `0007` (XZ decompressor over-read), `0008` (`ti-sysc`
+  `SYSC_QUIRK_NO_IDLE_ON_INIT`), `0009` (WDT2 pet timer) — **and it still
+  fails**, so `0900` holds at least one more functional dependency.  Also, the
+  tracked config `kernel/winchester-7.3.3.config` requires
+  `CONFIG_DEBUG_PLAYBOOK_BC=y`, **defined only in `0900`**.
+  **Closes when** `0001–0006` + a production config builds **and boots** with no
+  `0900`, verified on the unit.  **The one experiment that settles it** is in
+  `HANDOFF.md` §3: read the failed boot's breadcrumb ring (trap 489 — it is
+  readable from the running kernel, no readback image needed).  Full record:
+  `docs/sessions/session-95-boot-investigation.md`.
+
+**Closed by:** `0010-debug-ll-backend` (the DEBUG_LL backend + vmalloc export +
+McBSP fields) and the rewritten `0009` (WSPR enable resumes; WTGR reloads —
+trap 493). 0001-0010 with no 0900 boots to userspace (candidates H and
+pmbootstrap r5). `docs/sessions/session-96.md`, DECISIONS §150.

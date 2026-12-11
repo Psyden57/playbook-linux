@@ -35,28 +35,26 @@ build from it — it still carries the bring-up tracing `0005` no longer has.
 | `kernel/0006-vendor-prefixes.patch` | 1 | +4/−0 | **Registers the `blackberry,` and `rim,` vendor prefixes** in `vendor-prefixes.yaml`. Without it every board node fails `dtbs_check` with "does not match any of the regexes" — the kind of thing an upstream reviewer rejects on sight, so it is its own patch. |
 | `kernel/0007-decompressor-xz-lookahead.patch` | 1 | +15/−2 | **Extracted from `0900` — a real bug.**  The LZMA range decoder reads a few bytes past the end marker; `input_data_end` leaves no slack, so `rc_read()` runs off the buffer and faults before the kernel Image exists.  Hands it `_edata` instead.  Session 95 found this by reading `0900` line by line, not by instrumenting. |
 | `kernel/0008-ti-sysc-no-idle-on-init.patch` | 1 | +12/−0 | **Extracted from `0900` — a real workaround.**  A child's runtime-resume does not resume its `ti-sysc` parent, so its first register access can stall on an idled L4 target.  Sets `SYSC_QUIRK_NO_IDLE_ON_INIT` for this machine.  Board workaround, not upstream-ready: the real fix is in `ti-sysc`'s runtime PM. |
-| `kernel/0009-wdt2-pet-timer.patch` | 1 | +92/−0 | **Extracted from `0900` — a real requirement.**  The loader arms WDT2 with a 7.812 s window (`WLDR = 0xfffc1800`) and nothing in mainline pets it, so the board resets a few seconds into boot.  Reprograms to 58.6 s and pets every 10 s from a `late_initcall`.  Belongs in the watchdog driver; lives here because WDT2 must be petted before any driver can probe. |
-| `kernel/0900-debug-instrumentation.patch` | 21 | +869/−6 | **Bring-up instrumentation, debug only.** `pb_event`/`pb_state` checkpoints across `mm/`, `init/`, `kernel/async.c`, `base/power/runtime.c`, `base/dd.c`, `bus/ti-sysc.c`, `gpio-omap.c`, `mmc/core`, `irqchip/irq-gic.c`, the DEBUG_LL ring (`omap4bc.S`, `uncompress.h`) and the early-entry markers in `head.S`/`compressed/*`. **Never ship this.** |
+| `kernel/0009-wdt2-pet-timer.patch` | 1 | +135/−0 | **Extracted from `0900`, rewritten session 96 — a real requirement.**  The loader arms WDT2 with a 7.812 s window (`WLDR = 0xfffc1800`) and nothing in mainline pets it, so the board resets a few seconds into boot.  Polled disable at `gic_of_init` bridges the window; at late_initcall it rewrites WLDR to 58.6 s, enables, **WTGR-kicks immediately** (WSPR enable only *resumes* the counter — trap 493) and pets via WTGR every 10 s.  Belongs in the watchdog driver; lives here because WDT2 must be petted before any driver can probe. |
+| `kernel/0010-debug-ll-backend.patch` | 6 | +209/−1 | **Extracted from `0900` (session 96) — functional, mis-filed as instrumentation.**  The DEBUG_LL ring backend (`DEBUG_PLAYBOOK_BC` + `omap4bc.S` + `uncompress.h` putc + `head.S` early maps) the tracked config selects, the `__vmalloc_node_range_noprof` export the modular PVR driver needs, and the `active_rate/active_width` fields `0003` uses.  Without it the series neither boots (config trap below) nor builds the McBSP module. |
+| `kernel/0900-debug-instrumentation.patch` | 16 | +525/−5 | **Bring-up instrumentation, debug only.** `pb_event`/`pb_state` checkpoints across `mm/`, `init/`, `kernel/async.c`, `base/power/runtime.c`, `base/dd.c`, `bus/ti-sysc.c`, `gpio-omap.c`, `mmc/core`, `irqchip/irq-gic.c`, and the early-entry markers in `head.S`/`compressed/*`.  Never ship this.  (Session 96: functional hunks moved to 0010.) |
 
-Totals (measured, `git apply --numstat` against pristine 7.3.3 — see trap 491,
-`local/pristine/linux-7.3.3/` is **not** pristine; use
-`local/pristine/linux-7.3.3.tar.xz`): the production
-series **0001–0009 is 49 files, +6622/−79**; adding `0900` (debug builds only)
-gives **70 files, +7491/−85**.  The original was **67 files, +7546/−84** — the
-difference is the bring-up tracing that no longer ships plus the lines the new
-patches add.  Not a split error.
+Totals (measured, `git apply --numstat` against pristine 7.3.3 — see trap 491;
+re-extract the tarball, never trust `local/pristine/linux-7.3.3/`): the
+production series **0001–0010 is 56 files, +6891/−85**; adding `0900` (debug
+builds only) gives **72 files, +7416/−90**.  The original was **67 files,
++7546/−84** — the difference is the bring-up tracing that no longer ships plus
+the lines the new patches add.  Not a split error.
 
-## THE DISQUALIFIER — the tracked config is 0900's config, and booting proved it
+## THE DISQUALIFIER — resolved in session 96
 
-**The production series (0001–0006) compiles, but it does not boot, and the
-reason is the config, not the patch.**  `kernel/winchester-7.3.3.config` carries
-`CONFIG_DEBUG_PLAYBOOK_BC=y`, and **that symbol is defined only in `0900`**
-(`arch/arm/Kconfig.debug`).  Apply 0001–0006 without `0900` and kconfig drops the
-unknown symbol **silently**, then `DEBUG_LL_INCLUDE` falls through its default
-chain to `debug/8250.S`, pulling in `DEBUG_OMAP2UART1=y` and `DEBUG_UART_8250=y`
-— early printk aimed at **UART1 at 0x4806a000**, which the board DTS does not
-enable (only `&uart2` is).  With `EARLY_PRINTK=y` the kernel writes to an
-unclocked target before `omapdrm` probes.
+**The tracked config was `0900`'s config, and booting proved it did not boot
+without it.**  `kernel/winchester-7.3.3.config` carries
+`CONFIG_DEBUG_PLAYBOOK_BC=y`, a symbol defined only in `0900`
+(`arch/arm/Kconfig.debug`).  Without `0900` kconfig drops the unknown symbol
+**silently**, then `DEBUG_LL_INCLUDE` falls through its default chain to
+`debug/8250.S`, pulling in `DEBUG_OMAP2UART1=y` — early printk aimed at
+**UART1 at 0x4806a000**, which the board DTS does not enable.
 
 **Measured, not reasoned** (session 95, on the unit):
 
@@ -65,20 +63,16 @@ unclocked target before `omapdrm` probes.
 | 0001–0006 **+ 0900**, tracked config | **boots**; `7.3.3 #2 SMP`, desktop up, panel correct |
 | 0001–0006 **without 0900**, same config | backlight on, both Tux on screen, then **resets in 1–2 s**, looping |
 
-So "the production series builds and has no `pb_event` dependency" was true but
-**incomplete**: it has a *runtime* dependency on `0900`'s Kconfig, which is worse
-because it fails silently.  **This is a real upstreaming disqualifier** and it is
-not yet fixed.  What a fix has to do (not done):
-
-* move `DEBUG_PLAYBOOK_BC` out of `0900` into `0005`/its own patch, so the
-  symbol exists in the production series and the safe `omap4bc.S` backend is
-  available without the tracing patch; or
-* ship a production config that does not reference `DEBUG_PLAYBOOK_BC` and sets
-  `DEBUG_LL=n`, `EARLY_PRINTK=n` — **and removes `CONFIG_DEBUG_LL_INCLUDE`
-  entirely**, because with `DEBUG_LL` off this kernel's Kconfig falls back to
-  `mach/debug-macro.S` (which does not exist for OMAP) and `debug.o` fails to
-  compile.  That dangling fallback is upstream 7.3.3's own bug
-  (`arch/arm/Kconfig.debug:1536`), so the config must not rely on it.
+**Resolved (session 96):** the backend moved to `0010-debug-ll-backend`
+(the first fix option below), and the remaining reset cause was WDT2
+semantics (trap 493: enable *resumes*, WTGR *reloads*; the old kick was a
+poll-less disable). 0001–0010 with no `0900` now boots to userspace,
+verified with candidates H and the pmbootstrap r5. The alternative fix
+(not taken) was a production config with no `DEBUG_PLAYBOOK_BC` —
+`DEBUG_LL=n` does not hit the dangling `mach/debug-macro.S` fallback in
+practice because `debug.o` is gated on `CONFIG_DEBUG_LL` and the include
+is guarded (`arch/arm/kernel/head.S:23`); session 95's `debug.o` failure
+was its own hand-invoked target (trap 490).
 
 Two flashing mistakes made while finding this are recorded as traps so they are
 not repeated: a build that "succeeds" while reusing a stale `debug.o` is not a
@@ -145,7 +139,7 @@ remains is behaviour.  **Verified four ways:**
    pvrsgx drop;
 4. `0900` still applies cleanly on top for a debug build.
 
-**But it does not BOOT, and that is the finding of this session** — see "THE
+**It did not boot as first split (session 95)** — resolved in session 96, see "THE
 DISQUALIFIER" above.  Compiling was the wrong test; the config silently requires
 a symbol `0900` defines, and without it early printk is aimed at a UART the board
 does not wire, so the kernel dies 1–2 s after SMP with the panel lit and Tux on
@@ -199,16 +193,17 @@ above is resolved, and it must never be part of a production series.
 
 ## Status
 
-**Not ready to submit, and the reason is now proven rather than suspected.**
-The split and the bindings are done, but the **production series does not boot
-without `0900`** because the tracked config requires a symbol only `0900`
-defines (see "THE DISQUALIFIER").  Three concrete tasks, in order:
+**The production series boots without `0900` (session 96, verified on the
+unit).** Remaining before submission, in order:
 
-1. get `DEBUG_PLAYBOOK_BC` (and the safe `omap4bc.S` backend) out of `0900` so
-   the production series can boot on its own — the single most important item;
-2. a production config that does not depend on `0900` *and* does not hit
-   upstream's `mach/debug-macro.S` dangling fallback;
-3. the board DT `dtbs_check` cleanup (~273 pre-existing lines).
+1. the board DT `dtbs_check` cleanup (~273 pre-existing lines, none from
+   the new bindings);
+2. Wi-Fi association in the pmbootstrap-built stack (currently broken —
+   see HANDOFF §3; the split itself is unaffected);
+3. move the cheip-device package
+   (`cheip-device-blackberry-playbook`, canonical copy in
+   `devices/blackberry-playbook/APKBUILD` + `files/`) into the Cheip
+   tree alongside the kernel patches, per `docs/PORTING.md`.
 
 `device.json` records what works and what is missing on the unit.
 
@@ -218,16 +213,17 @@ defines (see "THE DISQUALIFIER").  Three concrete tasks, in order:
 |---|---|---|---|
 | `0001-board-dts.patch` | 6 | 1518 | 7 |
 | `0002-new-drivers.patch` | 19 | 3567 | 0 |
-| `0003-generic-fixes.patch` | 8 | 101 | 9 |
+| `0003-generic-fixes.patch` | 9 | 118 | 14 |
 | `0004-display.patch` | 4 | 1202 | 58 |
 | `0005-board-hacks.patch` | 8 | 111 | 3 |
 | `0006-vendor-prefixes.patch` | 1 | 4 | 0 |
 | `0007-decompressor-xz-lookahead.patch` | 1 | 15 | 2 |
 | `0008-ti-sysc-no-idle-on-init.patch` | 1 | 12 | 0 |
-| `0009-wdt2-pet-timer.patch` | 1 | 92 | 0 |
-| **production total (0001–0009)** | **49** | **6622** | **79** |
-| `0900-debug-instrumentation.patch` | 21 | 869 | 6 |
-| **with 0900 (debug builds only)** | **70** | **7491** | **85** |
+| `0009-wdt2-pet-timer.patch` | 1 | 135 | 0 |
+| `0010-debug-ll-backend.patch` | 6 | 209 | 1 |
+| **production total (0001–0010)** | **56** | **6891** | **85** |
+| `0900-debug-instrumentation.patch` | 16 | 525 | 5 |
+| **with 0900 (debug builds only)** | **72** | **7416** | **90** |
 
 Against the original **67 files, +7546/−84**: the difference is the bring-up
 tracing that no longer ships — 30 `pb_event()` lines plus the

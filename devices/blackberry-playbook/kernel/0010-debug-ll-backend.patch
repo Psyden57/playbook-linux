@@ -1,0 +1,291 @@
+Subject: [PATCH] playbook-winchester: DEBUG_LL ring backend and module-facing pieces extracted from 0900
+
+Extracted from 0900-debug-instrumentation.patch (session 96).  These hunks
+are FUNCTIONAL, not instrumentation, and the production series needs them:
+
+* arch/arm/Kconfig.debug + arch/arm/include/debug/omap4bc.S +
+  arch/arm/include/debug/uncompress.h + the early ring maps in
+  arch/arm/kernel/head.S -- the DEBUG_LL backend.  The tracked config
+  (kernel/winchester-7.3.3.config) selects CONFIG_DEBUG_PLAYBOOK_BC=y; a
+  symbol defined only in 0900.  Without this patch kconfig silently drops
+  it and DEBUG_LL_INCLUDE falls through to debug/8250.S (UART1 at
+  0x4806a000, not wired on this board), so early printk stalls and the
+  kernel resets 1-2 s after SMP with the panel lit.  Measured (session 95):
+  0001-0006 + 0900 boots; without 0900 it resets.  The backend is the
+  difference.  (The stext entry marker in head.S stays in 0900.)
+* mm/vmalloc.c -- EXPORT_SYMBOL(__vmalloc_node_range_noprof).  The vendor
+  pvrsrvkm module (built as a module, CONFIG_SGX_OMAP=m) calls this
+  (srvkm/env/linux/mm.c); without the export the module will not load.
+* sound/soc/ti/omap-mcbsp-priv.h -- the active_rate/active_width fields
+  that 0003-generic-fixes.patch uses in omap-mcbsp.c.  Without them the
+  McBSP module does not compile.
+
+Signed-off-by: Psyden57 <42501054+Psyden57@users.noreply.github.com>
+
+---
+--- a/arch/arm/Kconfig.debug
++++ b/arch/arm/Kconfig.debug
+@@ -778,6 +778,18 @@
+ 		depends on ARCH_OMAP2PLUS
+ 		select DEBUG_OMAP2PLUS_UART
+ 
++	config DEBUG_PLAYBOOK_BC
++		bool "PlayBook low-level debug: RAM breadcrumb ring (blackberry,omap4-winchester)"
++		depends on ARCH_OMAP2PLUS
++		help
++		  DEBUG_LL for the BlackBerry PlayBook (OMAP4430 "winchester").
++		  UART3 is wired internally but has no accessible pads, so every
++		  debug character is written to ring buffers in DRAM at
++		  0x88000000 / 0x90000000 / 0x94000000 (count at +0x80, index at
++		  +0x84, 3840 chars at +0x100).  The pages survive the WDT2 warm
++		  reset and are read back from the QNX side with memdump3 — the
++		  only debug channel when no UART pads are available.
++
+ 	config DEBUG_PXA_UART1
+ 		depends on ARCH_PXA
+ 		bool "Use PXA UART1 for low-level debug"
+@@ -1479,6 +1491,7 @@
+ 
+ config DEBUG_LL_INCLUDE
+ 	string
++	default "debug/omap4bc.S" if DEBUG_PLAYBOOK_BC
+ 	default "debug/sa1100.S" if DEBUG_SA1100
+ 	default "debug/palmchip.S" if DEBUG_UART_8250_PALMCHIP
+ 	default "debug/8250.S" if DEBUG_LL_UART_8250 || DEBUG_UART_8250
+--- a/arch/arm/include/debug/omap4bc.S
++++ b/arch/arm/include/debug/omap4bc.S
+@@ -0,0 +1,129 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * omap4bc.S — DEBUG_LL for the BlackBerry PlayBook (OMAP4430 "winchester").
++ *
++ * UART3 is wired internally but no pads are externally accessible, so plain
++ * DEBUG_LL output would be invisible.  Every character is therefore written
++ * to UART3 (0x48020000, as usual) AND mirrored into THREE ring buffers in
++ * DRAM.  Per ring (base page): u32 monotonic count at +0x80, u32 wrapping
++ * index at +0x84, 32512 chars at +0x100..+0x7FFF.  Rings (scatter-proven
++ * survivor pages — kexec/scatter.c, SESSION-HANDOFF ROUND 5):
++ *
++ *	0x88000000 / 0x90000000 / 0x94000000
++ *
++ * The pages survive the WDT2 warm reset (and are no-map reserved in the DTS
++ * so the kernel will not allocate over them).  They are read back from the
++ * QNX side with memdump3 after the reboot.
++ *
++ * L2 (PL310) flush: with MMU on the ring VAs are cached-normal; DCCMVAC only
++ * pushes L1->L2, and the ring lines are HOT (re-dirtied every char) so they
++ * never evict — a warm reset then destroys dirty PL310 lines and the capture
++ * is lost (observed).  Direct PL310 access works on this unit (ROUND 4
++ * smcprobe experiments), so every put also issues a PL310 clean+invalidate
++ * by physical address (0x48242000+0x768) to force the lines to DRAM.
++ * MMU on:  PL310 reached through the static map at 0xFEB42000 (set up in
++ *          debug_ll_io_init, arch/arm/mm/mmu.c) and ring PAs derived via
++ *          LOWMEM_DELTA.
++ * MMU off: writes already bypass L1 but still allocate in L2 — same PL310
++ *          CI-by-PA sequence at its physical address, then dsb.
++ *
++ * Register constraints inside printascii/printch (arch/arm/kernel/debug.S):
++ *   r0 = string ptr (dead in busyuart), r1 = char (dead after busyuart),
++ *   r2 = \rd scratch (dead), r3 = \rx UART base (MUST survive busyuart).
++ * We push {r1,r2,r3,r4} for the capture (r4 callee-saved for the C caller);
++ * the bounded LSR drain afterwards uses r1 (free) as countdown.
++ */
++
++#include <linux/serial_reg.h>
++
++#define UART3_BASE	0x48020000
++
++/*
++ * Non-cacheable ring aliases (see head.S and omap44xx_io_desc):
++ *	0xFE800000 -> PA 0x88000000
++ *	0xFE900000 -> PA 0x90000000
++ *	0xFEA00000 -> PA 0x94000000
++ * With MMU on the debug code uses these; with MMU off it uses the PAs.
++ * Non-cacheable means every character is in DRAM immediately, so there is
++ * no cache maintenance here at all.  (The old cacheable alias + PL310
++ * clean-by-PA broke once the L2C driver took secure ownership of the
++ * PL310: non-secure maintenance then aborted inside printk.)
++ */
++
++		.macro	addruart, rp, rv, tmp
++		ldr	\rp, =UART3_BASE
++		ldr	\rv, =0xFED20000	@ static map by debug_ll_io_init()
++						@ (section VA 0xFED00000 -> PA
++						@  0x48000000, also early-mapped
++						@  from __create_page_tables via
++						@  this same macro)
++		.endm
++
++.macro	senduart, rd, rx
++		@ PlayBook 2026-09-02: UART3 write REMOVED. When L4PER auto-idles,
++		@ a posted store to the dead THR never completes and the next ring
++		@ load stalls on the store buffer (the 132-console-wall). The three
++		@ DRAM rings carry the console text instead.
++		.endm
++
++		.macro	waituarttxrdy, rd, rx
++		.endm
++
++		.macro	waituartcts, rd, rx
++		.endm
++
++		@ ring_put <count-addr-reg> <char-reg> <scratch-reg>
++		@   count addr in \base on entry (and restored on exit);
++		@   \sc left holding the char slot index (0..0x7EFF).
++		.macro	ring_put, base, ch, sc
++		ldr	\sc, [\base]		@ monotonic count
++		add	\sc, \sc, #1
++		str	\sc, [\base]
++		ldr	\sc, [\base, #4]	@ wrapping index
++		add	\sc, \sc, #1
++		cmp	\sc, #0x7F00		@ 32512-char ring (32 KB page)
++		subcs	\sc, \sc, #0x7F00
++		str	\sc, [\base, #4]
++		add	\sc, \sc, #0x80		@ char addr = count+0x80+idx
++		strb	\ch, [\base, \sc]	@   (= ring base + 0x100 + idx)
++		sub	\sc, \sc, #0x80
++		.endm
++
++		@ busyuart: mirror char into the 3 breadcrumb rings.  The rings
++		@ are mapped non-cacheable, so the stores are already DRAM truth;
++		@ just drain the write buffer every 8 chars.  A dead/gated UART
++		@ must not hang the boot, so nothing is read back from it.
++		.macro	busyuart, rd, rx
++		push	{r1, r2, r3, r4, r5}
++		mov	r2, r1			@ char
++		mrc	p15, 0, r1, c1, c0, 0	@ SCTLR
++		tst	r1, #1			@ MMU on?
++		mov	r4, #0			@ remember MMU state in r4: the
++		movne	r4, #1			@ ring_put cmps clobber the flags
++		@ ring 3: 0x94000000 (PA) / 0xFEA00000 (VA)
++		cmp	r4, #1
++		ldreq	r1, =0xFEA00080
++		ldrne	r1, =0x94000080
++		ring_put r1, r2, r3
++		@ ring 2: 0x90000000 / 0xFE900000
++		cmp	r4, #1
++		ldreq	r1, =0xFE900080
++		ldrne	r1, =0x90000080
++		ring_put r1, r2, r3
++		@ ring 1: 0x88000000 / 0xFE800000
++		cmp	r4, #1
++		ldreq	r1, =0xFE800080
++		ldrne	r1, =0x88000080
++		ring_put r1, r2, r3
++		ldr	r5, [r1]		@ ring1 monotonic count
++		tst	r5, #7			@ drain the write buffer every 8th
++		bne	95f
++		dsb
++95:
++		b	98f
++
++98:
++		@ PlayBook 2026-09-02: LSR drain removed too - a read from a dead
++		@ UART stalls forever (non-posted). Rings only.
++		pop	{r1, r2, r3, r4, r5}
++		.endm
+\ No newline at end of file
+--- a/arch/arm/include/debug/uncompress.h
++++ b/arch/arm/include/debug/uncompress.h
+@@ -2,7 +2,27 @@
+ #ifdef CONFIG_DEBUG_UNCOMPRESS
+ extern void putc(int c);
+ #else
+-static inline void putc(int c) {}
++/*
++ * PlayBook CRC path: the ARM decompressor's console is otherwise a no-op.
++ * Route it to the DRAM capture ring instead.  decompress_kernel() runs with
++ * the MMU on and the decompressor page table maps the 0x90000000 section as
++ * non-cacheable, so these stores land in DRAM directly and survive the WDT2
++ * warm reset for readback with memdump3.
++ */
++static inline void putc(int c)
++{
++	unsigned int count = *(volatile unsigned int *)0x90000080;
++	unsigned int idx = *(volatile unsigned int *)0x90000084;
++
++	if (idx >= 0x7F00)
++		idx = 0;
++	((volatile char *)0x90000100)[idx] = (char)c;
++	idx++;
++	if (idx >= 0x7F00)
++		idx = 0;
++	*(volatile unsigned int *)0x90000084 = idx;
++	*(volatile unsigned int *)0x90000080 = count + 1;
++}
+ #endif
+ static inline void flush(void) {}
+ static inline void arch_decomp_setup(void) {}
+--- a/mm/vmalloc.c
++++ b/mm/vmalloc.c
+@@ -4142,6 +4142,7 @@
+ 
+ 	return NULL;
+ }
++EXPORT_SYMBOL(__vmalloc_node_range_noprof);
+ 
+ /**
+  * __vmalloc_node - allocate virtually contiguous memory
+--- a/sound/soc/ti/omap-mcbsp-priv.h
++++ b/sound/soc/ti/omap-mcbsp-priv.h
+@@ -252,6 +252,16 @@
+ 	 */
+ 	int active;
+ 	int configured;
++	/*
++	 * Rate and sample width the register shadow was last programmed for.
++	 * "configured" alone is not enough: OSS opens a stream at its default
++	 * 8000 Hz mono U8 format before the caller's SETFMT/CHANNELS/SPEED are
++	 * applied, so the first hw_params latches configured=1 at 8 kHz and the
++	 * later 48 kHz call was skipped -- leaving SRGR1 with the 8 kHz divider
++	 * (CLKGDV=47) while the PCM reported 48000 Hz, i.e. a 12x slow stream.
++	 */
++	unsigned int active_rate;
++	unsigned int active_width;
+ 	u8 free;
+ 
+ 	int irq;
+--- a/arch/arm/kernel/head.S
++++ b/arch/arm/kernel/head.S
+@@ -246,6 +255,41 @@
+ 	blo	1b
+ 
+ 	/*
++	 * PlayBook CRC path: early-map the DEBUG_LL ring pages.
++	 *
++	 * debug/omap4bc.S writes the rings through a *non-cacheable* alias once
++	 * the MMU is on: 0xFE800000 / 0xFE900000 / 0xFEA00000 for PA
++	 * 0x88000000 / 0x90000000 / 0x94000000.  Non-cacheable means the
++	 * characters reach DRAM immediately and no cache maintenance is
++	 * needed -- the old cacheable alias + PL310 clean-by-PA is not usable
++	 * after the L2C driver takes secure ownership of the PL310 (non-secure
++	 * maintenance then aborts).
++	 *
++	 * These VAs live in the vmalloc window (above lowmem) and are also
++	 * installed permanently by omap44xx_io_desc; earlyprintk can fire
++	 * between __enable_mmu and map_io, so map them here first.
++	 * r6 = r7 with C cleared (B stays set) = normal non-cacheable XCB=001
++	 * on ARMv7 with TEX remapping.
++	 * Clobbers r0, r3, r6; r4 (page table) and r7 are preserved.
++	 */
++	bic	r6, r7, #(1 << 3)		@ clear C, keep B: normal NC
++	orr	r6, r6, #PMD_SECT_XN
++	mov	r0, #0xFE0
++	add	r0, r0, #0x0A			@ VA 0xFEA00000 -> PA 0x94000000
++	add	r0, r4, r0, lsl #PMD_ENTRY_ORDER
++	mov	r3, #0x94000
++	orr	r3, r6, r3, lsl #12
++	str	r3, [r0]
++	sub	r0, r0, #(1 << PMD_ENTRY_ORDER)	@ VA 0xFE900000 -> PA 0x90000000
++	mov	r3, #0x90000
++	orr	r3, r6, r3, lsl #12
++	str	r3, [r0]
++	sub	r0, r0, #(1 << PMD_ENTRY_ORDER)	@ VA 0xFE800000 -> PA 0x88000000
++	mov	r3, #0x88000
++	orr	r3, r6, r3, lsl #12
++	str	r3, [r0]
++
++	/*
+ 	 * The main matter: map in the kernel using section mappings, and
+ 	 * set two variables to indicate the physical start and end of the
+ 	 * kernel.

@@ -1,0 +1,26 @@
+#!/bin/sh
+# BlackBerry PlayBook: never blank the screen.  This unit has no power
+# button (trap 480) and the shell's touch-to-wake does not fire on the
+# munin panel, so once blanked the display stays dark until reboot.
+# The shell's default screen_timeout (index 1) blanks quickly; index
+# 5 = never.  Set it in every plausible shell home before cheip-shell
+# starts (it runs as the wheel user, i.e. root on this install).
+for d in /root /home/playbook; do
+	[ -d "$d" ] || continue
+	f="$d/.local/share/cheip/data.json"
+	mkdir -p "${f%/*}" 2>/dev/null
+	python3 - "$f" <<'EOF' 2>/dev/null
+import json, os, sys
+p = sys.argv[1]
+try:
+    data = json.load(open(p))
+except Exception:
+    data = {}
+data.setdefault("prefs", {})["screen_timeout"] = "5"
+tmp = p + ".tmp"
+with open(tmp, "w") as fh:
+    json.dump(data, fh)
+os.replace(tmp, p)
+EOF
+done
+exit 0

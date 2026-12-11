@@ -5784,6 +5784,61 @@ report 121 §3/§11/§12.
            order cannot change (`of_irq.h`/`acpi.h`), never on a line another
            patch inserts.  (Session 95.)
 
+493. **WDT2: WSPR enable *resumes* the counter, it does not reload it — only a
+           WTGR (0x30) write reloads from WLDR; and the old "pet" was a
+           poll-less *disable*.** Mainline `omap_wdt.c` (pristine 7.3.3):
+           disable = `0xAAAA/0x5555`, enable = `0xBBBB/0x4444`, each polled
+           via WWPS. The extracted `0009` "kicked" with the disable sequence
+           and no polling, believing it reloaded — so the working kernel has
+           run with WDT2 **disabled** since late_initcall all along, and any
+           candidate whose trailing poll-less disable lost its race
+           bootlooped (deterministically per build). The loader window also
+           starts at arming, not kernel entry: only ~2 s remain at entry, so
+           a late_initcall-only reprogram that merely *enables* resumes those
+           ~2 s and dies ~1 s of wall time after the Tuxes. The working shape
+           (session 96, flashed): polled disable at `gic_of_init`, then
+           disable → WLDR → enable → **immediate WTGR kick** → WTGR pet.
+           Generate appended patch hunks mechanically (`diff -u`): two
+           hand-written attempts failed on counts and a missing trailing
+           context line. (Session 96.)
+
+494. **A header include in an instrumentation patch flips module CRCs.**
+           `#include <linux/pb_event.h>` in `drivers/base/power/runtime.c`
+           alone (calls removed) flips `__pm_runtime_resume` genksyms CRC
+           `0xa7ec91ee` → `0xde911a5e` (hand-run genksyms, session 96).
+           Consequence: hd3's pre-existing modules cannot load on any
+           instrumentation-free kernel (unknown-symbol on wlcore_sdio/
+           pvrsrvkm/mcbsp) — modules must be rebuilt per kernel. Do **not**
+           keep instrumentation includes to chase CRC matches.
+
+495. **`gen_initramfs.sh` silently packs an empty cpio under busybox
+           `find`.** Its `find -printf "%p %m %U %G"` (usr/gen_initramfs.sh:
+           151) yields empty output with busybox find, producing a 512-byte
+           trailer-only cpio with no error — the kernel then has no `/init`
+           and freezes at the logo (`panic=0`, WDT2 petted). The pmbootstrap
+           kernel package hit this twice (r2/r3) before `findutils` was
+           added to makedepends (GNU find wins PATH). **Verify the embedded
+           initramfs offline before flashing** (extract piggy, scan for the
+           gzip cpio; ours is 2,930,688 B / 16 entries). Also: abuild's
+           unpack of a tarball does not land where you expect — extract
+           explicitly in `prepare()`. And `scripts/config` needs bash
+           (absent in chroot, and it uses bash arrays ash cannot parse):
+           sed the `.config` line directly. (Session 96.)
+
+496. **Cheip's `cheip-session` picks the Qualcomm mdp backend whenever
+           `/dev/dri/renderD128` exists.** On the PlayBook omapdrm provides
+           renderD128, so the shell selects `linuxkms-*-mdp`, pokes MSM MDSS
+           registers via `/dev/mem`, and crash-loops silently (service
+           "started", empty log). Fix per device (jflte precedent):
+           `/var/lib/cheip/shell.env` forcing `SLINT_BACKEND=
+           linuxkms-software` (+ scale/flip for this panel) — shipped by
+           `cheip-device-blackberry-playbook`. Companion traps on a clean
+           rootfs: no saved Wi-Fi profile exists, Cheip's `cheip-wifi.conf`
+           lacks the trap-487 MAC fix, and the default `screen_timeout`
+           (prefs index 1) blanks a panel that cannot be woken (no power
+           button, touch-wake broken) — all three handled in the same
+           device package. (Session 96.)
+
 ## 3. Corrections to older reports
 These corrections are preserved deliberately.
 

@@ -1,0 +1,11 @@
+#!/bin/sh
+# BlackBerry PlayBook: autologin shell on the Cheip gadget ACM port
+# (ttyGS1).  The clean rootfs has no serial console and no sshd during
+# bring-up; this gives a root shell over the USB ACM for debugging
+# (run /usr/libexec/cheip/cheip-session by hand to see its stderr).
+# Busybox init rereads inittab on SIGHUP.
+if ! grep -q '^ttyGS1::' /etc/inittab 2>/dev/null; then
+	echo 'ttyGS1::respawn:/bin/sh -l </dev/ttyGS1 >/dev/ttyGS1 2>&1' >> /etc/inittab
+	kill -HUP 1 2>/dev/null
+fi
+exit 0

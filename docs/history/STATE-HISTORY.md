@@ -6,6 +6,135 @@ state is [`docs/project/STATE.md`](../project/STATE.md).
 
 ## Previous states
 
+## Current state — 2026-12-08 (session 95 close: stack restored, Wi-Fi fixed, renderer measured, port split — and the split does not yet boot)
+
+**The split kernel series does NOT boot without `0900`, and that is the top open
+item.**  `0001–0006` + `0900` **boots and runs** — that is what is on the unit
+(`7.3.3 #2 SMP`, region 0 crc `0xD68C2EF8`, panel correct, desktop up, 0
+`PVR_K:(Error)`).  `0001–0006` — and `0001–0009` — **without** `0900` resets 1–2 s
+after SMP: panel lights, both Tux, then reset.  `panic=0`, so it is the WDT2
+window, not a panic.  Three functional pieces were found inside `0900` and
+extracted — **`0007`** XZ decompressor over-read, **`0008`** `ti-sysc`
+no-idle-on-init, **`0009`** WDT2 pet timer — and it **still fails**, so `0900`
+holds at least one more functional dependency.  **Also:** the tracked config
+`kernel/winchester-7.3.3.config` requires `CONFIG_DEBUG_PLAYBOOK_BC=y`, a symbol
+**defined only in `0900`**; remove it and kconfig silently falls back to 8250
+early printk.  Full record: `docs/sessions/session-95-boot-investigation.md`.
+**Next step:** read a failed boot's ring log — the breadcrumb ring **is** readable
+from the running kernel (trap 489) — to find the remaining piece.
+
+**The unit is whole, online, and healthy.**  Session 94's `apk del` had purged 215
+packages; session 95 **restored them offline** from
+`local/work/nura/work/cache_apk_armv7/` and then online, and the recipe's
+missing piece is now documented (trap 483): **`dbus-daemon-launch-helper`** —
+without it every D-Bus *activation* fails with ENOENT and `wlan0` never leaves
+`unavailable`, even with `wpa_supplicant` installed and running.  Verified from a
+**cold boot with no manual steps**: `nmcli -t -f RUNNING,STATE general` answers,
+the system bus exists, `wlan0` reaches `connected`, DNS resolves, and
+`apk update` reaches all four mirrors.  Audio (`aplay -l` shows the WM8994),
+Bluetooth, polkit, elogind, chrony and plymouth are installed and start.
+
+**Wi-Fi is now FIXED, and the cause was userspace, not the firmware (trap 487).**
+The symptom was an intermittent association failure — NM looping
+`authenticating -> disconnected` in ~20 ms and ending in
+`failed (reason 'ssid-not-found')` even with the AP listed at signal 97–100.
+The cause: **NetworkManager defaulted to `wifi.scan-rand-mac-address=yes`** and
+the unit had no `NetworkManager.conf`, so it set a **new Wi-Fi MAC for every
+scan**; on `wl12xx` a MAC change is a firmware operation, and the firmware then
+tripped **its own watchdog** (`ERROR HW watchdog interrupt received!` → the
+`pc: 0xc0011d80` recovery → firmware reload), which killed whatever association
+was in flight.  **Fixed with one config file**, deployed and tracked as
+`rootfs/cheip/99-playbook-wifi.conf` (`wifi.scan-rand-mac-address=no`,
+`wifi.cloned-mac-address=permanent`).  **Measured, five-plus cycles per arm:**
+default **2/5 connected, 7 panics**; fixed **11/11 connected, 1 panic**, and a
+rescan no longer changes the MAC.  A mid-flight `disconnect`/`up` wedge also
+**recovers without `reboot -f`** now.  **RESIDUAL, and a different fault:** a
+cold boot can still take **~2 minutes** to associate unattended (four
+`authenticating -> disconnected` attempts before one succeeds), and the single
+remaining firmware panic on such a boot happens **after** an auth timeout, so it
+is a consequence, not the cause — see trap 487.  **Still true:** 5 GHz is
+unusable — channels 149–153 are `NO_IR` under `country=00` with no
+`regulatory.db` — so only the 2.4 GHz `TeleCentro-AW` (channel 11) associates.
+
+**NEXT (96): finish `7a-port-clean` and decide the renderer on a Ganesh
+prototype.**  Brief: this file's open items and `ROADMAP` `7a-port-clean` /
+`7a-cheip-renderer`.
+
+**STEP 0 ANSWERED — the GPU cost is per draw/state, so batching is the cure, and
+the desktop stays on software until a Ganesh prototype is measured (DECISIONS
+§148).**  Session 94's numbers had to be redone: **`glFinish` is not a barrier for
+FBO work on this DDK** (12.3 Mpix "finished" in 0.0 ms — trap 486), so every
+batched figure was a lower bound in the direction that would have blessed Skia
+unexamined.  With a `glReadPixels` barrier, median of 5 runs, same 400 quads and
+same VBO:
+
+| arm | per frame | per element |
+|---|---|---|
+| femtovg's real `concave_fill` sequence | **427 ms** | **0.133 ms/path** |
+| batched (one upload, one state set, one indexed draw) | **5.1 ms** | 0.012 ms |
+| fill, 12.3 Mpix of blended overdraw | 30–40 ms | — |
+
+`0.133 ms/path × ~2 500 paths ≈ 3 fps` reproduces session 94 from first
+principles.  But ~5 ms/frame is a floor for *400 same-paint rects*; a real UI has
+many paint classes and text, and Skia still pays C++ prep on a 2-core 1 GHz A9.
+**So the next step is a prototype measurement, not a build.**
+
+**STEP 1 DONE — the kernel patch is split by purpose into
+`devices/blackberry-playbook/`** (67 files, all assigned, **disjoint**), in the
+shape `local/work/cheip-os/docs/PORTING.md` defines: `0001-board-dts`
+(+1518/−7), `0002-new-drivers` (+3567/−0), `0003-generic-fixes` (+101/−9),
+`0004-display` (+1202/−58), `0005-board-hacks` (+226/−5) and
+`0900-debug-instrumentation` (+904/−8, **never ship**).  **The production series
+(0001–0005) applies to pristine 7.3.3 with no `0900`** and contains no
+`pb_event` reference, and `0900` still layers on top — that required removing 30
+lines of `pb_event()` tracing from `0005`, which only `0900` defines and which
+had made the production series unbuildable without it.  **Still open:** move
+`0005`'s ordinary `pr_debug()` tracing into `0900`; fix the wl12xx recovery loop.
+
+**Bench at the session-95 close — read on the unit after a cold boot.**
+
+| item | value |
+|---|---|
+| OS | **Linux `7.3.3` (`7.3.3 #5 SMP`, `armv7l`)**, `Nura edge`.  **No restore required** |
+| region 0 | **`0xD68C2EF8`** — **measured from media at the session-95 close**: `LoadEnd` at image `+0x08` → `0x9F7814` bytes read from raw `0x8100000`; `end-8` magic `0xD7C82D1F`; CRC recomputes to `0xD68C2EF8`; sha256 `ec4dc7a2…`.  This is the `0001–0006` + `0900` build (the split series plus the debug patch) |
+| region 1 | **`20a5edd3a791…`** — **measured from media at the session-95 close**: 64 MiB at raw `0x29000000`.  Unchanged (no region-1 write) |
+| hd3 | ext4 magic **`53 ef`** at raw `0x49000000 + 1024 + 0x38` (**measured** at the close); root `/dev/loop0` ext4, `LABEL="pmOS_root"`, UUID `aed244ce-021b-4bd8-9031-05c4a56dd213`.  The hd3 **image** sha256 `5d3eac8f…` was not re-read (no media write) |
+| `BOOTCTR_FCTRY` | **`0x30`** at the close (`pbrpmb: topup: … = 30000000`, `>= threshold 0x1e, no write`).  The boot experiments took it `0x31 → 0x16`; the image's `/init` then **topped it up** (`writing 0x16 -> 0x32`, `PASS`), which is the self-healing path working.  Health check, not a budget — but a boot loop does spend real units |
+| CPU | `nproc` 2 |
+| GPU | `56000000.gpu` → `/sys/bus/platform/drivers/pvrsrvkm`; `card0`/`renderD128` = **omapdrm**, `card1`/`renderD129` = the closed pvr driver; **0 `PVR_K:(Error)`** through the whole session, including the five bench runs |
+| module | **vendor-stock `56eac1ba…`** (unchanged this session — no module swap).  Restore `…ko.keep-s94-gem` (`1b561565…`) before any Kumo work |
+| **GLES lib** | **PATCHED** `libGLESv2_PVR_MESA.so.1.17.4948957` = `5727eaa7…` (the guard); stock `ce00fb37…`.  Unchanged |
+| Mesa | `libgbm.so.1.0.0` `3b95d1b8…` (the session-90 patched pair).  Unchanged |
+| libdbm | `fb3b3350…` (the patched build).  Unchanged |
+| **session** | **Cheip OS** via tinydm — up from a cold boot with no manual steps (`cheip-shell` holding `card0`) |
+| renderer | **`linuxkms-software`**, `SLINT_SCALE_FACTOR=1.0`, `SLINT_DRM_FLIP=1`.  **Unchanged** — step 0 says a Ganesh prototype comes first |
+| **kernel** | **`7.3.3 #2 SMP Tue Dec 8 21:08:38` — built from the SPLIT SERIES (0001–0006) + `0900`**, region 0 crc **`0xD68C2EF8`**.  **This is the first kernel built from the split, and it boots and runs** (panel correct, desktop up, 0 PVR errors).  It is *not* a production build: it needs `0900` (see the `config` row) |
+| **net** | **RESTORED.**  `usb0` `169.254.0.1/16` UP, dropbear; **`wlan0` connected** at `192.168.0.232/24` on **`TeleCentro-AW`** (2.4 GHz, ch 11) with a default route and working DNS; `apk update` reaches 4 mirrors.  **Restored packages:** dbus (+`-openrc`, +`dbus-daemon-launch-helper`), NetworkManager (+wifi/cli/tui/wwan/openrc), wpa_supplicant (+openrc), iproute2\*, util-linux\* (+findmnt/flock/hexdump/lsblk/dmesg/setpriv/shadow/sfdisk/wipefs/partx/cfdisk/fstrim/logger/lscpu/mcookie), chrony, pulseaudio, pipewire, wireplumber, bluez, alsa-utils, polkit, elogind, plymouth, haveged, iio-sensor-proxy, sleep-inhibitor, routewrangler |
+| **Wi-Fi** | **FIXED — trap 487.**  The intermittent association failure was NM's `wifi.scan-rand-mac-address=yes` (no `NetworkManager.conf` existed), which set a new MAC per scan; on wl12xx that restarts the firmware, which trips its own watchdog (`pc: 0xc0011d80`) and reloads.  Fixed by `rootfs/cheip/99-playbook-wifi.conf` → `wifi.scan-rand-mac-address=no` + `cloned-mac-address=permanent`.  Measured 2/5 → **11/11** associations.  5 GHz remains unusable (`NO_IR`, `country=00`) |
+| removed | `catacomb`, `epitaph`, `tabula` (session 94; APKs in `/root/retired-s94/`).  **Not reverted** |
+| rfkill | `/etc/runlevels/default/rfkill` **deleted** — the kernel has **no `CONFIG_RFKILL`**, so no service can satisfy it and `wpa_supplicant`'s `Cannot open RFKILL control device` is expected and harmless |
+| panel | `card0-LVDS-1` connected, `1024x600`, `bl_power` 0 |
+| battery | `Full`, 100 %, **4.146 V** at the close |
+
+**Device-side changes in session 95:** package installs (the list in the `net`
+row, plus `dbus-daemon-launch-helper` from the host cache); the
+`/etc/runlevels/default/rfkill` link removed; the NetworkManager connection
+profiles given the correct PSK with the 5 GHz profile set `autoconnect no`; and
+**`/etc/NetworkManager/conf.d/99-playbook-wifi.conf` added** (the Wi-Fi fix).
+**No flash, no module change, no RPMB/NVRAM/MCT write, no renderer change.**
+
+**Superseded — session-94 close, kept below as the record.**
+
+**Superseded — session-94 close: the desktop UI became Cheip OS; software
+renderer; GPU measured slower.**  Session 94 did what session 93 directed: built
+`cheip-shell` for `armv7-unknown-linux-musleabihf` on the host, ran it
+out-of-session, installed it as the tinydm session, and **removed catacomb**
+(with `tabula` and `epitaph`, its only clients).  It draws through Slint's
+`i-slint-backend-linuxkms` — **direct DRM/KMS, no compositor** — so the
+Wayland/`wl_drm`/PRIME client path that carried every fault since session 88 is
+not entered.  **That removal purged 215 packages** — see the `net` row above and
+trap 483; session 95 restored them.
+
 ## Previous state — 2026-12-06 (session 91 close)
 
 Superseded by the session-92 close, which read the DDK source, patched the

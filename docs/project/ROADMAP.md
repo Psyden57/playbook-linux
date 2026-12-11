@@ -285,6 +285,18 @@ command, the three states, the A/B),
   it is answered.  (Found at the session-95 close, after the MAC fix was proven
   across a reboot.)
 
+  **UPDATE (session 96): in the clean pmbootstrap stack association never
+  completes at all** — auth to the correct BSSID
+  (`58:90:43:66:e8:77`) gets 3 tries in ~33 ms then times out, scans take
+  1–3 min, and the firmware watchdog fires spontaneously (counts 1–6/boot).
+  The MAC fix is applied (live + baked in cheip-device r2) and the MAC is
+  stable (`14:74:11:8f:9c:c3`); both NVS variants were A/B'd (no change);
+  regulatory is fine (`country 00`, ch11 TX allowed, 20 dBm). The hand
+  stack (working kernel, same firmware/driver source) associates 11/11.
+  Suspects: pmbootstrap (Alpine-gcc) kernel/module codegen vs userspace
+  delta. **Closes when** the clean stack associates unattended and stays
+  up a full session. Experiment and inputs: HANDOFF §3 (session 97).
+
 * **(7a-cheip) DONE (session 94) — the desktop UI is Cheip OS and catacomb is
   removed.**  Full history, settings and traps in
   `docs/history/ROADMAP-CLOSED.md` §7a-cheip, DECISIONS §146 and
@@ -357,24 +369,10 @@ command, the three states, the A/B),
   (DECISIONS §148).  Numbers and the `glFinish` trap: `tools/bench/gpu/README.md`,
   `pvr-gles-bench.c`.
 
-* **(7a-port-boot) THE PRODUCTION SERIES DOES NOT BOOT — the split's blocking
-  item (session 95, measured).**  `0001–0006` **+ `0900`** boots and runs
-  (`7.3.3 #2 SMP`, panel correct, desktop up, 0 `PVR_K:(Error)`); `0001–0006`
-  **without** `0900` (and `0001–0009` without it) resets **1–2 s after SMP** —
-  panel lights, both Tux, then reset, in a loop.  `panic=0` is in the bootargs,
-  so it is not a panic: the board is being reset by **WDT2**, whose loader window
-  is 7.812 s (`WLDR = 0xfffc1800` at 32.768 kHz) and which nothing in mainline
-  pets.  Three functional pieces were already found inside `0900` and extracted —
-  `0007` (XZ decompressor over-read), `0008` (`ti-sysc`
-  `SYSC_QUIRK_NO_IDLE_ON_INIT`), `0009` (WDT2 pet timer) — **and it still
-  fails**, so `0900` holds at least one more functional dependency.  Also, the
-  tracked config `kernel/winchester-7.3.3.config` requires
-  `CONFIG_DEBUG_PLAYBOOK_BC=y`, **defined only in `0900`**.
-  **Closes when** `0001–0006` + a production config builds **and boots** with no
-  `0900`, verified on the unit.  **The one experiment that settles it** is in
-  `HANDOFF.md` §3: read the failed boot's breadcrumb ring (trap 489 — it is
-  readable from the running kernel, no readback image needed).  Full record:
-  `docs/sessions/session-95-boot-investigation.md`.
+* **(7a-port-boot) CLOSED (session 96)** — the production series
+  0001-0010 boots without `0900` (0010 backend extraction + 0009 rewrite,
+  trap 493). Full text in `docs/history/ROADMAP-CLOSED.md` §7a-port-boot;
+  record in `docs/sessions/session-96.md`, DECISIONS §150.
 
 * **(7a-port-clean) the split and the bindings are DONE; the DT and the boot
   above remain (session 95).**  The monolith (**67 files, +7546/−84**, now archived at
@@ -389,19 +387,20 @@ command, the three states, the A/B),
   |---|---|---|---|---|
   | `0001-board-dts` | 6 | 1518 | 7 | board description (the real upstream vehicle) |
   | `0002-new-drivers` | 19 | 3567 | 0 | munin, wm8994, isl9519, cm3217, fan5702, pbmon |
-  | `0003-generic-fixes` | 8 | 101 | 9 | u_ether, omap2430, twl6030-usb, omap-usb2, wl12xx, mcbsp |
+  | `0003-generic-fixes` | 9 | 118 | 14 | u_ether, omap2430, twl6030-usb, omap-usb2, wl12xx, mcbsp, composite.h guards (session 96) |
   | `0004-display` | 4 | 1202 | 58 | dsi, pll, dss, tc358764 |
   | `0005-board-hacks` | 8 | 111 | 3 | DRAM barrier, clk32kg, watchdog, runtime-PM, hsmmc, pvrsgx |
   | `0006-vendor-prefixes` | 1 | 4 | 0 | registers `blackberry,` and `rim,` for dtbs_check |
   | `0007-decompressor-xz-lookahead` | 1 | 15 | 2 | extracted from `0900`: a real XZ over-read |
   | `0008-ti-sysc-no-idle-on-init` | 1 | 12 | 0 | extracted from `0900`: a real L4 stall workaround |
-  | `0009-wdt2-pet-timer` | 1 | 92 | 0 | extracted from `0900`: a real WDT2 requirement |
-  | `0900-debug` | 21 | 869 | 6 | pb_event/DEBUG_LL checkpoints — **never ship**; its functional parts now live in 0007–0009 |
+  | `0009-wdt2-pet-timer` | 1 | 135 | 0 | extracted from `0900`, rewritten session 96: polled WDT2 disable at gic init + WTGR reload (trap 493) |
+  | `0010-debug-ll-backend` | 6 | 209 | 1 | extracted from `0900` session 96: DEBUG_LL ring backend + vmalloc export + McBSP fields — without it the series neither boots (config trap) nor builds the McBSP module |
+  | `0900-debug` | 16 | 525 | 5 | pb_event checkpoints — **never ship**; its functional parts now live in 0007–0010 |
 
   Measured totals (`git apply --numstat` against the pristine tarball — trap 491):
-  **70 files,
-  +7491/−85** — the original was 67 files, +7546/−84.  The production series
-  alone (0001–0009) is **49 files, +6622/−79**.
+  **72 files,
+  +7416/−90** — the original was 67 files, +7546/−84.  The production series
+  alone (0001–0010) is **56 files, +6891/−85** (session 96 totals).
 
   **The DT bindings existed nowhere and now do.**  The original patch contained
   **zero** bindings — no `Documentation/devicetree/bindings` hunk, no `.yaml` —
@@ -415,8 +414,7 @@ command, the three states, the A/B),
   draft said three), and neither `rim,` nor `blackberry,` was a registered vendor
   prefix — hence `0006`.
 
-  **The build-side requirement is met** (the *boot* requirement is not — see
-  `7a-port-boot`): all ten patches apply **in order** to a genuinely pristine
+  **Both requirements are met** (session 96): all eleven patches apply **in order** to a genuinely pristine
   7.3.3 tree with **0 rejects**, and `0900` also applies alone.  **Use
   `local/pristine/linux-7.3.3.tar.xz`, not the `local/pristine/linux-7.3.3/`
   directory** — that directory is a *patched* tree, so checks against it are
@@ -433,12 +431,11 @@ command, the three states, the A/B),
   *inside* a multi-line `pr_debug()`, so its side effect only happened with
   debug output enabled; it is now a statement.
 
-  **BUT IT DOES NOT BOOT WITHOUT `0900` — see `7a-port-boot` above, which is
-  the blocking item and holds the measurement.**  In one line: `0001–0006` +
-  `0900` boots and runs; without `0900` the unit resets 1–2 s after SMP, i.e.
-  WDT2, and three functional pieces already extracted from `0900`
-  (`0007`/`0008`/`0009`) did not fix it.  Two corrections to what this item
-  previously implied:
+  **CORRECTED (session 96): it boots without `0900`.**  The remaining pieces
+  were `0010` (backend/vmalloc/McBSP) and the `0009` rewrite (WSPR enable
+  *resumes*; WTGR reloads — the old "pet" was a poll-less disable, trap 493).
+  0001–0010 boots to userspace verified on the unit. What this item previously
+  implied, corrected:
 
   * **The config is part of the problem.**  `kernel/winchester-7.3.3.config`
     requires `CONFIG_DEBUG_PLAYBOOK_BC=y`, a symbol **defined only in `0900`**;

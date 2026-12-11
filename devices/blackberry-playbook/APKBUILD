@@ -1,0 +1,61 @@
+# Device fixes for Cheip OS on the BlackBerry PlayBook (OMAP4430 winchester),
+# installed next to postmarketos-ui-cheip (modelled on the jflte package).
+#
+# In the playbook-linux repo this APKBUILD lives at
+# devices/blackberry-playbook/APKBUILD; the copy built by pmbootstrap sits
+# in pmaports main/cheip-device-blackberry-playbook/ (same contents).
+pkgname=cheip-device-blackberry-playbook
+pkgver=0.1
+pkgrel=2
+pkgdesc="Cheip OS: BlackBerry PlayBook (OMAP4430) device fixes"
+url="https://github.com/cheipstudio-cmyk/cheip-os"
+arch="armv7"
+license="GPL-3.0-or-later"
+depends="cheip-shell"
+options="!check"
+source="
+	shell.env
+	99-playbook-wifi.conf
+	playbook-acm-getty.start
+	playbook-screen-timeout.start
+	wl128x-fw-4-sr.bin
+	wl128x-fw-5-sr.bin
+	wl128x-nvs.bin
+"
+
+package() {
+	# The session script keys its renderer off /dev/dri/renderD128, which
+	# exists here (omapdrm) but is not the Adreno/freedesktop GPU the
+	# linuxkms-*-mdp backends drive (they poke MSM MDSS registers via
+	# /dev/mem).  Force the software renderer: this device's proven config.
+	install -Dm644 "$srcdir"/shell.env "$pkgdir"/var/lib/cheip/shell.env
+	# Autologin shell on the Cheip gadget ACM port (ttyGS1) for bring-up.
+	install -Dm755 "$srcdir"/playbook-acm-getty.start \
+		"$pkgdir"/etc/local.d/playbook-acm-getty.start
+	# No power button and no touch-wake on this unit: never blank.
+	install -Dm755 "$srcdir"/playbook-screen-timeout.start \
+		"$pkgdir"/etc/local.d/playbook-screen-timeout.start
+	# NM must not randomise the MAC per scan on wl12xx (firmware watchdog
+	# on every MAC change; trap 487 in playbook-linux KNOWN-ISSUES).
+	install -Dm644 "$srcdir"/99-playbook-wifi.conf \
+		"$pkgdir"/etc/NetworkManager/conf.d/99-playbook-wifi.conf
+	# WL1283 firmware: the SR service pack the wl12xx driver is pinned to
+	# (0003) is fw-4-sr (7.3.5.0.98); the NVS file is this unit's
+	# calibration blob.  Not redistributable upstream -- kept local.
+	install -Dm644 "$srcdir"/wl128x-fw-4-sr.bin \
+		"$pkgdir"/lib/firmware/ti-connectivity/wl128x-fw-4-sr.bin
+	install -Dm644 "$srcdir"/wl128x-fw-5-sr.bin \
+		"$pkgdir"/lib/firmware/ti-connectivity/wl128x-fw-5-sr.bin
+	install -Dm644 "$srcdir"/wl128x-nvs.bin \
+		"$pkgdir"/lib/firmware/ti-connectivity/wl128x-nvs.bin
+}
+
+sha512sums="
+043b7680ce0f819834d864db7881d33bb63d2e6ef081ebec91bc0bba679f8d078521010c1dc1f8e21d34e3f6173fe009272adaf4b9143188e50b1b8b6de8800b  shell.env
+3cb19cac5b351e8d177afd6fcfe7477667a867c7074a42b5b7b0e45d1c01465e98ae91e55cfc844eb48d3bd19e9f3bc35843baddaaf49b406e1a66c205c3c446  99-playbook-wifi.conf
+beeacd559b387e37afb2073aabe2cd0bbce8fafa37816af5e0bfad1847447d9603101d78fc90c2db733a45af337641a692304a8192d5076957bc9c63d2a81b84  playbook-acm-getty.start
+da7af4071880a667e7b003c5761e1f35a8aa7e3ee372dda77612d70a7f87b698cb4f3146ef9fc7681cc364d96797f8803ee8ba336a15552ebdeeb8445d387729  playbook-screen-timeout.start
+df752b82401f548c572a7ae0e82b0bbf0153fbbaeadc4552c7bb075e1183605e10fadf12714627e5551fa8fc85474e7b0cafc6912e425147af2dc6f13b782bed  wl128x-fw-4-sr.bin
+b8baf4787d18335c64c64606796e926d5d89bdc50d52a8470f919c80fac40dd22c1651fcb5338851126fd7fa116ec45bfff0967ee72064236ef9c792a833e3dd  wl128x-fw-5-sr.bin
+0e0882f56eb48d50d5991d2c5842bdf118d7cd52ac58c061acf3e66c31828f34ee5a5bd4424cc4c43ce58a6561dfe8ff439d1b9407feff114ac478a05b007d57  wl128x-nvs.bin
+"
