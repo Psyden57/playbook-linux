@@ -5266,3 +5266,63 @@ are reliable — trap 502). That is the next experiment (HANDOFF §3).
 
 **Evidence.** `docs/sessions/session-97.md`, traps 497–502 and corrections
 3.37–3.40.
+
+---
+
+## 152. The clean stack's GPU was bare drivers; the pvrports userspace is now installed, and the operator has driven the FemtoVG shell on it (session 98)
+
+**The session-97 clean stack had no GPU userspace at all.** The kernel
+`pvrsrvkm_omap4_sgx540_120` (vendored pvrsgx 1.17.4948957) bound and
+`renderD129` existed, but mesa was stock gallium 26.3.2 — no
+`libGLESv2_PVR_MESA`, no `libEGL_amber`, no `pvr_dri.so`, no `pvrsrvinit`
+service. Any "GPU" measurement on that stack was llvmpipe. This session
+installed the closed set as apks (`libglvnd-1.6.0-r2`,
+`sgx-ddk-um-1.17.4948957-r1`, `sgx-ddk-um-openrc`, `sgx-ddk-um-ti443x`,
+`mesa-pvr-dri-classic-21.3.9-r1` with our 0002 gbm patch) — the pvrports
+upstream (https://gitlab.com/pvrports/pvrports) pins are byte-identical
+except 0002 — started `sgx-ddk-um`, and verified `GL_RENDERER: PowerVR
+SGX 540`, `pvrclear PASS`, `UM DDK match [ OK ]`, 0 `PVR_K:(Error)`,
+including across a cold reboot. The device package now depends on
+`mesa-pvr-dri-classic sgx-ddk-um-ti443x linux-firmware-ti-connectivity`
+(the espresso7 pattern); the vendored `wl128x-fw-{4,5}-sr.bin` blobs are
+byte-identical to upstream linux-firmware and were dropped — only the
+per-unit `wl128x-nvs.bin` calibration stays local.
+
+**The renderer verdict is the operator's, not an agent's.** At the
+operator's request the shell was switched to
+`SLINT_BACKEND=linuxkms-femtovg` (`MESA_LOADER_DRIVER_OVERRIDE=pvr`,
+`CHEIP_RENDERER=gpu`) on the clean stack. The operator reports it works
+but is **laggy, very low framerate, choppy**, and believes the lockscreen
+glyph damage (7a-cheip-gl) is present. That reproduces session 95's
+measurement (FemtoVG ~3 fps from per-draw DDK cost) and closes the
+earlier ambiguity about whether the damage was catacomb-specific: it
+occurs here too. The software renderer was restored immediately after;
+the hybrid the operator wants — fast like software, pretty like the GPU
+— needs a batching renderer (Skia Ganesh), for which §148's prototype
+number is still owed. **§148's "stay on software" was an agent decision
+the operator has overridden: the GPU renderer is the development target
+and stays live; the unit is not used on software in the meantime.**
+
+**Wi-Fi (HANDOFF §3)**: timed cold connects from a verified
+`GENERAL.STATE 30` were 1–2 s in both arms (6/6, 0 watchdogs) while the
+AP was healthy — no discrimination. Unattended autoconnect took 101 s
+(full band) and timed out at 194 s (channel-pinned) with **no auth
+attempt in dmesg**, while manual `connection up` was instant in both
+arms: the delay is NetworkManager's autoconnect scan/backoff, not the
+channel and not the radio. The directed-scan policy is therefore not
+adopted; keep the §151 retry and fix autoconnect delay separately.
+
+**Addendum (same session, Skia profiling):** a `device-skia` shell was
+built and measured. Idle spin fixed via the pacer (panel interval at
+target==panel). Sub-timings then isolated the freezes to per-frame
+`ctx.flush()` (126–2900 ms on this DDK; components draw only 7–27 ms).
+Skipping flush collapses frame cost (14 ms, worst 26 ms) but the panel
+goes black — Ganesh work is never submitted, `swap_buffers` alone does
+not submit it here. Partial rendering (now enabled for OpenGL) helps
+steady-state only. **Standing decision: FemtoVG stays live; Skia needs
+paced/deferred flushing (submit without per-frame sync) before it can
+replace it. Do not redeploy no-flush builds.** Browser separately
+broken: `CONFIG_USER_NS` unset → bwrap fails → exits at start; kernel
+config fix owed.
+
+**Evidence.** `docs/sessions/session-98.md`, traps 503–505.

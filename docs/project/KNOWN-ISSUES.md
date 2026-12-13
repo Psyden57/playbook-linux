@@ -5900,6 +5900,36 @@ report 121 §3/§11/§12.
            "the AP is off" — scan the known channel before concluding.
            (Session 97.)
 
+503. **A bound `pvrsrvkm` with no userspace is bare drivers, and every
+           "GPU" number on such a stack is llvmpipe.** The session-97 clean
+           stack had the kernel module loaded and `renderD129` present but
+           stock gallium mesa only — no `libGLESv2_PVR_MESA`, no
+           `libEGL_amber`, no `pvr_dri.so`, no `sgx-ddk-um` service. Check
+           `apk info | grep sgx` and `GL_RENDERER` before believing any GPU
+           measurement; the fix is the pvrports apk set
+           (`libglvnd`, `sgx-ddk-um{,-openrc,-ti443x}`,
+           `mesa-pvr-dri-classic`), not loose-file swaps (glvnd keeps
+           selecting gallium). (Session 98.)
+
+504. **Unattended autoconnect delay is not association delay.** From a
+           verified `GENERAL.STATE 30`, manual `nmcli connection up` was
+           1–2 s in both arms (full band and channel-pinned, 6/6, 0 FW
+           watchdogs) while unattended autoconnect took 101 s (full) and
+           timed out at 194 s (pinned) with no auth attempt in dmesg.
+           Measure the two separately: substring-matching `connected`
+           against `disconnected` (and `iw scan` while associated, which
+           dumps the cache) both read false successes. (Session 98.)
+
+505. **A dlopen GL bench must resolve GL from `libGLESv2.so.2`, not via
+           `eglGetProcAddress`** on the amber ICD, which exports only
+           `__egl_Main`. The proven pattern is `pvrclear.c`: EGL from
+           `libEGL.so.1` (glvnd), GL from `libGLESv2.so.2` by `dlsym`. A
+           two-attribute shader with an unbound enabled attrib faults on
+           the first draw on this DDK; a 64×64 FBO makes the
+           `glFinish`+readback barrier elide (1.6 ms vs ~40 ms at
+           1024×600) — validate with a fill control before trusting
+           per-draw numbers. (Session 98.)
+
 ## 3. Corrections to older reports
 These corrections are preserved deliberately.
 

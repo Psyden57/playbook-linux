@@ -267,7 +267,10 @@ command, the three states, the A/B),
   service can never exist.
 
 * **(7a-wifi) the cold-boot association delay — OPEN, small, and a DIFFERENT
-  fault from the one just fixed.**  Wi-Fi now associates reliably once it tries
+  fault from the one just fixed. Session-98 update:** manual cold connects
+  are 1–2 s in both scan arms; unattended autoconnect is the slow path
+  (101 s / 194 s timeout, no auth in dmesg) — NM backoff, not the channel
+  (trap 504, DECISIONS §152). Wi-Fi now associates reliably once it tries
   properly (trap 487: NM was randomising the MAC per scan and each change
   restarted the firmware; fixed with `rootfs/cheip/99-playbook-wifi.conf`,
   2/5 → 11/11).  **But unattended, a cold boot still takes ~2 minutes:** `wlan0`
@@ -376,6 +379,15 @@ command, the three states, the A/B),
   **The desktop stays on `linuxkms-software` until that number exists**
   (DECISIONS §148).  Numbers and the `glFinish` trap: `tools/bench/gpu/README.md`,
   `pvr-gles-bench.c`.
+  **Session-98 update:** the clean stack's missing pvr userspace was
+  installed (trap 503), and the operator drove `linuxkms-femtovg` on it:
+  works, but laggy/choppy with believed lockscreen glyph damage.
+  The GPU renderer is the development target and stays live
+  (operator). Skia was then built and profiled: components cheap
+  (7–27 ms), per-frame `ctx.flush()` 126–2900 ms = the transition
+  freezes; skipping flush = black panel. Paced/deferred flushing is
+  the remaining fix (DECISIONS §152 addendum). Browser also needs
+  `CONFIG_USER_NS=y` (bwrap fails without it).
 
 * **(7a-port-boot) CLOSED (session 96)** — the production series
   0001-0010 boots without `0900` (0010 backend extraction + 0009 rewrite,

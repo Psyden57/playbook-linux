@@ -31,11 +31,11 @@ directed scans are reliable.
 
 | item | value |
 |---|---|
-| OS | **Linux `7.3.3 #6-winchester SMP`** (pmbootstrap r5), clean `ui=cheip` stack; Cheip shell (patched 0.6.34) on the software renderer, 60 fps |
+| OS | **Linux `7.3.3 #6-winchester SMP`** (pmbootstrap r5), clean `ui=cheip` stack; Cheip shell patched 0.6.34 (`fe2e9dca…`) on **FemtoVG GPU** (`linuxkms-femtovg`) — laggy, dev target (session 98: Skia tried, flush freezes; no-flush = black panel) |
 | region 0 | crc **`0x8A551A42`** (LoadEnd `0x80B16654`, trailer magic `0xD7C82D1F`, read at raw `0x8100000`); image `local/work/build96/imgpmb5/kernel.img` |
 | region 1 | sha256 **`fe1037c2d3c144fed2980311dc51f018fd05f995c43b7ec1bb13d677aeacb573`** (64 MiB @ raw `0x29000000`, measured; unchanged) |
 | hd3 | `cheip5` rootfs, sha256 **`ce71f4fe4b917d4c…`** at loader block `0x4915`; ext4 magic `53ef` at raw `0x49000438`; way back `local/work/nura/images/blackberry-playbook-root-gpu-20261125.img` (`5d3eac8f…`) |
-| `BOOTCTR_FCTRY` | **`0x2a`** (`pbrpmb: topup: 0x2a >= threshold 0x1e, no write`) |
+| `BOOTCTR_FCTRY` | **`0x26`** (`pbrpmb: topup: 0x26 >= threshold 0x1e, no write`, wrap-up boot) |
 | `wlan0` | **connected** to `TeleCentro-AW` (`58:90:43:66:e8:77`, ch11/2462, -34 dBm), `192.168.0.232/24`; AP visibility intermittent |
 | net | **SSH `172.16.42.1`** — a dropbear that `cheip-remote` launches (no runlevel service); the host adds `172.16.42.2/24` to `enp8s0f3u1i2`; ACM shell on ttyGS1; no QNX door (Linux) |
 | panel | connected, `bl_power` 0; never-blank timeout |
@@ -49,6 +49,18 @@ or simply leave the clean stack (recommended).
 
 **Next step:** the Wi-Fi scan reliability (`7a-wifi`) and the
 `cheip-shell` r2 apk build / version pin — see HANDOFF.
+
+> **Session 98 update (2026-12-12):** the clean stack's GPU was bare
+> drivers (gallium mesa, llvmpipe) — the closed pvrports userspace
+> (fresh r2 build + mesa-pvr+0002) is installed, `sgx-ddk-um` runs at
+> boot, `GL_RENDERER: PowerVR SGX 540` verified cold. FemtoVG is the
+> live renderer (laggy, operator dev target). Skia was profiled:
+> components cheap (7–27 ms), per-frame `ctx.flush()` 126–2900 ms =
+> the freezes; skipping flush = black panel (unsubmitted work).
+> Paced-flush fix owed (DECISIONS §152, traps 503–505 + session note).
+> Wi-Fi: manual 1–2 s both arms; autoconnect ~100 s+ is NM backoff.
+> Browser broken: `CONFIG_USER_NS` unset → bwrap fails (kernel fix owed).
+> Cheip rebased to 0.6.42 locally (unpushed). `BOOTCTR_FCTRY 0x26`.
 
 ## SUPERSEDED — the session-94 close, kept as the record
 

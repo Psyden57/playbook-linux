@@ -13,17 +13,23 @@
     "charging",
     "backlight",
     "wifi",
-    "ambient-light",
-    "rotation",
     "audio",
-    "bluetooth",
-    "gpu"
+    "status-led",
+    "gyroscope"
   ],
   "missing": [
     "suspend",
     "camera",
-    "gpu-ui"
+    "gps",
+    "fm-radio",
+    "modem",
+    "bluetooth",
+    "magnetometer",
+    "accelerometer",
+    "hardware-buttons",
+    "gpu-ui",
+    "smooth-video"
   ],
   "install": "emmc",
-  "notes": "TI OMAP4430 ES2.2 (winchester), dual Cortex-A9 @ 1008 MHz, 1 GB RAM, 64 GB eMMC. Secure-boot device: our image is CRC-sealed (os_type 6) in media region 0 and boots on the factory/CRC path, which spends one BOOTCTR_FCTRY unit per boot (the image's own /init tops it up; SAFETY.md). The root is an ext4 postmarketOS/Nura filesystem on hd3, reached by a chainloader image plus an initramfs that hands PID 1 over; there is no U-Boot and no fastboot, and the only write path is the pre-OS 0xF7 reflash (bbusb.py). Display is a TC358764 DSI-to-LVDS bridge driving the 1024x600 panel through omapdrm. GPU is the closed PowerVR SGX540 DDK (pvrsrvkm) at card1/renderD129; the desktop runs the SOFTWARE renderer because the DDK charges ~0.13 ms per draw call and FemtoVG emits one draw per path (see kernel/*.patch class notes and DECISIONS 148). gpu-ui is listed missing because the GPU path is measured slower than the CPU for the renderer in use, not because the GPU does not work. Audio is the WM8994 codec. Wi-Fi is a WL1283 on SDIO, pinned to the 4-sr/7.3.5.0.98 firmware with sta_sleep_auth=CAM (report 235); 5 GHz is unusable (NO_IR under country=00) and the driver still reloads firmware on a nonzero threaded-IRQ return, which is the outstanding Wi-Fi defect."
+  "notes": "TI OMAP4430 ES2.2 (winchester), dual Cortex-A9 @ 1008 MHz, 1 GB RAM, 64 GB eMMC. Secure-boot device: our image is CRC-sealed (os_type 6) in media region 0 on the factory/CRC path (one BOOTCTR_FCTRY unit per boot, topped up by /init; SAFETY.md); root is ext4 on hd3 via chainloader+initramfs; no U-Boot/fastboot; writes only via the pre-OS 0xF7 reflash. Display TC358764->LVDS 1024x600 via omapdrm. 'works' = kernel/driver verified (bare-Linux BusyBox measurements); Cheip detection gaps are listed separately below and do NOT move an item to missing. KERNEL WORKS: display, Munin touch, USB gadget+SSH, backlight (LM3532), FAN5702 status LED, WL1283 Wi-Fi (flaky: manual 1-2 s, unattended autoconnect ~100 s NM backoff, trap 504), WM8994 audio (speakers+headphones 48 kHz stereo, bare-Linux verified), ISL9519+TWL6030 charging+battery gauge, MPU3050 gyroscope (live IIO values), HMC5883L magnetometer silicon reads IIO values but is UNCALIBRATED/unused (counts as missing until proven), CM3217 ambient light (live, 41 lux readout), TMP103 temperature, cpufreq. Hardware buttons (power, vol+/-, play/pause) are MISSING: no input device registers — omap4-keypad probe fails (rows/columns not specified, -22), there is no keypad/gpio-keys node in the board DTS, and Cheips keys.rs evdev thread therefore sees only the touch panel; trap 377. Fix path: determine the button GPIOs/matrix rows from the 1917 reference, add the DTS node (ti,twl4030-keypad / omap4-keypad / gpio-keys as applicable), verify KEY_POWER/KEY_VOLUMEUP/KEY_VOLUMEDOWN events. GPU hardware works (closed SGX540 DDK via pvrports: pvrsrvkm + mesa-pvr-dri-classic + sgx-ddk-um-ti443x + libglvnd, GL_RENDERER PowerVR SGX 540 cold-verified session 98) but the Cheip desktop on FemtoVG is laggy/choppy with lockscreen glyph damage, so gpu-ui stays missing until a batching renderer is smooth. CHEIP-DETECTION GAPS (kernel ok, shell wrong): (1) auto-rotate needs in_accel_x_raw — no BMA150 accel device registers on the clean stack (only gyro+magnetometer IIO devices exist), so rotation is missing in Cheip; the accel chip presence itself is unverified on this stack. (2) Battery UI freezes at shell-start state: shell battery() scans power_supply class dirs and smooth_battery() rate-limits (max 2%/min on battery, voltage-table gauge BATTERY_MAH=2220 Nokia profile) — with two gauges (bq27541-0 capacity + isl9519 charging) the capacity source can stick; needs the correct PlayBook gauge profile. (3) Audio enumerates (/proc/asound/cards PlayBook_WM8994, has_audio true) but playback through Cheip (asound.conf/UCM, DAC1 Volume absent under amixer) is not verified working — bare-Linux pbplay works, Cheip path does not yet. Bluetooth: core loads, no hci0 (controller open blocked on stray H4 byte, trap 250) = missing. No mainline camera/GPS/FM driver for the combo module = missing."
 }

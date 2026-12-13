@@ -11,7 +11,7 @@ pkgdesc="Cheip OS: BlackBerry PlayBook (OMAP4430) device fixes"
 url="https://github.com/cheipstudio-cmyk/cheip-os"
 arch="armv7"
 license="GPL-3.0-or-later"
-depends="cheip-shell"
+depends="cheip-shell linux-firmware-ti-connectivity"
 options="!check"
 install="$pkgname.post-install $pkgname.post-upgrade"
 source="
@@ -19,8 +19,6 @@ source="
 	99-playbook-wifi.conf
 	playbook-acm-getty.start
 	playbook-screen-timeout.start
-	wl128x-fw-4-sr.bin
-	wl128x-fw-5-sr.bin
 	wl128x-nvs.bin
 	$pkgname.post-install
 	$pkgname.post-upgrade
@@ -42,13 +40,9 @@ package() {
 	# on every MAC change; trap 487 in playbook-linux KNOWN-ISSUES).
 	install -Dm644 "$srcdir"/99-playbook-wifi.conf \
 		"$pkgdir"/etc/NetworkManager/conf.d/99-playbook-wifi.conf
-	# WL1283 firmware: the SR service pack the wl12xx driver is pinned to
-	# (0003) is fw-4-sr (7.3.5.0.98); the NVS file is this unit's
-	# calibration blob.  Not redistributable upstream -- kept local.
-	install -Dm644 "$srcdir"/wl128x-fw-4-sr.bin \
-		"$pkgdir"/lib/firmware/ti-connectivity/wl128x-fw-4-sr.bin
-	install -Dm644 "$srcdir"/wl128x-fw-5-sr.bin \
-		"$pkgdir"/lib/firmware/ti-connectivity/wl128x-fw-5-sr.bin
+	# WL1283 firmware: fw-4-sr/fw-5-sr ship in linux-firmware-ti-connectivity
+	# (byte-identical, verified session 98); only the per-unit NVS calibration
+	# blob is ours and stays local (not redistributable upstream).
 	install -Dm644 "$srcdir"/wl128x-nvs.bin \
 		"$pkgdir"/lib/firmware/ti-connectivity/wl128x-nvs.bin
 }
@@ -58,8 +52,6 @@ sha512sums="
 66b24674618223da0b72a7535dd4ec026fdd5d41638a851b15e0ace4f2c8408d8bccd77198c2b8cae7a3c4c9b0efc9659dc120a76222ca92916a5c1a53a392eb  99-playbook-wifi.conf
 beeacd559b387e37afb2073aabe2cd0bbce8fafa37816af5e0bfad1847447d9603101d78fc90c2db733a45af337641a692304a8192d5076957bc9c63d2a81b84  playbook-acm-getty.start
 da7af4071880a667e7b003c5761e1f35a8aa7e3ee372dda77612d70a7f87b698cb4f3146ef9fc7681cc364d96797f8803ee8ba336a15552ebdeeb8445d387729  playbook-screen-timeout.start
-df752b82401f548c572a7ae0e82b0bbf0153fbbaeadc4552c7bb075e1183605e10fadf12714627e5551fa8fc85474e7b0cafc6912e425147af2dc6f13b782bed  wl128x-fw-4-sr.bin
-b8baf4787d18335c64c64606796e926d5d89bdc50d52a8470f919c80fac40dd22c1651fcb5338851126fd7fa116ec45bfff0967ee72064236ef9c792a833e3dd  wl128x-fw-5-sr.bin
 0e0882f56eb48d50d5991d2c5842bdf118d7cd52ac58c061acf3e66c31828f34ee5a5bd4424cc4c43ce58a6561dfe8ff439d1b9407feff114ac478a05b007d57  wl128x-nvs.bin
 6225f65b3fd71a05fe49824c36f4f5b03f4dee585dd75838fef2655f441a7d03cc831988b2b43d0cea07c4d52808dea6f6f228983e4c77261b3b48eae5cf7378  cheip-device-blackberry-playbook.post-install
 8326f3560f7135400d25cb236b846356f62e560abf397f5e415581f6fe55226559ba7bc532d3b2422038e2ca2b331315cff6e401b723b07aafc298868f486bdb  cheip-device-blackberry-playbook.post-upgrade

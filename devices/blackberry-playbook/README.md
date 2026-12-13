@@ -191,6 +191,44 @@ above is resolved, and it must never be part of a production series.
   initramfs, not a U-Boot/LK setup, so there is nothing here that maps to
   Cheip's `boot/` (see `project/BOOT-CHAIN.md`).
 
+## Hardware status (tracked like the other Cheip devices)
+
+Two different claims are kept apart, because bare-Linux verification and
+Cheip detection are not the same thing (operator correction, session 98).
+`device.json` carries the machine-readable form.
+
+**Works in the kernel** (bare-Linux BusyBox measurements, re-verified
+live session 98): display (TC358764/omapdrm 1024×600), Munin touch,
+USB RNDIS/ACM gadget + SSH, backlight (LM3532), FAN5702
+status LED, Wi-Fi WL1283 (**flaky**: manual connect 1–2 s, unattended
+autoconnect ~100 s NM backoff; FW watchdog on failed auths), WM8994
+audio speakers+headphones at 48 kHz, ISL9519+TWL6030 charging and
+BQ27541 gauge, MPU3050 gyroscope (live IIO), CM3217 ambient light,
+TMP103 temperature, cpufreq. GPU hardware works (closed SGX540 DDK via
+pvrports, `GL_RENDERER: PowerVR SGX 540` cold-verified) but the Cheip
+desktop on FemtoVG is laggy/choppy with lockscreen glyph damage, so
+`gpu-ui` stays in *missing* until a batching renderer is smooth.
+
+**Works in the kernel, NOT detected right by Cheip yet:** charging/battery
+(the UI freezes at its shell-start reading — `smooth_battery`'s 2 %/min
+rate limit plus a 2220 mAh Nokia gauge profile over two competing
+power_supply gauges), audio playback through Cheip (card enumerates,
+`has_audio` true, but no `DAC1 Volume` control and the asound/UCM path
+is unverified; bare-Linux `pbplay` works), auto-rotate (needs
+`in_accel_x_raw`; no BMA150 accel device registers on the clean stack —
+only gyro+magnetometer IIO devices exist, so the accel's presence is
+itself unverified here).
+
+**Missing:** hardware buttons — power, volume up/down, play/pause (no
+input device registers: `omap4-keypad` probe fails with "rows/columns
+not specified", no keypad/`gpio-keys` node in the board DTS; Cheip's
+`keys.rs` evdev thread handles `KEY_POWER`/`KEY_VOLUME*` but sees only
+the touch panel; trap 377), magnetometer in any usable form (HMC5883L
+reads raw IIO values but is uncalibrated/unused), Bluetooth (core
+loads, no `hci0`; controller open blocked on a stray H4 byte, trap
+250), cameras front and back, GPS, FM radio, modem (none fitted),
+suspend, smooth video.
+
 ## Status
 
 **The production series boots without `0900` (session 96, verified on the
