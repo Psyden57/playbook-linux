@@ -49,13 +49,18 @@ fastboot/pmbootstrap-flash (CRC chainloader + pre-OS 0xF7 flasher,
 | `wlan0` | **connected** to `TeleCentro-AW` (`58:90:43:66:e8:77`, ch11/2462), `192.168.0.232/24` |
 | console | **SSH `172.16.42.1`** (host adds `172.16.42.2/24` to `enp8s0f3u1i2`); dropbear launched by `cheip-remote`; ACM shell `/dev/ttyACM0` fallback |
 | panel | connected, `bl_power` 0; never-blank timeout |
-| battery | Full, 100 %, 4.153 V |
+| battery | Full, 100 %, ~4.13 V (4.153 V at session-98 close; 4.136 V live check) |
 
-**No restore is needed.** Device-side session-98 installs:
-`/root/gpu-backup-s98/` (gallium lib backups),
-`/root/shell.env.software-s98.bak` (software-renderer env, for revert
-only — do not restore without asking), `/tmp/pvrbench3`, `/tmp/pvrclear`,
-`/tmp/wifi_ab3.log`, `/tmp/wifi_soak2.log` (unit /tmp; wiped on reboot).
+**No restore is needed.** Device-side session-98 installs/backups:
+`/usr/bin/cheip-shell` = FemtoVG `fe2e9dca…` (backups
+`/root/cheip-shell.femtovg-s98.bak`, `/root/cheip-shell-0.6.40-r0.bin`),
+`/usr/libexec/cheip/cheip-helper` = 0.6.42-rebased helper (backup
+`/root/cheip-helper.pre042.bak`), `/var/lib/cheip/shell.env` = FemtoVG
+(backup `/root/shell.env.femtovg-s98.bak`; software backup
+`/root/shell.env.software-s98.bak` — revert only on operator request),
+`/root/gpu-backup-s98/` (gallium lib backups), Skia test binaries in
+unit `/tmp/cheip-shell-skia*` (do not deploy no-flush), `/tmp/pvrbench3`,
+`/tmp/pvrclear` (unit /tmp; wiped on reboot).
 
 ## 2. What session 98 established (do not re-derive)
 
@@ -69,8 +74,16 @@ only — do not restore without asking), `/tmp/pvrbench3`, `/tmp/pvrclear`,
 * **Operator GPU verdict:** FemtoVG works, laggy/choppy, lockscreen
   glyph damage believed present — 7a-cheip-gl is not catacomb-specific.
   GPU renderer is the dev target; do not revert to software unasked.
+* **Skia profiled (DECISIONS §152 addendum):** idle spin fixed by the
+  pacer; components draw 7–27 ms; per-frame `ctx.flush()` 126–2900 ms =
+  transition freezes; skipping flush = black panel (unsubmitted work).
+  Partial rendering helps steady-state only. FemtoVG stays live.
+* **Browser dead:** `CONFIG_USER_NS` unset → bwrap fails → exits at
+  start (`browser closed at start` in log). Kernel config fix owed.
 * **0.6.40 settled:** OTA repo added by `postmarketos-ui-cheip`
-  post-install; pin our A9 0.6.34-r2 binary + `/etc/hosts` OTA pin.
+  post-install; pin our A9 binary + `/etc/hosts` OTA pin. Live shell
+  is still the 0.6.34 FemtoVG build (`fe2e9dca…`); the 0.6.42 Skia
+  rebase is unpushed branch `playbook-0.6.42` (host builds only).
 * **Hardware matrix** is in `device.json` — kernel-works vs
   Cheip-detects kept apart (operator correction). Magnetometer and
   Bluetooth are **missing** (uncalibrated/unused; no `hci0`); accel has
@@ -84,8 +97,8 @@ only — do not restore without asking), `/tmp/pvrbench3`, `/tmp/pvrclear`,
 (Ganesh never submits). **Experiment:** defer/batch the flush in
 `render_components_to_canvas` (e.g. flush every N frames, or
 `flushAndSubmit` with deferred completion if skia-safe exposes it),
-keep partial rendering on. Inputs: skia7+ build on branch
-`playbook-0.6.42` (sub-timings in log), unit on FemtoVG now. Metrics:
+keep partial rendering on. Inputs: branch `playbook-0.6.42` head
+(`dfe90e5`, sub-timings in log), unit on FemtoVG now. Metrics:
 frame stats (`render/present/worst/cpu/blocked/interval` in
 `/run/user/10000/cheip-frames.txt`), operator transition test
 (shade/app-open), panel-black check. Success = transitions with no
@@ -113,6 +126,57 @@ session for buttons/accel/magnetometer live capture.
 
 **Cost:** bench runs only; no flash needed.
 
+## 3b. Full TO-DO list (operator-reviewed, session 98 close)
+
+One job at a time (§3 first). Items cross-ref ROADMAP ids.
+
+**A. GPU / desktop**
+1. Paced Skia flushing (§3) — success: live panel, no ≥0.5s transition freeze.
+2. **7a-cheip-gl** glyph reproducer — lockscreen sequence on fresh GL boot, repeated A/B, frame capture if readback added.
+3. **7a-browser (Kumo/WebKit)** — render target fixed (session 90); run end-to-end on Cheip stack. Needs B5 first.
+4. **7a-a2** heavy-redraw/frame-latency measurement (fps overlay + `/run/user/10000/cheip-frames.txt`).
+
+**B. Kernel / browser unblock**
+5. **`CONFIG_USER_NS=y`** (`kernel/winchester-7.3.3.config`) → rebuild + flash region 0 → verify bwrap → browser opens. Currently `# CONFIG_USER_NS is not set`; bwrap fails, browser exits at start.
+6. **HW buttons DTS node** — live QNX capture (C-session below) for GPIOs/matrix, then `ti,twl4030-keypad`/`omap4-keypad`/`gpio-keys` node + keymap; verify `KEY_POWER/VOLUME*` reach Cheip `keys.rs` (trap 377).
+
+**C. Cheip-detection gaps** (kernel works, shell wrong — detail in §3)
+7. Battery freeze (`smooth_battery` 2%/min + 2220mAh Nokia profile).
+8. Audio through Cheip (no `DAC1 Volume`; asound/UCM vs bare `pbplay`).
+9. Accel/rotate (BMA150 `3-0038` unbound; no IIO accel).
+10. Magnetometer calibration (HMC5883L raw-only; capture in QNX session).
+
+**D. Sensors/peripherals still missing**
+11. Bluetooth controller open (no `hci0`; stray H4 `0x30`, trap 250) → ship l2cap/sco/rfcomm/hidp; LE enable if exists.
+12. Camera front+back, GPS, FM radio; suspend; smooth video. (FM = forward-port removed `wl128x`; GPS = LKML patch or reference path.)
+
+**E. Wi-Fi**
+13. **7a-wifi** NM autoconnect delay/offline tuning (manual 1–2s settled; unattended 101s/timeout = backoff). Closes <~30s unattended.
+14. Bad-window association soak (AP vanishing; session-97 1–5min window, unmeasured since).
+
+**F. Packaging / upstreaming**
+15. **cheip-shell 0.6.42 apk** from branch `playbook-0.6.42` (root pmbootstrap; pmaports still 0.6.34-r2 — update tarball/patches); deploy, keep OTA pin.
+16. Device-folder upstream gaps: `install.json` (0xF7/CRC), `site/devices.json` entry (`0fca:8010/8012`), `kernel/*.config` in-folder, WM8994 `ucm/`. PR = `devices/blackberry-playbook/` + site only.
+17. **7a-port-clean** remainder: `dtbs_check` (~273 pre-existing lines); **7a-cpu** supply/clamp (see G19).
+18. **7a-pkg** `pvr-dbmfix` APK for libdbm pitch fix (currently loose `.so`).
+
+**G. Kernel/platform debt (ROADMAP carried)**
+19. **7a-cpu** CPU supply / 1.35V OPPs + `twl6030_uv_to_vsel` clamp.
+20. **7a-affinity** kernel PID-1 affinity fix (replace inittab line).
+21. **7a-usb** intermittent USB teardown (trap 337) — capture before drop.
+22. **7a-gem** GEM growth unexplained (84 obj/166MiB @5h vs 8/14.7MiB fresh).
+23. **7a-dpms** power-button DPMS binding decision (neutralise in next image?).
+24. **7a-mem** memory throughput re-measure (old figure single-core).
+25. eMMC WRITE-busy stall cause (no CMD6; `barrier=0` workaround stands).
+26. Touch power/reset GPIOs for cold boots (GPIO1_14/GPIO4_8 nicety).
+
+**H. Planned QNX reflash session (operator-gated flash)**
+27. Live TabletOS capture: buttons (which process/GPIOs), BMA150 accel
+    ACK/registers, HMC5883L calibration — then DTS/drivers from evidence.
+
+**I. Parked (operator-decided; do not start without say-so)**
+28. BB10 port, PlayBook OS image rebuild, Kumo line, open `powervr_sgx` stack (DECISIONS §140).
+
 ## 4. Useful local extracts
 
 * Device folder: `devices/blackberry-playbook/` — README (hardware
@@ -120,17 +184,24 @@ session for buttons/accel/magnetometer live capture.
   `kernel/0001–0010 + 0900`, `bindings/`.
 * pvrports: upstream `https://gitlab.com/pvrports/pvrports` (pins in
   `local/work/nura/pmaports/main/{mesa-pvr-dri-classic,sgx-ddk-um}`);
-  built apks in `local/work/apks-pvr/` + `mesa-pvr…-r1.apk`.
+  fresh r2 apks in `local/work/nura/work/packages/edge/armv7/`
+  (installed on unit); older `local/work/apks-pvr/` r1 set is fallback.
+* Cheip clone: branch `playbook-0.6.42` (commits `958bd1e` rebase,
+  `dbb9ab9` partial, `cdc316f` sub-timings, `dfe90e5` no-flush toggle);
+  build via `local/work/build96/build-shell-skia.sh` (needs
+  `local/work/bin/ninja` on PATH; sysroot in `/tmp/cheipbuild/`).
 * Device package GPU deps: `device/community/device-blackberry-playbook`
   `depends=` now includes the pvr set (espresso7 pattern).
 
 ## 5. What could not be verified
 
-* **Ganesh end-to-end ms/frame** — the number. *Settle with:* §3.
-* **Bad-window association** (AP vanishing): needs a soak during a bad
-  window. *Settle with:* unattended soak then.
-* **r2 apk packaging**: needs the root build above.
+* **Paced flush** (submit without per-frame sync, live panel):
+  *Settle with:* §3 variants + operator transition test.
+* **Bad-window association** (AP vanishing): *Settle with:* soak then.
+* **0.6.42 shell on unit** (FemtoVG build from new branch + apk):
+  *Settle with:* root pmbootstrap build + deploy.
 * **Glyph reproducer**: lockscreen on a fresh GPU boot, then A/B.
+* **Browser after USER_NS fix**: needs kernel rebuild+flash first.
 
 ## 6. Paste-ready kickoff prompt
 
@@ -166,7 +237,7 @@ TRAPS 503-505: bound pvrsrvkm without userspace = llvmpipe (check
 GL_RENDERER); autoconnect != association (verify state 30, exact
 match); dlopen GL from libGLESv2.so.2 not eglGetProcAddress on amber.
 
-DO NOT: build device-skia before the Ganesh number; stop
+DO NOT: deploy SLINT_SKIA_NO_FLUSH (black panel); stop
 tinydm-equivalents without asking; unbind pvrsrvkm live; use /tmp for
 build trees; judge Wi-Fi in seconds.
 

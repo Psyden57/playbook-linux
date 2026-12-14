@@ -1,6 +1,6 @@
 # Current state
 
-## Current state — 2026-12-11 (session 97 close: the clean stack associates; the retry window was the "blocker"; Lumia-global Cheip configs and the version drift found)
+## Current state — 2026-12-12 (session 98 close: GPU stack installed, Skia profiled, FemtoVG live; see session-98 update below the table)
 
 **The clean stack works. Wi-Fi associates.** r5 on region 0 + the cheip5
 rootfs on hd3: NetworkManager needs **1–5 minutes and several activation
@@ -39,16 +39,16 @@ directed scans are reliable.
 | `wlan0` | **connected** to `TeleCentro-AW` (`58:90:43:66:e8:77`, ch11/2462, -34 dBm), `192.168.0.232/24`; AP visibility intermittent |
 | net | **SSH `172.16.42.1`** — a dropbear that `cheip-remote` launches (no runlevel service); the host adds `172.16.42.2/24` to `enp8s0f3u1i2`; ACM shell on ttyGS1; no QNX door (Linux) |
 | panel | connected, `bl_power` 0; never-blank timeout |
-| battery | Full, 100 %, 3.917 V |
-| device files | `/usr/bin/cheip-shell` = `fe2e9dca…`; backups `/root/cheip-shell-0.6.40-r0.bin`, `/root/cheip-shell.old-r1`; `/etc/hosts` OTA pin; `AW` NM profile (operator PSK); cheip-device r3; SSH keys (project `rsa` + operator ed25519) in `/root/.ssh/authorized_keys` |
+| battery | Full, 100 %, ~4.13 V |
+| device files | `/usr/bin/cheip-shell` = FemtoVG `fe2e9dca…`; `/usr/libexec/cheip/cheip-helper` = 0.6.42-rebased (backup `/root/cheip-helper.pre042.bak`); shell.env = FemtoVG (backups `/root/shell.env.femtovg-s98.bak`, `/root/shell.env.software-s98.bak`); `/root/gpu-backup-s98/` gallium libs; `/etc/hosts` OTA pin; `AW` NM profile (operator PSK); cheip-device r3; SSH keys in `/root/.ssh/authorized_keys` |
 
 **No restore is needed.** To return to the catacomb hand stack, flash
 `local/work/nura/images/blackberry-playbook-root-gpu-20261125.img` at
 `0x4915` and a matching region-0 kernel (e.g. `local/work/build96/img99`);
 or simply leave the clean stack (recommended).
 
-**Next step:** the Wi-Fi scan reliability (`7a-wifi`) and the
-`cheip-shell` r2 apk build / version pin — see HANDOFF.
+**Next step:** paced Skia flushing (HANDOFF §3); then `CONFIG_USER_NS=y`
+kernel, 0.6.42 apk, QNX capture session. Wi-Fi/`7a-wifi` secondary.
 
 > **Session 98 update (2026-12-12):** the clean stack's GPU was bare
 > drivers (gallium mesa, llvmpipe) — the closed pvrports userspace
