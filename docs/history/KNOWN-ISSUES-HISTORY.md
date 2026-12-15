@@ -300,3 +300,25 @@ Moved from `KNOWN-ISSUES.md` §2 when session 69 fixed it.
       the panel client hard-coded GL attribute/uniform indices (trap 348).  With
       catacomb r10003 + epitaph r10008 the clients render on the SGX and the UI
       is responsive (report 269 §4g–§4i).
+
+## Trap 515 — post-flash boot stall (resolved session 101)
+
+**Was (session 100):** after r8 and r9 region-0 flashes the unit sat at the two
+Tux logos with a frozen cursor, USB absent, then reset itself and booted;
+three occurrences.  The reset loop crossed `BOOTCTR_FCTRY` below `0x1e`,
+`/init` topped up to `0x32` and the next boot read `0x31`.  Cause unknown;
+not captured.
+
+**Resolved (session 101):** the persistent DEBUG_LL ring (`0x90000000`) of a
+hung r9 boot ends at `random: pbrpmb: uninitialized urandom read` (1.759796 s;
+`/init` ran at 1.439 s and WDT2 was already reprogrammed to 58.6 s at 0.444 s).
+`/pbrpmb`'s `read_value` calls the secure-monitor SMC unseal (`/dev/pbunseal`);
+from CPU 1 that SMC hangs the whole non-secure world, and WDT2 resets the unit
+~59 s later.  On r7, `pbrpmb blockscan` succeeds pinned to CPU 0 and freezes
+the unit pinned to CPU 1, while MMC-only `counter`/`read` succeed on both.
+QNX `rpmb-omap4`/`trustzone-omap4` pin themselves to CPU 0.  Fix: `pbrpmb` pins
+itself to CPU 0 (`initramfs/rpmb.c` `pin_cpu0()`); r10 (`#11-winchester`, crc
+`0x25A28CD3`) boots, tops up (`0x1d -> 0x32 PASS`) and validates 6/6 plain
+reboots.  Trap 518 carries the standing rule.  Details:
+`docs/sessions/session-101.md`, DECISIONS §156,
+`docs/captures/playbook-live-2026-12-15-boot-stall-smc-cpu1.txt`.

@@ -14,7 +14,7 @@
   (`APKBUILD`, `config-winchester.armv7`, `initramfs-root.tar.xz`, numbered
   patches); `local/work/build96/run-build-linux.sh` (via `pkexec`) builds the
   apk.  `KBUILD_BUILD_VERSION="$((pkgrel + 1))-winchester"` sets the `#N-winchester`
-  version string (current **pkgrel 9 → `#10-winchester`**).  `pkgrel` is bumped
+  version string (current **pkgrel 10 → `#11-winchester`**).  `pkgrel` is bumped
   every time the config or initramfs changes; `sha512sums` must match.
   `local/kernel-tree` is the older direct-build tree (arm-linux-gcc); it is
   not the unit's current build path.
@@ -53,14 +53,20 @@
   `initramfs/root/init` is built with
   `arm-linux-gcc -static -O2 -Wall -o initramfs/root/init initramfs/init.c`
   (`tools/env.sh`) and packed `tar -C initramfs -cJf … root` into the pmaports
-  `initramfs-root.tar.xz`.
-* Current region-0 image: **`local/work/build96/imgpmb9/kernel.img`**, crc
-  **`0x7D4912E9`**, chainloader size `0xA33504` B, LoadEnd `0x80B32D04`,
-  sha256 `6f6c6d35…` (r9; media trailer last-4 read `e912497d` in session
-  100; flash at loader block `0x825`, payload 10 813 472 B).  `tools/
+  `initramfs-root.tar.xz`.  **Session 101:** `initramfs/rpmb.c` `pin_cpu0()`
+  pins `pbrpmb` to CPU 0 with `sched_setaffinity(0, {0})` at `main()` entry
+  before any monitor SMC call (traps 515/518, DECISIONS §156); `pbrpmb` is
+  rebuilt with `arm-linux-gcc -static -O2 -Wall -o initramfs/root/pbrpmb
+  initramfs/rpmb.c` and repacked into the same tarball.
+* Current region-0 image: **`local/work/build96/imgpmb10/kernel.img`**, crc
+  **`0x25A28CD3`**, chainloader size `1000` B, LoadEnd `0x80B3432C`, sha256
+  `7d07111fd1f03d835e180fa7abb7edcaf7bb60dcf160b01ed6410e0572961be3` (r10,
+  10 701 612 B = `0xA34B2C`; media trailer last-4 `d3 8c a2 25` read in
+  session 101; flash at loader block `0x825`).  `tools/
   build_kernel_image.py` writes `boot/chainloader/kernel.img` from the apk's
   `boot/vmlinuz` + `boot/dtbs/ti/omap/omap4-winchester.dtb`.
-  Fallbacks on the host: `imgpmb6/kernel.img` (`0x29EF6F00`, r6 `#7`),
+  Fallbacks on the host: `imgpmb9/kernel.img` (`0x7D4912E9`, r9 `#10`),
+  `imgpmb6/kernel.img` (`0x29EF6F00`, r6 `#7`),
   `imgpmb7/kernel.img` (`0x5DBB0F73`, r7 `#8`), `imgpmb8/kernel.img`
   (`0xC124A125`, r8 `#9`), `imgpmb5/kernel.img` (`0x8A551A42`, r5 `#6`), and
   older `0x3547D613` / `0xC9FEE2D1` known-good images.
@@ -69,4 +75,5 @@
 
 Build and flash loop: `docs/project/DEVELOPMENT.md` §3–4; the session-100
 kernel-bring-up evidence is in `docs/sessions/session-100.md` and traps
-509–515.
+509–515; the session-101 top-up pin and r10 are in `docs/sessions/session-101.md`,
+traps 515/518 and DECISIONS §156.

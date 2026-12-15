@@ -343,3 +343,10 @@ Session **93** added one, which **names the remaining wedge and corrects the
 | file | what it shows |
 |---|---|
 | `kumo-wedge-eventobjectwait-2026-12-08.txt` | Kumo fetched the page and then `catacomb` **blocked** in `LinuxEventObjectWait` (`state=S`, **0** CPU ticks over seconds), all six kumo/WPE processes frozen, 0 `PVR_K:(Error)`, 0 `HWRecoveryResetSGX`, 0 DSI errors, every DRM handle still held (18 rows — a stalled fence, not a leak).  The in-flight `PVRSRV_BRIDGE_PACKAGE` (`ui32BridgeID = 0xc01c6749`) decodes to **`PVRSRV_BRIDGE_EVENT_OBJECT_WAIT` (index 73)** with OUT `eError` = **9 (`PVRSRV_ERROR_TIMEOUT`)** — a retry on a GPU fence the kick never signals.  Also records that the bridge ioctl **cannot** return `0xb`/EAGAIN (`BridgedDispatchKM` forces `err = 0` and puts the failure in `eError`; a healthy client's 1081 calls were all `ret=0`; enum 11 is `INVALID_SWAPINTERVAL`, not RETRY = 24; `/proc/PID/syscall` shows arguments only), that this run was the **blocked** form rather than session 92's **spin**, and that a mid-flight OUT read is the previous call's result. |
+
+Session **101** added one — the post-flash boot stall ring capture and the
+CPU-1 monitor SMC reproduction:
+
+| file | what it shows |
+|---|---|
+| `playbook-live-2026-12-15-boot-stall-smc-cpu1.txt` | Hung r9 and r8 boot logs recovered from the persistent DEBUG_LL ring in DRAM (`0x90000000`, `RHND` handoff): r9 stops after the first `random: pbrpmb: uninitialized urandom read` at 1.759796 s (WDT2 already reprogrammed to 58.6 s at 0.444 s; `/init` ran at 1.439 s); r8 stops after the second nonce read at 1.732452 s.  Also the r7 `taskset` matrix: `counter`/`read` (MMC only) succeed on CPU 0 and CPU 1, `blockscan` (adds `/dev/pbunseal` SMC) succeeds on CPU 0 and **freezes the unit from CPU 1**.  QNX `rpmb-omap4` carries the same `can't set runmask` string.  Validation builds: topup-off 6/6 reboots, pinned+topup 6/6 reboots, r10 automatic top-up write `0x1d -> 0x32 PASS`, then `0x31` no-write. |

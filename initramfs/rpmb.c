@@ -43,6 +43,7 @@
 #include <endian.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <sched.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -1924,11 +1925,35 @@ static int cmd_oracle(unsigned only)
 	return ret;
 }
 
+/*
+ * The secure monitor's SMC entry hangs the whole non-secure world when it is
+ * issued from CPU 1 (measured on r7: pbrpmb blockscan on CPU 0 works, the same
+ * path pinned to CPU 1 freezes the unit; the MMC-only paths work on both).
+ * QNX's rpmb-omap4/trustzone-omap4 pin themselves to CPU 0 for the same
+ * reason (ThreadCtl RUNMASK {1}).  Pin every pbrpmb invocation to CPU 0 before
+ * any monitor call, so the boot-time top-up cannot land on CPU 1.
+ */
+static void pin_cpu0(void)
+{
+	cpu_set_t set;
+
+	CPU_ZERO(&set);
+	CPU_SET(0, &set);
+	if (sched_setaffinity(0, sizeof(set), &set)) {
+		klog("pbrpmb: WARNING: sched_setaffinity(CPU0) failed: %s\n",
+		     strerror(errno));
+		printf("WARNING: sched_setaffinity(CPU0) failed: %s\r\n",
+		       strerror(errno));
+	}
+}
+
 int main(int argc, char **argv)
 {
 	const char *dev = "/dev/mmcblk1rpmb";
 	const char *cmd = argc > 1 ? argv[1] : "probe";
 	int fd, ret;
+
+	pin_cpu0();
 
 	if (!strcmp(cmd, "selftest"))
 		return cmd_selftest();

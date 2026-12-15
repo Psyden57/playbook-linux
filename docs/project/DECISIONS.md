@@ -5442,3 +5442,45 @@ top priority, not settled by this decision.
 `kernel/winchester-7.3.3.config`, `initramfs/init.c`;
 `local/work/build96/imgpmb9/kernel.img` (crc `0x7D4912E9`);
 pmaports `linux-blackberry-playbook` r6–r9; unit state in `STATE.md`.
+
+**Superseded in part (session 101).** The post-flash boot stall (trap 515) is
+resolved: its cause is the CPU-1 monitor SMC hang in `/pbrpmb`, fixed by pinning
+`pbrpmb` to CPU 0; see §156. The config/OTA/Store/Waydroid decisions above stand.
+
+## 156. The RPMB monitor transform must run on CPU 0: `pbrpmb` pins itself there; r10
+
+**Decision.** `initramfs/rpmb.c` pins every `pbrpmb` process to CPU 0 with
+`sched_setaffinity(0, {0})` at the start of `main()`, before any command or
+monitor call.  The boot-time `/init` top-up stays enabled (`topup_try()`); the
+r10 pmbootstrap kernel package (`linux-blackberry-playbook` 7.3.3-r10,
+`#11-winchester`) carries the rebuilt initramfs.  Future callers of
+`/dev/pbseal`/`/dev/pbunseal` (the `pbmon` SMC nodes) must also run on CPU 0.
+
+**Why.** The secure monitor's SMC entry (`pb_smc`: `0x33`/`0x2E`/`0x2F` in
+`pb_xform`) hangs the whole non-secure world when issued from CPU 1: no
+USB/ACM, timers stop, and WDT2 resets the unit after its 58.6 s window.  On r7,
+`pbrpmb blockscan 0x3a 0x3a` (RPMB read + `/dev/pbunseal` unseal) succeeded
+pinned to CPU 0 and froze the unit pinned to CPU 1, while `counter`/`read`
+(MMC RPMB only) succeeded on both CPUs.  The post-flash/Tux boot stall was this
+hang inside `/init`'s `/pbrpmb` top-up: the hung r9 ring log stops after the
+first `random: pbrpmb: uninitialized urandom read` at 1.759796 s (r8: after the
+second at 1.732452 s), and `/init` had already run (1.439 s) and reprogrammed
+WDT2 (0.444 s).  QNX `rpmb-omap4` and `trustzone-omap4` pin to CPU 0
+(`ThreadCtl RUNMASK {1}`; the former's binary carries `"RPMB resmgr: can't set
+runmask, err %d"`), which is why the reference does not hit it.  Disabling the
+top-up made 6/6 plain reboots succeed; enabling it with the CPU-0 pin also
+succeeded 6/6, and r10 exercised the sealed write path (`0x1d -> 0x32`, RPMB
+counter 13112, `PASS`).
+
+**Constraint.** `sched_setaffinity` is userspace-side; the kernel does not yet
+enforce CPU 0 for the monitor (a kernel-side `pbmon` check/affinity is open).
+The quiet readback image's occasional hang is not explained by this (it runs
+`maxcpus=1`, CPU 1 offline) and stays open.  Local Buildroot-gcc kernel builds
+are not drop-in for the unit's modules; use the pmbootstrap package so the
+module CRCs match.
+
+**Evidence.** `docs/sessions/session-101.md`; trap 518 and resolved trap 515;
+capture `docs/captures/playbook-live-2026-12-15-boot-stall-smc-cpu1.txt`;
+`local/work/build96/session101/` (raw ring dumps + decoded logs + r7 config);
+`initramfs/rpmb.c`; `local/work/build96/imgpmb10/kernel.img` (crc `0x25A28CD3`);
+pmaports `linux-blackberry-playbook` r10.

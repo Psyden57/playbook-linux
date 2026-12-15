@@ -414,22 +414,15 @@ command, the three states, the A/B),
   (trap 510). Remaining: 60 fps (vblank serialisation + pacer +
   render ~18.4 ms over 16.6 ms; needs a shell change). DECISIONS §154.
 
-* **(7a-boot-stall) post-flash boot stall — OPEN, top priority (session 100).**
-  After the r8 and r9 region-0 flashes the unit sat at the two Tux logos
-  with a frozen cursor, USB absent, then reset itself and booted (three
-  times; trap 515). Cause unknown. **Closes when** the stall is caught
-  with an early capture (ACM/serial/pstore) and explained/removed, or
-  shown to be a harmless bootloader state with a documented recovery.
-
-* **(7a-waydroid) Android apps through Waydroid — OPEN (session 100).**
-  Kernel options enabled (binder IPC+fs, PSI, veth, pids/cpuset cgroups,
-  FUSE, checksum), matching modules installed, Waydroid initialised with
-  Lineage 20 images (helper `response[-1]` bug fixed); session and
-  container were RUNNING (`IP UNKNOWN`), but at the final check Session
-  was STOPPED during a pending `waydroid app install` (NewPipe) with
-  binder `cannot find target node`. No Android app verified end-to-end
-  yet. **Closes when** a Store Android app installs and opens reliably
-  (network and IME included).
+* **(7a-waydroid) Android apps through Waydroid — OPEN (session 100; next job
+  session 102).** Kernel options enabled (binder IPC+fs, PSI, veth, pids/cpuset
+  cgroups, FUSE, checksum), matching modules installed, Waydroid initialised
+  with Lineage 20 images (helper `response[-1]` bug fixed); session and
+  container were RUNNING (`IP UNKNOWN`), but at the final check Session was
+  STOPPED during a pending `waydroid app install` (NewPipe) with binder
+  `cannot find target node`; at the session-101 close Session was STOPPED,
+  Vendor MAINLINE. No Android app verified end-to-end yet. **Closes when** a
+  Store Android app installs and opens reliably (network and IME included).
 
 * **(7a-port-boot) CLOSED (session 96)** — the production series
   0001-0010 boots without `0900` (0010 backend extraction + 0009 rewrite,

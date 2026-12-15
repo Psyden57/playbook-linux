@@ -807,3 +807,26 @@ GPU is slower than the CPU for a per-path renderer here).
 McBSP fields) and the rewritten `0009` (WSPR enable resumes; WTGR reloads —
 trap 493). 0001-0010 with no 0900 boots to userspace (candidates H and
 pmbootstrap r5). `docs/sessions/session-96.md`, DECISIONS §150.
+
+## 7a-boot-stall — CLOSED (session 101)
+
+* **(7a-boot-stall) post-flash boot stall — OPEN, top priority (session 100).**
+  After the r8 and r9 region-0 flashes the unit sat at the two Tux logos with
+  a frozen cursor, USB absent, then reset itself and booted (three times;
+  trap 515).  Cause unknown; **closes when** caught with an early capture and
+  explained/removed, or shown to be a harmless bootloader state with a
+  documented recovery.
+
+**Closed by (session 101):** the stall is the CPU-1 secure-monitor SMC hang
+inside `/init`'s `pbrpmb` top-up.  The persistent DRAM ring log of a hung r9
+boot ends after the first `random: pbrpmb: uninitialized urandom read`
+(1.759796 s; `/init` ran at 1.439 s, gadget bound at 1.448 s, WDT2 already
+reprogrammed to 58.6 s at 0.444 s; the r8 log ends after the second read at
+1.732452 s).  On r7, `pbrpmb blockscan` (adds `/dev/pbunseal` SMC) succeeds
+pinned to CPU 0 and freezes the whole unit pinned to CPU 1, while MMC-only
+`counter`/`read` succeed on both; QNX `rpmb-omap4`/`trustzone-omap4` pin to
+CPU 0 (`ThreadCtl RUNMASK {1}`).  Fix: `initramfs/rpmb.c` `pin_cpu0()` pins
+`pbrpmb` to CPU 0; r10 (`#11-winchester`, crc `0x25A28CD3`) boots, tops up
+(`0x1d -> 0x32 PASS`) and validates 6/6 plain reboots.  Full detail:
+`docs/sessions/session-101.md`, trap 518, DECISIONS §156,
+`docs/captures/playbook-live-2026-12-15-boot-stall-smc-cpu1.txt`.

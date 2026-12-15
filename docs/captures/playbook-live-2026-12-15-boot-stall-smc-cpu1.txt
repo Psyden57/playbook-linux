@@ -1,0 +1,148 @@
+# Post-flash boot stall: ring capture and CPU-1 SMC hang (session 101, 2026-12-15)
+
+Live evidence from the unit in session 101.  Raw ring dumps and the reconstructed
+logs are archived under `local/work/build96/session101/` (gitignored).
+
+## 1. Hung r9 boot log from the persistent DRAM ring
+
+The r9 boot after a plain `reboot -f` (no flash) froze; the quiet readback image
+(`local/work/kernel-readback-quiet.img`, CRC `0x5BBCD22E`) was flashed while the
+unit was in a reset cycle, and the ring was dumped from the running quiet boot:
+
+```
+/tmp/ringdump 90000000 8000 /tmp/ring.bin     # 32 KiB, RHND handoff intact
+```
+
+Ring 2 (0x90000000) header after the quiet boot:
+
+```
+count=46581 (0xb5f5) index=14069 (0x36f5)
+EPCH 0x48435045 status 0x118 0x90 0xfffc48d3 a0 0x0 a4 0xfffc1800 a8 0xfffc18ef b0 0x4d09f1
+RHND 0x444e4852
+prev=(46531,14019) prevprev=(46481,13969)
+```
+
+The hung r9 boot's log is the 32 353-character segment immediately before the two
+quiet-boot decompressor lines (chars 14128..32511 then 0..13968, ring size
+0x7F00).  Reconstructed log tail (`docs/sessions/session-101.md`; full text in
+`local/work/build96/session101/r9_hung.log`):
+
+```
+[    0.444122] PlayBook WDT2: pet every 10s (58.6 s window)
+...
+[    1.439361] Linux version 7.3.3 (pmos@psyden-desktop) #10-winchester SMP Tue Dec 15 17:10:32 UTC 2026
+...
+[    1.449584] configfs-gadget.g1 gadget.0: RNDIS: IN/ep3in OUT/ep2out NOTIFY/ep4in
+[    1.450256] PLAYBOOK: ===== /sys/class/udc/musb-hdrc.0.auto/state =====
+[    1.450408] not attached
+[    1.450561] PLAYBOOK: ===== /sys/class/udc/musb-hdrc.0.auto/function =====
+[    1.543426] playbook-munin 1-0065: Munin touchscreen ready (irq 118)
+[    1.581268] DSI: PBTCON: Hitachi table sent from DSI init path
+[    1.759796] random: pbrpmb: uninitialized urandom read (16 bytes read)
+```
+
+The kernel already reprogrammed WDT2 at 0.444 s; the log stops inside `/pbrpmb`'s
+first `read_value` (after `fill_nonce`, before the second nonce read).  No USB
+gadget enumerated afterwards; WDT2 reset the unit after its 58.6 s window.
+
+## 2. Hung r8 boot log from the persistent DRAM ring
+
+Dumped the same way after an r8 boot (`imgpmb8`, `#9-winchester`) hung:
+
+```
+count=255824 (0x3e750) index=28240 (0x6e50)
+RHND 0x444e4852
+prev=(255774,28190) prevprev=(209084,14012)
+```
+
+That boot's log was 46 690 chars (it reached at least the second nonce read);
+the retained last 32 512-character window ends:
+
+```
+[    1.407348] Linux version 7.3.3 (pmos@psyden-desktop) #9-winchester SMP Tue Dec 15 16:27:12 UTC 2026
+...
+[    1.418151] PLAYBOOK: ===== /sys/class/udc/musb-hdrc.0.auto/state =====
+[    1.418487] PLAYBOOK: ===== /sys/class/udc/musb-hdrc.0.auto/function =====
+[    1.492187] DSI: PBTCON: Hitachi table sent from DSI init path
+[    1.727447] random: pbrpmb: uninitialized urandom read (16 bytes read)
+[    1.732452] random: pbrpmb: uninitialized urandom read (16 bytes read)
+```
+
+## 3. CPU-1 monitor SMC reproduction on r7
+
+With r7 (`#8-winchester`) up, the initramfs `pbrpmb` was pushed to `/tmp` and the
+read-only commands run under `taskset`:
+
+```
+$ taskset -c 0 /tmp/pbrpmb counter
+counter(bc=0): result=0 req_resp=0x0200 counter=13078
+counter: 13078 (0x00003316)
+
+$ taskset -c 0 /tmp/pbrpmb read 0x3a
+read 58(bc=0): result=0 req_resp=0x0400
+read 58: result=0 counter=0 nonce=ok
+
+$ taskset -c 0 /tmp/pbrpmb blockscan 0x3a 0x3a
+blockscan: digest=seed[0:16] preload=page+0x20 kek=none
+blockscan: HIT block 0x3a 'BOOTCTR_FCTRY'@196 len=4 data=2100000000000000
+blockscan: 1 blocks read/MAC-ok, tag offline 1, unsealed 1, tag-mismatch 0, smc-error 0, 1 hits
+
+$ taskset -c 1 /tmp/pbrpmb counter
+counter(bc=0): result=0 req_resp=0x0200 counter=13078
+
+$ taskset -c 1 /tmp/pbrpmb read 0x3a
+read 58(bc=0): result=0 req_resp=0x0400
+read 58: result=0 counter=0 nonce=ok
+
+$ taskset -c 1 /tmp/pbrpmb blockscan 0x3a 0x3a
+# unit froze: no USB/ACM, no timers; WDT2 reset it ~60 s later
+```
+
+`blockscan` is the only one of the three that calls `/dev/pbunseal` (the monitor
+SMC transform); it works on CPU 0 and hangs the whole non-secure world from CPU 1.
+
+QNX's `rpmb-omap4` binary has the same runmask code:
+
+```
+$ strings -a local/proprietary/dumped4869ifs/proc/boot/rpmb-omap4 | grep -i runmask
+RPMB resmgr: can't set runmask, err %d
+```
+
+(`trustzone-omap4` decodes to `ThreadCtl(_NTO_TCTL_RUNMASK = 6, {1})`, report 107 §2.)
+
+## 4. Validation builds
+
+Topup-disabled r9-equivalent test build (`local/work/build101/img/kernel.img`,
+CRC `0x1D16EF5E`), six plain `reboot -f` cycles: all booted to SSH in 31-33 s
+(`reboot_cycles_test2.log`).
+
+Topup re-enabled + `pbrpmb` pinned to CPU 0 (local test build
+`local/work/build101/img2/kernel.img`, CRC `0x7D4AFF4E`), six plain `reboot -f`
+cycles: all booted; each logged `pbrpmb: topup: BOOTCTR_FCTRY ... = 24/23/22/21/20/1f000000`
+and `<= threshold, no write`; `taskset -c 1 /tmp/pbrpmb pairtest` and
+`taskset -c 1 /tmp/pbrpmb blockscan 0x3a 0x3a` both completed with the pinned
+binary (no klog `sched_setaffinity` warning).
+
+## 5. r10 (pmbootstrap) final validation
+
+Flashed `local/work/build96/imgpmb10/kernel.img` (CRC `0x25A28CD3`):
+
+```
+# flash boot
+[    1.749511] pbrpmb: topup: BOOTCTR_FCTRY at block 0x3a record@196 = 1e000000
+[    1.749694] pbrpmb: topup: 0x1e >= threshold 0x1e, no write
+
+# next boot: exercises the sealed write path automatically
+[    1.756347] pbrpmb: topup: BOOTCTR_FCTRY at block 0x3a record@196 = 1d000000
+[    1.762298] pbrpmb: topup: writing 0x1d -> 0x32 (RPMB counter 13112)
+[    1.917694] pbrpmb: topup: PASS - BOOTCTR_FCTRY = 0x32
+
+# next boot
+[    1.748291] pbrpmb: topup: BOOTCTR_FCTRY at block 0x3a record@196 = 31000000
+[    1.748474] pbrpmb: topup: 0x31 >= threshold 0x1e, no write
+```
+
+Media readback: region-0 trailer raw `d3 8c a2 25` (LE `0x25A28CD3`); region-0
+image 10 701 612 B sha256 `7d07111fd1f03d835e180fa7abb7edcaf7bb60dcf160b01ed6410e0572961be3`
+(matches the host file); region-1 64 MiB @ raw `0x29000000` sha256
+`3662f2623d71e2b15ea6a86a5918c0f0403d98370e4bb7d7590a38461e97b462`.

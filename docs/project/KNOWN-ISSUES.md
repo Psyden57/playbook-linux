@@ -6055,16 +6055,17 @@ report 121 §3/§11/§12.
            images refreshed to Lineage 20; session/container RUNNING.
            (Session 100.)
 
-515. **Post-flash boot stall — OPEN, top priority.** After r8 and r9
-           region-0 flashes the unit sat at the two Tux logos with a
-           frozen cursor, USB absent (one check saw 0fca:0001 bootrom,
-           another no device), then reset itself and booted; three
-           occurrences this session (operator). The reset loop crossed
-           `BOOTCTR_FCTRY` below `0x1e`: `/init` topped up to `0x32` (one
-           sealed write) and the next boot read `0x31`. Cause unknown;
-           not yet captured (no serial at the hang). Settle with a
-           controlled flash + early console/pstore, r7 vs r8/r9 A/B, and
-           a plain reboot test. (Session 100.)
+515. **RESOLVED (session 101): post-flash boot stall is the CPU-1 monitor SMC
+           hang inside `/init`'s `pbrpmb` top-up.** After r8/r9 flashes (and
+           plain `reboot -f`) the unit froze at the two Tux logos with no USB;
+           the ring log ends at `random: pbrpmb: uninitialized urandom read`
+           (r9 1.759796 s; r8 after the second read 1.732452 s; `/init` at
+           1.439 s, WDT2 pet window reprogrammed at 0.444 s).  `/pbrpmb`'s
+           `read_value` calls the monitor SMC unseal; from CPU 1 it hangs the
+           whole non-secure world and WDT2 resets after ~59 s.  Fixed by
+           pinning `pbrpmb` to CPU 0 (`initramfs/rpmb.c`); r10 has top-up
+           working (read + `0x1d -> 0x32 PASS`).  Full detail in the
+           session-101 note, trap 518 and history.  (Session 101.)
 
 516. **Console (linux.gnome-console) exits at start intermittently.**
            `wayland: linux.gnome-console closed at start`, empty app log;
@@ -6079,6 +6080,22 @@ report 121 §3/§11/§12.
            `/sys/class/kgsl/kgsl-3d0`; the PlayBook has neither and
            `pvrsrvkm` exposes no clock sysfs. The GPU works (Skia OpenGL on
            SGX540, 0 PVR_K errors). (Session 100.)
+
+518. **SMC (`/dev/pbseal` / `/dev/pbunseal` → `pb_smc`) from CPU 1 hangs the
+           whole non-secure world; pin monitor callers to CPU 0.** On r7,
+           `taskset -c 0 /tmp/pbrpmb blockscan 0x3a 0x3a` succeeds (MMC read
+           + `pb_unseal` SMC), while `taskset -c 1` freezes the unit (no
+           USB/ACM/timers; WDT2 resets it ~59 s later).  `counter`/`read`
+           (MMC RPMB only, no SMC) succeed on both CPUs.  The boot-time
+           `/init` → `/pbrpmb` top-up lost the scheduling race when it ran on
+           CPU 1; the hung r9/r8 ring logs stop between the two `random:
+           pbrpmb: uninitialized urandom read` lines.  QNX
+           `rpmb-omap4`/`trustzone-omap4` pin themselves to CPU 0
+           (`ThreadCtl RUNMASK {1}`).  Fix: `initramfs/rpmb.c` `pin_cpu0()`
+           calls `sched_setaffinity(0,{0})` at `main()` entry; r10 validated
+           (6/6 plain boots, top-up read + `0x1d -> 0x32 PASS`).  Any future
+           SMC user must also run on CPU 0.  (Session 101; DECISIONS §156;
+           `docs/captures/playbook-live-2026-12-15-boot-stall-smc-cpu1.txt`.)
 
 ## 3. Corrections to older reports
 These corrections are preserved deliberately.
