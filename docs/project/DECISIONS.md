@@ -5423,7 +5423,9 @@ reinstalling the matching `/lib/modules/7.3.3` (module_layout CRC changes).
 browser opens (slow). Waydroid failed stepwise (`Failed to load binder driver`,
 then FUSE in waydroid-container `start_pre`, then veth/net/cgroups), and its
 init loaded Lineage 17.1 (helper `response[-1]` oldest) — fixed to newest
-(Lineage 20); Waydroid session/container now RUNNING. Store showed "Install
+(Lineage 20); Waydroid session/container were RUNNING at the wrap-up read (at
+the final check Session STOPPED during a pending `waydroid app install`, binder
+`cannot find target node`). Store showed "Install
 failed" because `apk add` exits 2 on two persistent errors even after
 installing; the helper now checks `apk info -e` (operator confirmed Linux-tab
 installs succeed). The Android tab failed because the OTA pin blocked the

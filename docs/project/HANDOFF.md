@@ -25,14 +25,15 @@ the session-100 close. See `docs/sessions/NUMBERING.md`.
 ## 0. Documents to follow (read these first)
 
 * Cheip upstream porting docs: `local/work/cheip-os/docs/PORTING.md`,
-  `docs/OTA.md`, `docs/DEVELOPMENT.md`; reference device folder
-  `local/work/cheip-os/devices/samsung-jflte/`.
+  `local/work/cheip-os/docs/OTA.md`, `local/work/cheip-os/docs/DEVELOPMENT.md`;
+  reference device folder `local/work/cheip-os/devices/samsung-jflte/`.
 * This repo: `docs/project/SAFETY.md` (before any write),
   `docs/project/STATE.md`, `docs/sessions/session-100.md` (full evidence),
   traps **509–517**, DECISIONS **§154–155**. Device hardware matrix:
   `devices/blackberry-playbook/device.json` + README "Hardware status".
 * Kernel build: `docs/project/KERNEL-PORT.md`, `docs/project/DEVELOPMENT.md`
-  §3 (`local/kernel-tree`), and the pmbootstrap package in
+  §3–4 (the build/flash loop; note the unit's kernel is built from the
+  pmbootstrap package, not `local/kernel-tree`), and the package in
   `local/work/nura/pmaports/device/community/linux-blackberry-playbook/`
   (`run-build-linux.sh` in `local/work/build96/`).
 
@@ -49,13 +50,13 @@ is built by pmbootstrap (`linux-blackberry-playbook`, current **r9**,
 | region 0 | crc **`0x7D4912E9`** — r9 image `local/work/build96/imgpmb9/kernel.img` (sha256 `6f6c6d35…`, `0xA33504` B; media trailer last-4 `e912497d` — read from media). Fallbacks: `imgpmb8/kernel.img` (`0xC124A125`), `imgpmb5/kernel.img` (`0x8A551A42`) |
 | region 1 | sha256 **`fe1037c2d3c144fed2980311dc51f018fd05f995c43b7ec1bb13d677aeacb573`** — read from media @ raw `0x29000000` this session; unchanged |
 | hd3 | `cheip5` rootfs modified in place: shell exp9, Skia `shell.env`, patched helper, r9 modules (`/lib/modules/7.3.3`, 843 modules; backups `/root/modules-7.3.3-{r5,r8}.bak`), `/etc/hosts` + `/etc/apk/repositories` + `/etc/cheip/update.json`, Waydroid init + Lineage 20 images |
-| `BOOTCTR_FCTRY` | **`0x31`** (`pbrpmb: topup: 0x31 >= threshold 0x1e, no write`); `/init` topped up to `0x32` during the reset loop (one sealed write) |
+| `BOOTCTR_FCTRY` | **`0x31` read at this boot** (`pbrpmb: topup: 0x31 >= threshold 0x1e, no write`). The reset loop crossed below `0x1e`, so `/init`'s top-up wrote `0x32` (one sealed write) and this boot decremented to `0x31` — the write is inferred from the counter sequence, the `0x31` read is measured. **dmesg has since wrapped (binder spam, uptime > 19 min), so it is UNREAD now; re-read next boot.** |
 | `wlan0` | **connected** to TeleCentro-AW (`58:90:43:66:e8:77`, ch11/2462), `192.168.0.232/24`, `GENERAL.STATE:100`; manual `nmcli con up TeleCentro-AW` after a directed scan is 1–2 s |
 | net | **SSH `172.16.42.1`** (host `enp8s0f3u1i2` has `172.16.42.2/24`), gadget `1d6b:0104`, ACM `/dev/ttyACM0` present; no QNX door (Linux) |
 | panel | connected, `bl_power` 0; never-blank timeout |
-| battery | Charging, 35 %, 3.863 V (`POWER_SUPPLY_VOLTAGE_NOW=3863000`) |
+| battery | Charging, 35 %, 3.879 V (`POWER_SUPPLY_VOLTAGE_NOW=3879000`, final read) |
 | device files | `/usr/bin/cheip-shell` = `exp9` (`d041e4cc…`; backups `/root/cheip-shell.femtovg-s99.bak` `fe2e9dca…`, `/root/cheip-shell.exp8.bak` `abf2b508…`); `/var/lib/cheip/shell.env` = Skia (`91f75079…`; backup `/root/shell.env.femtovg-s99.bak` `388e35f0…`); `/usr/libexec/cheip/cheip-helper` patched (`76d08652…`; backups `/root/cheip-helper.pre100.bak`, `/root/cheip-helper.pre042.bak`); `/etc/hosts` backup `/root/hosts.pre100.bak`; `/etc/apk/repositories` backup `/root/apk-repositories.pre100.bak`; `/etc/cheip/update.json` manifest `http://127.0.0.1:9/manifest.json`; FPS pref `"fps":"0"`; test binaries `/tmp/cheip-shell-exp*`, `/tmp/uploadtime*` |
-| Waydroid | images Lineage 20 (`system.img` 1 398 947 840 B, `vendor.img` 192 909 312 B); `waydroid status`: **Session RUNNING, Container RUNNING**, Vendor MAINLINE, **IP UNKNOWN**, user `playbook`, display `wayland-1`; `waydroid-container` running; `/dev/binder` → `/dev/binderfs/binder`; **no Android app installed/launched yet** |
+| Waydroid | images Lineage 20 (`system.img` 1 398 947 840 B, `vendor.img` 192 909 312 B); **Session and Container were RUNNING at the wrap-up read** (Vendor MAINLINE, **IP UNKNOWN**, user `playbook`, display `wayland-1`); at the final check **Session STOPPED** while an operator `waydroid app install` (NewPipe) was still running, container manager up, binder logging `cannot find target node`; `/dev/binder` → `/dev/binderfs/binder`; **no Android app verified installed/launched yet** |
 
 **No restore is needed.** The unit is on the r9 + Skia stack and boots.
 Older image fallbacks above; FemtoVG backups as listed.
@@ -103,8 +104,10 @@ Older image fallbacks above; FemtoVG backups as listed.
   install the matching `/lib/modules/7.3.3` from the kernel apk every time.
   Helper's OTA image pick used `response[-1]` (oldest = Lineage 17.1, verified
   `ro.build.version.release=10`); fixed to `max(datetime)` → Lineage 20
-  downloaded and installed; waydroid init done; session/container RUNNING, IP
-  UNKNOWN.
+  downloaded and installed; waydroid init done. Session/container were
+  RUNNING at the wrap-up read (IP UNKNOWN); at the final check Session was
+  STOPPED while a `waydroid app install` (NewPipe) still ran, with binder
+  `cannot find target node` in dmesg.
 * **Post-flash boot stall (OPEN):** after the r8 and r9 region-0 flashes the
   unit sat at the two Tux logos with a frozen cursor, USB absent (one check saw
   `0fca:0001` bootrom, another no device), then reset itself and booted
@@ -140,13 +143,15 @@ while the unit resets itself and then boots normally. Every occurrence spent a
    the ACM if it appears, or add an initramfs breadcrumb (e.g. a tiny write to
    `/dev/kmsg` plus a persistent counter on the FAT/ext4 root, or pstore if
    configured) **before** changing anything else.
-3. **Bisect if it is kernel/config-side:** r7 (`#8-winchester`,
-   `imgpmb7` not saved; rebuild with pkgrel 7 config = USER_NS only) vs r8
-   (`#9`, `imgpmb8`, adds PSI/CGROUP_PIDS/CPUSETS/VETH/BINDER_IPC/FS) vs r9
-   (`#10`, adds FUSE_FS/XT_CHECKSUM). Flash r8 and r5 `imgpmb5` (`0x8A551A42`)
-   through the same flasher to see whether **any** flash from the same host
-   stalls while r7 did not. If r5 also stalls, suspect the flasher/bootrom
-   transition (loader reset / bootrom window / USB state), not the kernel.
+3. **Bisect if it is kernel/config-side:** r6 (`#7-winchester`,
+   `imgpmb6`, `0x29EF6F00`; `USER_NS=y`, old chroot init) vs r7 (`#8`,
+   `imgpmb7`, `0x5DBB0F73`; adds the `MS_MOVE` init) vs r8 (`#9`, `imgpmb8`,
+   `0xC124A125`; adds PSI/CGROUP_PIDS/CPUSETS/VETH/BINDER_IPC/FS) vs r9
+   (`#10`, `imgpmb9`, `0x7D4912E9`; adds FUSE_FS/XT_CHECKSUM). Flash r8 and r5
+   `imgpmb5` (`0x8A551A42`) through the same flasher to see whether **any**
+   flash from the same host stalls while r7/r6 did not. If r5 also stalls,
+   suspect the flasher/bootrom transition (loader reset / bootrom window /
+   USB state), not the kernel.
 4. **Check the failure signature:** if the hang is before initramfs
    `gadget_setup` (no USB gadget at all), it is kernel or PID 1 before
    `gadget_setup`; if USB gadget exists but SSH is not, it is rootfs/mount/
@@ -258,9 +263,10 @@ while the unit resets itself and then boots normally. Every occurrence spent a
 * Skia rebuild recipe: `rootfs/cheip/README.md` "Patches" (apply to
   `~/.cargo/registry/src/index.crates.io-*/skia-bindings-0.157.0/skia/`, ninja
   with `local/work/bin/ninja` and `local/work/build99/skiabin` wrappers that
-  must exec `/usr/bin/clang{,++}`, replace `gpu.GrGLCaps.o` /
-  `SmallPatch*.o` in `libskia_bindings-46d849f8d4f80db0.rlib`, touch
-  `shell/src/main.rs`, build `local/work/build96/build-shell-skia.sh`).
+  must exec `/usr/bin/clang{,++}`, replace `gpu.GrGLCaps.o`,
+  `gpu.SmallPathAtlasMgr.o` and `gpu.PathRendererChain.o` in
+  `libskia_bindings-46d849f8d4f80db0.rlib`, touch `shell/src/main.rs`, build
+  `local/work/build96/build-shell-skia.sh`).
 * Kernel build: pmbootstrap package
   `local/work/nura/pmaports/device/community/linux-blackberry-playbook/`
   (`APKBUILD`, `config-winchester.armv7`, `initramfs-root.tar.xz`, patches).
@@ -299,8 +305,9 @@ while the unit resets itself and then boots normally. Every occurrence spent a
 PlayBook (OMAP4430 "winchester") — session 101 (absolute; Linux-era 95)
 
 Workspace: this repository — a git checkout.  Map: docs/README.md.
-Read first: docs/project/HANDOFF.md, SAFETY.md, STATE.md,
-docs/sessions/session-100.md, traps 509-517, DECISIONS 154-155, and
+Read first: docs/project/HANDOFF.md, docs/project/SAFETY.md,
+docs/project/STATE.md, docs/sessions/session-100.md, traps 509-517,
+DECISIONS 154-155, and
 devices/blackberry-playbook/device.json (hardware matrix).
 
 WHERE IT STANDS. Clean stack r9 kernel 7.3.3 #10-winchester (crc
@@ -309,8 +316,9 @@ Linux, Skia OpenGL live (cheip-shell-exp9 d041e4cc, ALPHA8 atlas fix,
 smooth, ~32 fps main / 20-28 Settings); USER_NS + switch_root init so
 bwrap/browser works (slow); Store Linux installs fixed; OTA hosts pin
 narrowed so Android Store tab works; Waydroid kernel options enabled,
-Lineage 20 images, session/container RUNNING (IP UNKNOWN). BOOTCTR_FCTRY
-0x31; battery 35% 3.86V; wlan0 connected; SSH 172.16.42.1, ACM
+Lineage 20 images, session/container were RUNNING (IP UNKNOWN; final check
+Session STOPPED during a pending app install). BOOTCTR_FCTRY 0x31 (read at
+boot; dmesg since wrapped); battery 35% 3.879V; wlan0 connected; SSH 172.16.42.1, ACM
 /dev/ttyACM0.  TOP ISSUE: after r8/r9 region-0 flashes the unit hangs at
 the two Tux logos + frozen cursor (USB absent) for a while, resets
 itself and boots (3x this session).

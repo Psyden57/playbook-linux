@@ -15,9 +15,11 @@ Skia/ALPHA8 (md5 `91f750797bdc3d16288708e351608246`);
 (`192.168.0.232/24`, `GENERAL.STATE:100`); `BOOTCTR_FCTRY 0x31` (the
 reset loop crossed below `0x1e` and `/init` topped up to `0x32`, then
 this boot decremented to `0x31`, log `0x31 >= threshold 0x1e, no write`);
-battery Charging 35 %, 3.863 V. SSH `172.16.42.1` and ACM
-`/dev/ttyACM0` up. Waydroid session/container **RUNNING**, IP UNKNOWN.
-**No restore required.**
+battery Charging 35 %, 3.879 V (final read). SSH `172.16.42.1` and ACM
+`/dev/ttyACM0` up. Waydroid session/container were **RUNNING** (IP UNKNOWN);
+at the final check Session was **STOPPED** while an operator
+`waydroid app install` (NewPipe) was pending (binder `cannot find target
+node`; no app verified). **No restore required.**
 
 ### Bench state at the session-100 close (measured)
 
@@ -31,9 +33,9 @@ battery Charging 35 %, 3.863 V. SSH `172.16.42.1` and ACM
 | `wlan0` | connected to TeleCentro-AW (`58:90:43:66:e8:77`, ch11/2462), `192.168.0.232/24`, `GENERAL.STATE:100` |
 | net / console | SSH `172.16.42.1` works (host `enp8s0f3u1i2` has `172.16.42.2/24`); gadget `1d6b:0104`; ACM `/dev/ttyACM0` present |
 | panel | connected (`card0-LVDS-1`), `bl_power` 0 |
-| battery | Charging, 35 %, `POWER_SUPPLY_VOLTAGE_NOW=3863000` µV (3.863 V) |
+| battery | Charging, 35 %, `POWER_SUPPLY_VOLTAGE_NOW=3879000` µV (3.879 V, final read) |
 | device files | `/usr/bin/cheip-shell` = `exp9` (`d041e4cc…`; backups `/root/cheip-shell.femtovg-s99.bak` `fe2e9dca…`, `/root/cheip-shell.exp8.bak` `abf2b508…`); `/var/lib/cheip/shell.env` = Skia (`91f75079…`; backup `/root/shell.env.femtovg-s99.bak` `388e35f0…`); `/usr/libexec/cheip/cheip-helper` patched (`76d08652…`; backups `/root/cheip-helper.pre100.bak` `55315` B pre-fix, `/root/cheip-helper.pre042.bak`); `/etc/hosts` pin removed (backup `/root/hosts.pre100.bak`); `/etc/apk/repositories` OTA line removed (backup `/root/apk-repositories.pre100.bak`); `/etc/cheip/update.json` manifest → `http://127.0.0.1:9/manifest.json`; FPS overlay pref `"fps":"0"` (operator toggled off); `/root/modules-7.3.3-{r5,r8}.bak`; `/var/lib/waydroid/` initialised (Lineage 20 images, lxc/overlay/config, `waydroid.log`); test binaries `/tmp/cheip-shell-exp*`, `/tmp/uploadtime*` |
-| Waydroid | images Lineage 20 (`system.img` 1 398 947 840 B, `vendor.img` 192 909 312 B; OTA datetimes `system=1790463651`, `vendor=1792663109`); `waydroid status`: **Session RUNNING, Container RUNNING, Vendor MAINLINE, IP UNKNOWN**, user `playbook`, display `wayland-1`; `waydroid-container` service running; `/dev/binder` symlink present; **no Android app installed/launched yet** |
+| Waydroid | images Lineage 20 (`system.img` 1 398 947 840 B, `vendor.img` 192 909 312 B; OTA datetimes `system=1790463651`, `vendor=1792663109`); at the wrap-up read `waydroid status`: **Session RUNNING, Container RUNNING, Vendor MAINLINE, IP UNKNOWN**, user `playbook`, display `wayland-1`; at the final check **Session STOPPED** while an operator `waydroid app install` (NewPipe) was still running; `waydroid-container` service running; `/dev/binder` symlink present; binder logged `cannot find target node`; **no Android app verified installed/launched yet** |
 
 **No restore is needed.** To return to the older stack, flash
 `local/work/build96/imgpmb8/kernel.img` (r8) or

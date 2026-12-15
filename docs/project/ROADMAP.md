@@ -424,10 +424,12 @@ command, the three states, the A/B),
 * **(7a-waydroid) Android apps through Waydroid — OPEN (session 100).**
   Kernel options enabled (binder IPC+fs, PSI, veth, pids/cpuset cgroups,
   FUSE, checksum), matching modules installed, Waydroid initialised with
-  Lineage 20 images (helper `response[-1]` bug fixed), session and
-  container RUNNING (`IP UNKNOWN`). No Android app install/launch
-  verified end-to-end yet. **Closes when** a Store Android app installs
-  and opens reliably (network and IME included).
+  Lineage 20 images (helper `response[-1]` bug fixed); session and
+  container were RUNNING (`IP UNKNOWN`), but at the final check Session
+  was STOPPED during a pending `waydroid app install` (NewPipe) with
+  binder `cannot find target node`. No Android app verified end-to-end
+  yet. **Closes when** a Store Android app installs and opens reliably
+  (network and IME included).
 
 * **(7a-port-boot) CLOSED (session 96)** — the production series
   0001-0010 boots without `0900` (0010 backend extraction + 0009 rewrite,
