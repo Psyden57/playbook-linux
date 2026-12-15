@@ -242,6 +242,110 @@ The builder assembles the chainloader with the QNX 6.6 toolchain and **rewrites
 `0x008` (`LoadEnd`), `end-8` (magic) and `end-4` (CRC)** every time, so the
 printed CRC is the only thing worth quoting.
 
+### 3.1 Long build commands: wait, never poll (session 100)
+
+The agent's shell tool has a **30 s default timeout**.  For a build, pass an
+explicit `timeout` in milliseconds (the maximum is **600000 = 10 min**), or
+start it in the background and wait on the task:
+
+```
+# short, bounded build
+shell_command(command="…", timeout=600000)
+
+# anything longer or of unknown length (kernel, cargo LTO relink)
+shell_command(command="…", run_in_background=True)
+shell_output(id="<task id>", wait="exit", timeout_ms=600000)
+```
+
+`wait:"exit"` returns the moment the process ends; `wait:"output"` wakes on its
+next write.  **Do not** poll in a loop or use `sleep` to wait (the harness
+rejects a leading `sleep N`).  Measured durations on this host: a full kernel
+rebuild after a config change ~30 min, a cached one ~5 min, the Skia shell LTO
+relink ~7 min, a Skia `ninja` object rebuild seconds.
+
+### 3.2 The pmbootstrap kernel package (the unit's current kernel path)
+
+`local/kernel-tree` is the older direct-build tree.  The kernel the unit runs
+is the pmbootstrap package
+`local/work/nura/pmaports/device/community/linux-blackberry-playbook/`
+(pristine 7.3.3 + the device patch series + the tracked config + the
+initramfs tarball).  A source change is a package rebuild:
+
+```bash
+P=local/work/nura/pmaports/device/community/linux-blackberry-playbook
+# 1. keep the pmaports config identical to the tracked one
+cp kernel/winchester-7.3.3.config $P/config-winchester.armv7
+# 2. bump pkgrel and paste the new checksums (config, initramfs) into APKBUILD
+sha512sum $P/config-winchester.armv7 $P/initramfs-root.tar.xz
+#    pkgrel also sets the version string: KBUILD_BUILD_VERSION=pkgrel+1
+# 3. build (pkexec is passwordless on this host)
+pkexec local/work/build96/run-build-linux.sh     # ~30 min full, ~5 min cached
+#    -> local/work/nura/work/packages/edge/armv7/linux-blackberry-playbook-7.3.3-rN.apk
+```
+
+The initramfs comes from `initramfs/root/` (the binaries are built from
+`initramfs/*.c`, gitignored) packed as
+`tar -C initramfs -cJf $P/initramfs-root.tar.xz root`.
+
+**A config change changes `module_layout`, so the hd3 module tree must be
+replaced from the same apk** (otherwise pvr/wlcore/etc log `disagrees about
+version of symbol module_layout` and do not load):
+
+```bash
+tar -xzf $APK -C /tmp/rootN 2>/dev/null          # apk is a tar; ignore APK-TOOLS warnings
+tar -C /tmp/rootN/lib/modules -cf - 7.3.3 | ssh root@172.16.42.1 \
+  'mv /lib/modules/7.3.3 /root/modules-7.3.3-rOLD.bak; mkdir -p /lib/modules; \
+   tar -xf - -C /lib/modules; depmod -a 7.3.3'
+```
+
+**Wrap, flash, verify** (from a booted Linux image; see §4 for the bootrom loop):
+
+```bash
+ZIMAGE=/tmp/rootN/boot/vmlinuz \
+DTB=/tmp/rootN/boot/dtbs/ti/omap/omap4-winchester.dtb \
+python3 tools/build_kernel_image.py            # prints crc; writes boot/chainloader/kernel.img
+cp boot/chainloader/kernel.img local/work/build96/imgpmbN/kernel.img
+nohup python3 tools/bbusb.py flash --component boot/chainloader/kernel.img \
+      --dest-block 0x825 --from-bootrom --password 0000 --apply > /tmp/f.log 2>&1 &
+sleep 2
+ssh root@172.16.42.1 'reboot -f'                # or tools/pbcon.py 'reboot -f'
+until grep -qE 'COMPLETE|done|error' /tmp/f.log; do sleep 1; done; tail -3 /tmp/f.log
+# after boot:
+ssh root@172.16.42.1 'uname -v; dmesg | grep pbrpmb | tail -2; lsmod | grep pvrsrvkm'
+```
+
+The printed CRC must differ from the previous image (trap 39).  Region 0 is
+verified on media with a **read-only** Python read at
+`0x8100000 + <image length> - 4` (little-endian CRC); region 1 is the 64 MiB
+sha256 at raw `0x29000000` (`/dev/mmcblk1`, read-only; never write there by
+hand).
+
+**Expect the post-flash boot stall (trap 515).**  After a region-0 flash the
+unit has been seen to sit at the two Tux logos with a frozen cursor and no USB,
+then reset itself and boot.  Do not double-flash or power-cycle in a panic;
+watch the `BOOTCTR_FCTRY` line and the USB ids, and give it time.
+
+### 3.3 The Skia shell build (session 100)
+
+The full recipe lives in `rootfs/cheip/README.md` "Patches"; the short form:
+
+1. Apply `rootfs/cheip/patches/cheip-shell/*.patch` to the `local/work/cheip-os`
+   checkout (branch `playbook-0.6.42`).
+2. Apply the two Skia patches in the cargo-registry
+   `skia-bindings-0.157.0/skia/` source (`git apply -p1`).
+3. `ninja -C …/out/skia -j4 skia` with `local/work/build99/skiabin` and
+   `local/work/bin` on `PATH`.  **The wrappers must exec `/usr/bin/clang{,++}`**:
+   with `skiabin` first in `PATH`, a bare `clang` recurses into the wrapper
+   forever (session-100 trap, looks like a hang).
+4. Replace the rebuilt objects inside
+   `…/release/deps/libskia_bindings-46d849f8d4f80db0.rlib` (`ar d`/`ar rcs`;
+   `gpu.GrGLCaps.o`, `gpu.SmallPathAtlasMgr.o`, `gpu.PathRendererChain.o`),
+   `touch shell/src/main.rs`, then
+   `CHEIP_BUILD_DIR=/tmp/cheipbuild sh local/work/build96/build-shell-skia.sh …`
+   (~7 min LTO relink).
+5. Deploy by streaming the binary over SSH (no sftp-server on the unit) and
+   `rc-service cheip-shell restart`.
+
 ## 3a. The region-1 BusyBox userland and its modules
 
 The real root lives on the eMMC (region 1, raw `0x29000000`), not in the
