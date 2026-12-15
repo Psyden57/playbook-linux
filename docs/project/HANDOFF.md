@@ -7,13 +7,14 @@ the session-99 close. See `docs/sessions/NUMBERING.md`.
 
 > **SESSION 99, one line each:** the Skia transition freeze is the
 > SGX540 DDK's **whole-texture-size** cost on `glTexSubImage2D` to an
-> already-drawn texture and on the next draw (512² ~125 ms, 2048²
-> ~1.2 s) — the two offenders are Skia's glyph atlas (default 2048²)
-> and its hard-coded 2048² `SmallPathAtlas`; `CHEIP_SKIA_GLYPH_KB=256`
-> cut glyph uploads from ~850 ms to ~50 ms on unit; the SmallPathAtlas
-> patch is built into `cheip-shell-exp8` but **not yet verified**; the
-> shell's rendering notifier was also found to disable Slint partial
-> rendering (`SLINT_SKIA_FORCE_PARTIAL` re-enables it).
+> already-drawn texture plus the first draw afterwards (update + draw:
+> 512² ~125 ms, 2048² ~1.2 s) — the two offenders are Skia's glyph
+> atlas (default 2048²) and its hard-coded 2048² `SmallPathAtlas`;
+> `CHEIP_SKIA_GLYPH_KB=256` cut glyph uploads from ~850 ms to ~50 ms on
+> unit; the SmallPathAtlas patch is built into `cheip-shell-exp8` but
+> **not yet verified**; the shell's rendering notifier was also found
+> to disable Slint partial rendering (`SLINT_SKIA_FORCE_PARTIAL`
+> re-enables it).
 
 > **THE ONE JOB NEXT: deploy `cheip-shell-exp8` with the small atlases
 > and verify the shade/app-open transition with the operator.** Success
@@ -39,9 +40,9 @@ fastboot/pmbootstrap-flash (CRC chainloader + pre-OS 0xF7 flasher,
 
 | item | value |
 |---|---|
-| region 0 | crc **`0x8A551A42`** (r5 kernel `7.3.3 #6-winchester SMP`; unchanged, no flash this session) |
-| region 1 | **`fe1037c2…`** (unchanged, no flash this session) |
-| hd3 | `cheip5` rootfs + session-98 apk installs (unchanged); way back `local/work/nura/images/blackberry-playbook-root-gpu-20261125.img` (`5d3eac8f…`) |
+| region 0 | crc **`0x8A551A42`** (r5 kernel `7.3.3 #6-winchester SMP`; carried from session-98/STATE — no flash this session) |
+| region 1 | **`fe1037c2…`** (carried from session-98/STATE — no flash this session) |
+| hd3 | `cheip5` rootfs + session-98 apk installs (carried from session-98/STATE — unchanged); way back `local/work/nura/images/blackberry-playbook-root-gpu-20261125.img` (`5d3eac8f…`) |
 | `BOOTCTR_FCTRY` | **`0x25`** (`pbrpmb: topup: 0x25 >= threshold 0x1e, no write`, session-99 boot; `/init` tops up below `0x1e`) |
 | OS/session | **Linux**, clean Cheip stack; shell **FemtoVG `fe2e9dca…`** live on `linuxkms-femtovg` (GPU); `shell.env` restored from session-99 backups. Skia experiment binary not deployed |
 | GPU | closed pvrports stack (`GL_RENDERER: PowerVR SGX 540`, 0 PVR_K errors); `sgx-ddk-um` service started |
@@ -51,6 +52,8 @@ fastboot/pmbootstrap-flash (CRC chainloader + pre-OS 0xF7 flasher,
 | battery | Full, 100 %, `POWER_SUPPLY_VOLTAGE_NOW=4151000` (4.151 V) |
 | device files | `/usr/bin/cheip-shell` = FemtoVG `fe2e9dca…` (backup `/root/cheip-shell.femtovg-s99.bak`); `/var/lib/cheip/shell.env` = FemtoVG (backup `/root/shell.env.femtovg-s99.bak`); `/root/cheip-helper.pre042.bak`; `/root/gpu-backup-s98/`; `/etc/hosts` OTA pin; AW NM profile; cheip-device r3; SSH keys; `/tmp/cheip-shell-exp*` and `/tmp/uploadtime*` test binaries |
 
+(Values marked "carried" were taken from session-98/STATE, not re-measured this session; no flash or media write occurred.)
+
 **No restore is needed.** Unit is on Linux with FemtoVG live.
 Session-99 host experiment binaries are under `local/work/build99/`
 (gitignored).
@@ -59,10 +62,13 @@ Session-99 host experiment binaries are under `local/work/build99/`
 
 * **The flush cost is inside the SGX540 DDK, not Skia CPU.** Steady idle
   frames flush 2–8 ms; transition frames 1.2–3.9 s with
-  `glTexSubImage2D` ~850–960 ms per call (1–2/frame) and one 6-index
-  `glDrawElements` ~305–320 ms; first boot also compiles 14 shaders
-  (~150 ms). `glFinish` 0.0 ms in sync mode; thread CPU ≈ render time.
-* **The DDK rule (unit microbenchmarks `uploadtime7-12.c`):** fresh
+  `glTexSubImage2D` ~850–960 ms per call (1–2/frame) and slow
+  `glDrawElements` calls (the first draw after an upload; e.g. 6- and
+  150-index draws at ~305–320 ms each; first boot 39 calls/618 ms).
+  First boot also compiles 14 shaders (~150 ms). `glFinish` 0.0 ms in
+  sync mode; thread CPU ≈ render time.
+* **The DDK rule (unit microbenchmarks `uploadtime*.c`; size scaling in
+  `uploadtime7-12.c`):** fresh
   uploads are fast even at 2048² (27–41 ms); **updating a texture that
   has already been drawn from** costs proportional to the whole texture
   (512² 64 ms, 1024² 317 ms, 2048² 917 ms); **the first draw after the
@@ -95,7 +101,8 @@ Session-99 host experiment binaries are under `local/work/build99/`
   budget (`CHEIP_SKIA_GLYPH_KB`), `SLINT_SKIA_FORCE_PARTIAL`,
   `SLINT_SKIA_SUBPIXEL_OFF`, banded renderer (`SLINT_SKIA_TILE_BANDS`,
   `SLINT_SKIA_TILE_MIN_PCT`), `SLINT_SKIA_FLUSH=flush|submit|sync`,
-  row-repack wrapper (`CHEIP_GL_ROWREPACK`, harmless, never triggers).
+  row-repack wrapper (`CHEIP_GL_ROWREPACK`, never triggered in the
+  session-99 traces; observed `rl=0 al=1`).
 * **Skia patch host-side (cargo-registry build patch, saved
   `local/work/build99/skia-smallpath-env.patch`):**
   `CHEIP_SKIA_SMALL_PATH_KB` overrides the SmallPathAtlas bytes;
@@ -146,9 +153,9 @@ Ask the operator to pull quick settings fully down and open an app.
 **What each result means:**
 
 * TEXLOG shows `storage ... ifmt=0x8229` for the SmallPathAtlas at
-  1024×512 (or 512²) and uploads `sub ...` ≤~160 ms; frames have no
-  ≥0.5 s `skia-frame` stall and the panel stays live → success. Try
-  `CHEIP_SKIA_SMALL_PATH_KB=256`, then `CHEIP_SKIA_NO_SMALL_PATHS=1`,
+  1024×512 (or 512²) and uploads `sub ...` expected ≤~160 ms; frames
+  have no ≥0.5 s `skia-frame` stall and the panel stays live → success.
+  Try `CHEIP_SKIA_SMALL_PATH_KB=256`, then `CHEIP_SKIA_NO_SMALL_PATHS=1`,
   to pick the best; then test `SLINT_SKIA_FORCE_PARTIAL=1` (with and
   without `SLINT_SKIA_TILE_BANDS=8`), and make the Skia patch part of the
   reproducible build before calling Skia the standing renderer (operator
@@ -241,17 +248,23 @@ autoconnect, upstream gaps, QNX capture session.
   `opengl_surface.rs`, `itemrenderer.rs`, `lib.rs`.
 * Build: `local/work/build96/build-shell-skia.sh` (needs
   `local/work/bin/ninja` on PATH for Skia; sysroot in
-  `/tmp/cheipbuild` = symlink to `local/work/build99`); Sysroot and
-  target cache live in `local/work/cheip-os/shell/target/`.
-* Skia patch: `local/work/build99/skia-smallpath-env.patch`,
-  `SmallPathAtlasMgr.cpp.cheip`, `PathRendererChain.cpp.cheip`;
-  rebuilt objects in
+  `/tmp/cheipbuild`, currently a symlink to `local/work/build99` —
+  recreate that symlink if `/tmp` was wiped); sysroot and target cache
+  live in `local/work/cheip-os/shell/target/`.
+* Skia patch: `local/work/build99/skia-smallpath-env.patch` is a
+  `diff -u` against the `.orig-cheip` backups in the cargo-registry
+  source (`~/.cargo/registry/src/index.crates.io-*/skia-bindings-0.157.0/skia/`);
+  ready-to-copy patched files `SmallPathAtlasMgr.cpp.cheip`,
+  `PathRendererChain.cpp.cheip`. Rebuild via
+  `PATH=local/work/build99/skiabin:local/work/bin:$PATH ninja -C <out/skia> skia`
+  (`skiabin/{clang,clang++}` are the cross wrappers; they resolve through
+  `/tmp/cheipbuild/wrap`). Rebuilt objects are in
   `local/work/cheip-os/shell/target/armv7-unknown-linux-musleabihf/release/build/skia-bindings-2895b00de66f498c/out/skia/obj/src/gpu/ganesh/`
   (`ops/gpu.SmallPathAtlasMgr.o`, `gpu.PathRendererChain.o`); rlib
   `target/.../release/deps/libskia_bindings-46d849f8d4f80db0.rlib`
   (backup `.bak-s99`) carries the patched objects in `exp8`.
-* Experiments/microbenchmarks: `local/work/build99/uploadtime{1..12}.c`
-  (+ compiled binaries), `cheip-shell-exp8` (md5
+* Experiments/microbenchmarks: `local/work/build99/uploadtime.c` and
+  `uploadtime2..12.c` (+ compiled binaries), `cheip-shell-exp8` (md5
   `abf2b508…`), logs `build-exp*.log`, earlier binaries
   `cheip-shell-{base,probe,exp,exp2,exp4,exp5,exp6,exp7}`.
 * Unit backups: `/root/cheip-shell.femtovg-s99.bak`,
@@ -284,8 +297,9 @@ devices/blackberry-playbook/device.json (hardware matrix).
 WHERE IT STANDS. Clean stack (r5 0x8A551A42, cheip5 hd3), Linux, FemtoVG
 live. BOOTCTR 0x25; battery full; wlan0 connected; SSH 172.16.42.1.
 Session 99 root-caused the Skia transition freeze to the SGX540 DDK's
-whole-texture cost on glTexSubImage2D to already-drawn textures and the
-next draw: 512² ~125 ms, 1024² ~450 ms, 2048² ~1.2 s. Skia's glyph atlas
+whole-texture cost on glTexSubImage2D to already-drawn textures plus the
+first draw afterwards (update + draw: 512² ~125 ms, 1024² ~450 ms, 2048²
+~1.2 s). Skia's glyph atlas
 and its hard-coded 2048² SmallPathAtlas were the two 2048² R8 textures.
 CHEIP_SKIA_GLYPH_KB=256 cut glyph uploads 850 ms -> 50 ms; the
 SmallPathAtlas patch (CHEIP_SKIA_SMALL_PATH_KB, CHEIP_SKIA_NO_SMALL_PATHS)
