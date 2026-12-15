@@ -5930,6 +5930,44 @@ report 121 §3/§11/§12.
            1024×600) — validate with a fill control before trusting
            per-draw numbers. (Session 98.)
 
+506. **The shell's rendering notifier disables Slint partial rendering.**
+           `src/ctl_wl.rs` always calls `set_rendering_notifier` for app
+           frame pacing; `SkiaRenderer::partial_rendering_state()` returns
+           `None` when `has_rendering_notifier` is set, so
+           `use_partial_rendering()=true` is inert in the shell,
+           `dirty_pct` is the 100 % fallback, and
+           `SLINT_SKIA_PARTIAL_RENDERING=log` prints no `repainting` lines.
+           `SLINT_SKIA_FORCE_PARTIAL=1` keeps partial rendering on with the
+           notifier (session-99 switch; not yet verified on the unit).
+           (Session 99.)
+
+507. **SGX540 `glTexSubImage2D` / first-draw cost scales with the WHOLE
+           texture size once the texture has been used.** Microbenchmarks on
+           the unit (`local/work/build99/uploadtime7-12.c`): a fresh upload
+           is fast even at 2048² (27–41 ms); updating an already-drawn
+           texture costs 512² 64 ms, 1024² 317 ms, 2048² 917 ms; the first
+           draw after that upload costs 60/133/309 ms even at a 32×32
+           viewport; fresh FBO first draws are cheap (1024² 6.6 ms). It is
+           independent of offset, `GL_UNPACK_ROW_LENGTH` (observed `rl=0
+           al=1`), drawn area and resource-cache size. On the unit Skia's
+           transition freezes were exactly this: one 2048² GL_R8 atlas
+           update (~850–960 ms) plus one ~305 ms draw. Shrink the textures
+           (Skia glyph budget / SmallPathAtlas) rather than deferring
+           `ctx.flush()`. (Session 99.)
+
+508. **Skia's `SmallPathAtlas` is a hard-coded 2048×2048 A8 atlas,
+           separate from the glyph atlas budget.** `SmallPathAtlasMgr.cpp`
+           sets `kMaxAtlasTextureBytes = 2048*2048` regardless of
+           `GrContextOptions::glyph_cache_texture_maximum_bytes`; animated
+           small paths (rounded tiles/icons) update it every frame.
+           `CHEIP_SKIA_GLYPH_KB=256` makes the glyph page 512² and cut glyph
+           uploads from ~850–960 ms to 47–55 ms on the unit;
+           `CHEIP_SKIA_SMALL_PATH_KB` / `CHEIP_SKIA_NO_SMALL_PATHS` (host
+           patch `local/work/build99/skia-smallpath-env.patch`) are built
+           into `cheip-shell-exp8` but not yet verified on the unit. Note
+           Skia's objects are bundled in `libskia_bindings-*.rlib`, not
+           only `libskia.a`. (Session 99.)
+
 ## 3. Corrections to older reports
 These corrections are preserved deliberately.
 

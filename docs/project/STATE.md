@@ -1,6 +1,6 @@
 # Current state
 
-## Current state — 2026-12-12 (session 98 close: GPU stack installed, Skia profiled, FemtoVG live; see session-98 update below the table)
+## Current state — 2026-12-14 (session 99 close: Skia freeze root-caused to SGX540 whole-texture DDK cost; FemtoVG live; see session-99 update below the table)
 
 **The clean stack works. Wi-Fi associates.** r5 on region 0 + the cheip5
 rootfs on hd3: NetworkManager needs **1–5 minutes and several activation
@@ -31,24 +31,41 @@ directed scans are reliable.
 
 | item | value |
 |---|---|
-| OS | **Linux `7.3.3 #6-winchester SMP`** (pmbootstrap r5), clean `ui=cheip` stack; Cheip shell patched 0.6.34 (`fe2e9dca…`) on **FemtoVG GPU** (`linuxkms-femtovg`) — laggy, dev target (session 98: Skia tried, flush freezes; no-flush = black panel) |
+| OS | **Linux `7.3.3 #6-winchester SMP`** (pmbootstrap r5), clean `ui=cheip` stack; Cheip shell patched 0.6.34 (`fe2e9dca…`) on **FemtoVG GPU** (`linuxkms-femtovg`) — laggy, dev target (session 99: Skia freeze root-caused, fix patch host-side; no-flush = black panel) |
 | region 0 | crc **`0x8A551A42`** (LoadEnd `0x80B16654`, trailer magic `0xD7C82D1F`, read at raw `0x8100000`); image `local/work/build96/imgpmb5/kernel.img` |
 | region 1 | sha256 **`fe1037c2d3c144fed2980311dc51f018fd05f995c43b7ec1bb13d677aeacb573`** (64 MiB @ raw `0x29000000`, measured; unchanged) |
 | hd3 | `cheip5` rootfs, sha256 **`ce71f4fe4b917d4c…`** at loader block `0x4915`; ext4 magic `53ef` at raw `0x49000438`; way back `local/work/nura/images/blackberry-playbook-root-gpu-20261125.img` (`5d3eac8f…`) |
-| `BOOTCTR_FCTRY` | **`0x26`** (`pbrpmb: topup: 0x26 >= threshold 0x1e, no write`, wrap-up boot) |
+| `BOOTCTR_FCTRY` | **`0x25`** (`pbrpmb: topup: 0x25 >= threshold 0x1e, no write`, session-99 boot) |
 | `wlan0` | **connected** to `TeleCentro-AW` (`58:90:43:66:e8:77`, ch11/2462, -34 dBm), `192.168.0.232/24`; AP visibility intermittent |
 | net | **SSH `172.16.42.1`** — a dropbear that `cheip-remote` launches (no runlevel service); the host adds `172.16.42.2/24` to `enp8s0f3u1i2`; ACM shell on ttyGS1; no QNX door (Linux) |
 | panel | connected, `bl_power` 0; never-blank timeout |
-| battery | Full, 100 %, ~4.13 V |
-| device files | `/usr/bin/cheip-shell` = FemtoVG `fe2e9dca…`; `/usr/libexec/cheip/cheip-helper` = 0.6.42-rebased (backup `/root/cheip-helper.pre042.bak`); shell.env = FemtoVG (backups `/root/shell.env.femtovg-s98.bak`, `/root/shell.env.software-s98.bak`); `/root/gpu-backup-s98/` gallium libs; `/etc/hosts` OTA pin; `AW` NM profile (operator PSK); cheip-device r3; SSH keys in `/root/.ssh/authorized_keys` |
+| battery | Full, 100 %, ~4.15 V (4.150 V at session-99 close) |
+| device files | `/usr/bin/cheip-shell` = FemtoVG `fe2e9dca…` (restored; backup `/root/cheip-shell.femtovg-s99.bak`); `/usr/libexec/cheip/cheip-helper` = 0.6.42-rebased (backup `/root/cheip-helper.pre042.bak`); shell.env = FemtoVG (restored; backups `/root/shell.env.femtovg-s99.bak`, `/root/shell.env.femtovg-s98.bak`, `/root/shell.env.software-s98.bak`); `/root/gpu-backup-s98/` gallium libs; `/etc/hosts` OTA pin; `AW` NM profile (operator PSK); cheip-device r3; SSH keys in `/root/.ssh/authorized_keys`; test binaries in `/tmp/cheip-shell-exp*`, `/tmp/uploadtime*` |
 
 **No restore is needed.** To return to the catacomb hand stack, flash
 `local/work/nura/images/blackberry-playbook-root-gpu-20261125.img` at
 `0x4915` and a matching region-0 kernel (e.g. `local/work/build96/img99`);
 or simply leave the clean stack (recommended).
 
-**Next step:** paced Skia flushing (HANDOFF §3); then `CONFIG_USER_NS=y`
-kernel, 0.6.42 apk, QNX capture session. Wi-Fi/`7a-wifi` secondary.
+**Next step:** deploy/verify the SmallPathAtlas shrink + glyph-atlas budget
+(HANDOFF §3); then `CONFIG_USER_NS=y` kernel, 0.6.42 apk, QNX capture
+session. Wi-Fi/`7a-wifi` secondary.
+
+> **Session 99 update (2026-12-14):** the Skia transition freeze was
+> root-caused on the unit: the SGX540 DDK charges a **whole-texture-size**
+> cost on every `glTexSubImage2D` to an already-drawn texture and on the
+> next draw afterwards (512² ~125 ms, 2048² ~1.2 s). Skia's glyph atlas
+> (default 2048²) and its **SmallPathAtlas** (hard-coded 2048²) are the
+> two culprits. `CHEIP_SKIA_GLYPH_KB=256` (512² glyph page) cut glyph
+> uploads from ~850 ms to ~50 ms measured on unit; the SmallPathAtlas
+> patch (`CHEIP_SKIA_SMALL_PATH_KB` / `CHEIP_SKIA_NO_SMALL_PATHS`) is
+> built into `cheip-shell-exp8` (host `local/work/build99/`, md5
+> `abf2b508…`) and still to be deployed/verified on the unit. Also found:
+> the shell's rendering notifier makes Slint partial rendering `None`
+> (session-98 `use_partial_rendering` was inert); env
+> `SLINT_SKIA_FORCE_PARTIAL` keeps it on. Cheip branch
+> `playbook-0.6.42` commit `b246eca`. FemtoVG restored live; no flash.
+> `BOOTCTR_FCTRY 0x25`; battery 100 %, 4.150 V.
 
 > **Session 98 update (2026-12-12):** the clean stack's GPU was bare
 > drivers (gallium mesa, llvmpipe) — the closed pvrports userspace

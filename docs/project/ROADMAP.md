@@ -388,6 +388,19 @@ command, the three states, the A/B),
   freezes; skipping flush = black panel. Paced/deferred flushing is
   the remaining fix (DECISIONS §152 addendum). Browser also needs
   `CONFIG_USER_NS=y` (bwrap fails without it).
+  **Session-99 update:** the freeze is the SGX540 DDK's whole-texture
+  cost on `glTexSubImage2D` to already-drawn textures and the next draw
+  (512² ~125 ms, 2048² ~1.2 s; traps 507–508). The two 2048² GL_R8
+  textures are Skia's glyph atlas (default 8 MiB budget) and the
+  hard-coded `SmallPathAtlas` (2048²). `CHEIP_SKIA_GLYPH_KB=256` (512²
+  glyph page) cut glyph uploads from ~850 ms to ~50 ms on unit; the
+  SmallPathAtlas patch (`CHEIP_SKIA_SMALL_PATH_KB`,
+  `CHEIP_SKIA_NO_SMALL_PATHS`) is built into `cheip-shell-exp8` but not
+  yet verified. Also `partial_rendering_state()` was always `None` under
+  the shell's rendering notifier (trap 506); `SLINT_SKIA_FORCE_PARTIAL`
+  re-enables it. **Closes when** the patched Skia shell passes the
+  operator shade/app-open test with no ≥0.5 s freeze and a live panel;
+  then Skia can replace FemtoVG (operator decision).
 
 * **(7a-port-boot) CLOSED (session 96)** — the production series
   0001-0010 boots without `0900` (0010 backend extraction + 0009 rewrite,

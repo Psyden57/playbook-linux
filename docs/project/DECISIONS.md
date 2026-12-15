@@ -5326,3 +5326,43 @@ broken: `CONFIG_USER_NS` unset → bwrap fails → exits at start; kernel
 config fix owed.
 
 **Evidence.** `docs/sessions/session-98.md`, traps 503–505.
+
+## 153. The Skia transition freeze is the SGX540 DDK's whole-texture update/first-use cost (glyph + SmallPath atlases); partial rendering was disabled by the shell's rendering notifier (session 99)
+
+**Measured on the unit (session 99, traps 506–508).** The flush cost is
+inside the SGX540 DDK, not Skia CPU: steady idle frames flush in 2–8 ms,
+while transition frames flush 1.2–3.9 s with `glTexSubImage2D` at
+~850–960 ms per call and a single 6-index `glDrawElements` at ~305 ms.
+Profiling with texture metadata identified the slow uploads as patches
+into **2048×2048 GL_R8 (0x8229)** textures (glyph atlas and
+`SmallPathAtlas`, `fmt=GL_RED`, `rl=0`, `al=1`). Host microbenchmarks on
+the unit (`local/work/build99/uploadtime7-12.c`) established the rule:
+a fresh upload is fast even at 2048² (27–41 ms), but updating an
+already-drawn texture costs proportionally to the **whole texture**
+(512² 64 ms, 1024² 317 ms, 2048² 917 ms) and the first draw afterwards
+costs 60/133/309 ms (independent of drawn area; a 32×32 viewport still
+pays the full 2048² cost). `glFinish` is 0.0 ms in sync mode; thread CPU
+≈ render time. Offset, `GL_UNPACK_ROW_LENGTH` and resource-cache size
+(96 MiB) have no effect. Skia's own source carries an Android-only
+PowerVR54x R8 workaround; on this build it is compiled out.
+
+**Decision / consequence.** The fix is to **shrink Skia's update
+textures**, not to defer `ctx.flush()`. `CHEIP_SKIA_GLYPH_KB=256`
+(512² A8 page instead of the default 2048²) cut glyph uploads from
+~850–960 ms to 47–55 ms on the unit (measured). Skia's `SmallPathAtlas`
+is hard-coded to 2048×2048 in `SmallPathAtlasMgr.cpp`, independent of
+the glyph budget; a host patch exposes `CHEIP_SKIA_SMALL_PATH_KB` and
+`CHEIP_SKIA_NO_SMALL_PATHS` (`local/work/build99/skia-smallpath-env.patch`;
+Skia objects live in `libskia_bindings-*.rlib`) and is built into
+`cheip-shell-exp8` (md5 `abf2b508…`, not yet deployed/verified).
+Separately, the shell's rendering notifier (`ctl_wl.rs`) makes Slint
+`partial_rendering_state()` return `None`, so session 98's
+`use_partial_rendering()=true` was inert and `dirty_pct` was always the
+100 % fallback; `SLINT_SKIA_FORCE_PARTIAL=1` re-enables partial
+rendering with the notifier (unverified on the unit). **Standing:
+FemtoVG remains live; do not redeploy no-flush builds; Skia replaces
+FemtoVG only after the atlas fix passes the operator transition test.**
+
+**Evidence.** `docs/sessions/session-99.md`, traps 506–508,
+`local/work/cheip-os` branch `playbook-0.6.42` commit `b246eca`,
+`local/work/build99/{uploadtime*.c,skia-smallpath-env.patch}`.
