@@ -824,8 +824,9 @@ boot ends after the first `random: pbrpmb: uninitialized urandom read`
 reprogrammed to 58.6 s at 0.444 s; the r8 log ends after the second read at
 1.732452 s).  On r7, `pbrpmb blockscan` (adds `/dev/pbunseal` SMC) succeeds
 pinned to CPU 0 and freezes the whole unit pinned to CPU 1, while MMC-only
-`counter`/`read` succeed on both; QNX `rpmb-omap4`/`trustzone-omap4` pin to
-CPU 0 (`ThreadCtl RUNMASK {1}`).  Fix: `initramfs/rpmb.c` `pin_cpu0()` pins
+`counter`/`read` succeed on both; QNX pins its monitor users to CPU 0
+(`trustzone-omap4`: `ThreadCtl(RUNMASK, {1})`; `rpmb-omap4` carries the same
+runmask code).  Fix: `initramfs/rpmb.c` `pin_cpu0()` pins
 `pbrpmb` to CPU 0; r10 (`#11-winchester`, crc `0x25A28CD3`) boots, tops up
 (`0x1d -> 0x32 PASS`) and validates 6/6 plain reboots.  Full detail:
 `docs/sessions/session-101.md`, trap 518, DECISIONS §156,

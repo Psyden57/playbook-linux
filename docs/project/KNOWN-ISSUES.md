@@ -6089,9 +6089,10 @@ report 121 §3/§11/§12.
            (MMC RPMB only, no SMC) succeed on both CPUs.  The boot-time
            `/init` → `/pbrpmb` top-up lost the scheduling race when it ran on
            CPU 1; the hung r9/r8 ring logs stop between the two `random:
-           pbrpmb: uninitialized urandom read` lines.  QNX
-           `rpmb-omap4`/`trustzone-omap4` pin themselves to CPU 0
-           (`ThreadCtl RUNMASK {1}`).  Fix: `initramfs/rpmb.c` `pin_cpu0()`
+           pbrpmb: uninitialized urandom read` lines.  QNX pins its monitor
+           users to CPU 0 (`trustzone-omap4`: `ThreadCtl(RUNMASK, {1})`;
+           `rpmb-omap4` carries the same runmask code).  Fix:
+           `initramfs/rpmb.c` `pin_cpu0()`
            calls `sched_setaffinity(0,{0})` at `main()` entry; r10 validated
            (6/6 plain boots, top-up read + `0x1d -> 0x32 PASS`).  Any future
            SMC user must also run on CPU 0.  (Session 101; DECISIONS §156;

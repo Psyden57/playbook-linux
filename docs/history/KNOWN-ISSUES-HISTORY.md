@@ -316,7 +316,8 @@ hung r9 boot ends at `random: pbrpmb: uninitialized urandom read` (1.759796 s;
 from CPU 1 that SMC hangs the whole non-secure world, and WDT2 resets the unit
 ~59 s later.  On r7, `pbrpmb blockscan` succeeds pinned to CPU 0 and freezes
 the unit pinned to CPU 1, while MMC-only `counter`/`read` succeed on both.
-QNX `rpmb-omap4`/`trustzone-omap4` pin themselves to CPU 0.  Fix: `pbrpmb` pins
+QNX pins its monitor users to CPU 0 (`trustzone-omap4`: `ThreadCtl(RUNMASK,
+{1})`; `rpmb-omap4` carries the same runmask code).  Fix: `pbrpmb` pins
 itself to CPU 0 (`initramfs/rpmb.c` `pin_cpu0()`); r10 (`#11-winchester`, crc
 `0x25A28CD3`) boots, tops up (`0x1d -> 0x32 PASS`) and validates 6/6 plain
 reboots.  Trap 518 carries the standing rule.  Details:

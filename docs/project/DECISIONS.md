@@ -5465,9 +5465,10 @@ pinned to CPU 0 and froze the unit pinned to CPU 1, while `counter`/`read`
 hang inside `/init`'s `/pbrpmb` top-up: the hung r9 ring log stops after the
 first `random: pbrpmb: uninitialized urandom read` at 1.759796 s (r8: after the
 second at 1.732452 s), and `/init` had already run (1.439 s) and reprogrammed
-WDT2 (0.444 s).  QNX `rpmb-omap4` and `trustzone-omap4` pin to CPU 0
-(`ThreadCtl RUNMASK {1}`; the former's binary carries `"RPMB resmgr: can't set
-runmask, err %d"`), which is why the reference does not hit it.  Disabling the
+WDT2 (0.444 s).  QNX pins its monitor users to CPU 0 (`trustzone-omap4`
+decodes to `ThreadCtl(RUNMASK, {1})`; `rpmb-omap4`'s binary carries `"RPMB
+resmgr: can't set runmask, err %d"`), which is why the reference does not hit
+it.  Disabling the
 top-up made 6/6 plain reboots succeed; enabling it with the CPU-0 pin also
 succeeded 6/6, and r10 exercised the sealed write path (`0x1d -> 0x32`, RPMB
 counter 13112, `PASS`).

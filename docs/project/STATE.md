@@ -11,8 +11,9 @@ WDT2 resets it after its 58.6 s window).  The hung r9 ring log ends inside
 read` (1.759796 s; `/init` ran at 1.439 s and WDT2 was already reprogrammed at
 0.444 s).  On r7, `pbrpmb blockscan` (MMC read + SMC unseal) succeeds pinned to
 CPU 0 and freezes the unit pinned to CPU 1; `counter`/`read` (MMC only) succeed
-on both.  QNX `rpmb-omap4`/`trustzone-omap4` pin to CPU 0 (`ThreadCtl RUNMASK
-{1}`), which is why the reference never hits this.  Fix: `initramfs/rpmb.c`
+on both.  QNX pins its monitor users to CPU 0 (`trustzone-omap4` decodes to
+`ThreadCtl(RUNMASK, {1})`; `rpmb-omap4` carries the same runmask code), which
+is why the reference never hits this.  Fix: `initramfs/rpmb.c`
 now calls `sched_setaffinity(0, {0})` at the start of `main()` before any
 monitor call.  R10 (`#11-winchester`, crc `0x25A28CD3`) is built with
 pmbootstrap, flashed and validated: modules load (0 `disagrees about version`),

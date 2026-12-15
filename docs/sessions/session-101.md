@@ -76,10 +76,11 @@ and verified.
   r7 (`#8-winchester`) booted cleanly on one flash, hung at the Tux logos on a
   second flash, and booted again after the self-reset.  r8 reached the rootfs
   gadget (`1d6b:0104`) on one flash then reset, and later hung at pbrpmb.  The
-  exact config delta r7→r9 from r7's live `/proc/config.gz` is only the eight
+  Kconfig *option* delta r7→r9 from r7's live `/proc/config.gz` is the eight
   session-100 options (`PSI`, `CGROUP_PIDS`, `CPUSETS`, `VETH`,
   `ANDROID_BINDER_IPC`, `ANDROID_BINDERFS`, `FUSE_FS`,
-  `NETFILTER_XT_TARGET_CHECKSUM`); `USER_NS=y` is already in r7.
+  `NETFILTER_XT_TARGET_CHECKSUM`); `USER_NS=y` is already in r7; the rest of
+  the two configs' diff is compiler/version and build-path metadata.
   (`local/work/build96/session101/config_r7.txt`.)
 * **CPU-1 monitor SMC hang reproduced on demand (r7).** With the old
   initramfs `pbrpmb` pushed to `/tmp`, `taskset -c 0 /tmp/pbrpmb blockscan 0x3a
@@ -89,10 +90,11 @@ and verified.
   no `/dev/pbunseal`) succeeded on **both** CPU 0 and CPU 1.  So the trigger is
   the secure-monitor SMC call (`pb_smc`, via `/dev/pbseal`/`/dev/pbunseal`)
   from CPU 1, not the MMC RPMB read and not the gadget bind.  (Same capture.)
-* **QNX has the same CPU-0 pin.** `local/proprietary/dumped4869ifs/proc/boot/rpmb-omap4`
-  contains `"RPMB resmgr: can't set runmask, err %d"`; `trustzone-omap4`
-  decodes to `ThreadCtl(_NTO_TCTL_RUNMASK = 6, {1})` pinning to CPU 0
-  (report 107 §2).
+* **QNX pins its monitor users to CPU 0.** `trustzone-omap4` decodes to
+  `ThreadCtl(_NTO_TCTL_RUNMASK = 6, {1})` pinning to CPU 0 (report 107 §2);
+  `local/proprietary/dumped4869ifs/proc/boot/rpmb-omap4` carries the same
+  runmask code (`"RPMB resmgr: can't set runmask, err %d"`) though its mask
+  argument was not decoded.
 * **Disabling the topup confirms it is the boot-stall path.** A local
   r9-equivalent build (pristine 7.3.3 + patches 0001–0010 + r9 config;
   `arm-linux-gcc` Buildroot 14.3) with `topup_try()` replaced by a kmsg marker
@@ -137,7 +139,8 @@ and verified.
 
 * **The post-flash stall is the same CPU-1 SMC hang in `/pbrpmb`.** The hung
   boot log stops inside `pbrpmb`'s `read_value`; the topup path is the only
-  boot-time SMC user; disabling topup gives 6/6 boots; pinning pbrpmb gives 6/6
+  SMC user in the initramfs userspace; disabling topup gives 6/6 boots;
+  pinning pbrpmb gives 6/6
   boots with topup working.  Strength: high (measured at each link).
 * **Why it looked intermittent on r7/r8 and repeatable on r9:** the scheduler
   decides whether PID 1's forked `pbrpmb` lands on CPU 0 or CPU 1; boot timing
@@ -151,9 +154,10 @@ and verified.
   until a boot lands on CPU 0 or `/init` tops up.  Strength: high (the ring log
   shows the 0.444 s reprogram; the observed reset period is ~60 s).
 * **The monitor is CPU-0-only (or at least not safe from CPU 1).** QNX's
-  `rpmb-omap4` and `trustzone-omap4` both pin to CPU 0; our direct measurement
-  is CPU 0 works / CPU 1 hangs.  Strength: high empirically; the secure-world
-  mechanism (monitor per-core state/stack) is not otherwise probed.
+  `trustzone-omap4` pins to CPU 0 (`ThreadCtl RUNMASK {1}`) and `rpmb-omap4`
+  carries the same runmask code; our direct measurement is CPU 0 works /
+  CPU 1 hangs.  Strength: high empirically; the secure-world mechanism
+  (monitor per-core state/stack) is not otherwise probed.
 * **The quiet image's occasional hang (operator observation) is not the CPU-1
   path** — it runs with `maxcpus=1` and `/sys/devices/system/cpu/online = 0`
   (`nproc` 1), so CPU 1 cannot execute user code.  It may be a different

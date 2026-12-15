@@ -77,9 +77,10 @@ Fallbacks above; FemtoVG backups as listed; quiet readback
   ~59 s later); `counter`/`read` (MMC RPMB only, no SMC) succeed on both CPUs.
   The stall is not flash-specific (plain `reboot -f` reproduced it) and not
   r8/r9-config-specific (r7 hung on a flash boot too; r7's live config differs
-  from r9 only by the eight session-100 options).  QNX `rpmb-omap4` carries
-  `RPMB resmgr: can't set runmask, err %d` and `trustzone-omap4` is decoded as
-  `ThreadCtl(RUNMASK, {1})` (pin CPU 0; report 107 §2).
+  from r9 by the eight session-100 options, apart from compiler/path
+  metadata).  QNX pins its monitor users to CPU 0: `trustzone-omap4` decodes
+  as `ThreadCtl(RUNMASK, {1})` (report 107 §2) and `rpmb-omap4` carries the
+  same runmask code.
 * **Decompression/WDT2 was not the cause.** The loader's 7.8125 s window is
   not reached because the kernel already disabled WDT2 at gic init and
   reprogrammed it to the 58.6 s window at 0.444 s; the later freeze stops the
