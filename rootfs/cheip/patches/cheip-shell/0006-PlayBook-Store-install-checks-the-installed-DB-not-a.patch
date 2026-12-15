@@ -1,0 +1,45 @@
+From a4853b670cfc86a81cc4f4aeb1d6dbbb5a92f6ea Mon Sep 17 00:00:00 2001
+From: Psyden57 <42501054+Psyden57@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 11:17:08 -0300
+Subject: [PATCH 6/7] PlayBook: Store install checks the installed DB, not
+ apk's exit code
+
+apk-tools 3 exits 2 on this unit with two persistent commit-hook/script
+errors even after the package installed, so the helper's && chain reported
+every Store install as failed. Check apk info -e after apk add (both app
+add and linux add) instead.
+---
+ system/cheip-helper | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/system/cheip-helper b/system/cheip-helper
+index 5564749..733deac 100755
+--- a/system/cheip-helper
++++ b/system/cheip-helper
+@@ -617,7 +617,10 @@ case "${1:-}" in
+ 			add)
+ 				for try in 1 2 3; do
+ 					apk update --repositories-file /run/cheip-app-repos >/dev/null 2>&1 || true
+-					nice -n 10 apk add --repositories-file /run/cheip-app-repos "$3" > /run/cheip-app.log 2>&1 && exit 0
++					nice -n 10 apk add --repositories-file /run/cheip-app-repos "$3" > /run/cheip-app.log 2>&1 || true
++					# apk can exit nonzero on benign script/trigger errors even
++					# after installing the package: the installed DB decides.
++					apk info -e "$3" >/dev/null && exit 0
+ 					sleep 5
+ 				done
+ 				exit 1
+@@ -644,7 +647,10 @@ case "${1:-}" in
+ 					dialect) X="libspelling" ;;
+ 				esac
+ 				for try in 1 2 3; do
+-					nice -n 10 apk add --progress-fd 3 "$3" $X 3>$P.progress >> $P.log 2>&1 && apk info -e "$3" >/dev/null && exit 0
++					nice -n 10 apk add --progress-fd 3 "$3" $X 3>$P.progress >> $P.log 2>&1 || true
++					# apk exits 2 here on two persistent trigger errors even when
++					# the package installed (session 100): check the DB instead.
++					apk info -e "$3" >/dev/null && exit 0
+ 					apk update >> $P.log 2>&1
+ 					sleep 5
+ 				done
+-- 
+2.56.1
+

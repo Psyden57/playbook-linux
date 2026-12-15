@@ -1,0 +1,32 @@
+From dbb9ab9ef4e1faf4fdfa4bcc4aa0254326830a79 Mon Sep 17 00:00:00 2001
+From: Psyden57 <42501054+Psyden57@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 23:24:03 -0300
+Subject: [PATCH 2/7] PlayBook: enable partial rendering for OpenGL/SGX Skia
+ surface
+
+---
+ .../vendor/i-slint-renderer-skia-1.19.1/opengl_surface.rs | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/shell/vendor/i-slint-renderer-skia-1.19.1/opengl_surface.rs b/shell/vendor/i-slint-renderer-skia-1.19.1/opengl_surface.rs
+index 75e78f6..a5271d4 100644
+--- a/shell/vendor/i-slint-renderer-skia-1.19.1/opengl_surface.rs
++++ b/shell/vendor/i-slint-renderer-skia-1.19.1/opengl_surface.rs
+@@ -241,6 +241,14 @@ impl super::Surface for OpenGLSurface {
+             self.gr_context.borrow_mut().free_gpu_resources();
+         }
+     }
++
++    // PlayBook/SGX (session 98): partial rendering was off for OpenGL
++    // surfaces, forcing a full-scene Ganesh redraw every frame
++    // (300-600 ms CPU/frame measured). Enable it; buffer_age==0 still
++    // falls back to full dirty in the caller.
++    fn use_partial_rendering(&self) -> bool {
++        true
++    }
+ }
+ 
+ impl OpenGLSurface {
+-- 
+2.56.1
+

@@ -65,8 +65,8 @@ QCFM_COMMAND_RE = re.compile(r"(?:^|[\s`'\"])qcfm(?:[\s`'\"]|$)")
 
 REPORT_REF_RE = re.compile(r"\breports?\s+`?(\d{1,3})`?")
 
-RANGE_SESSION_RE = re.compile(r"session-0?1\s*(?:…|\.\.\.)\s*session-(\d{1,2})")
-RANGE_ABSOLUTE_RE = re.compile(r"absolute\s+(\d{1,2})\s*(?:…|\.\.\.)\s*(\d{1,2})")
+RANGE_SESSION_RE = re.compile(r"session-0?1\s*(?:…|\.\.\.)\s*session-(\d{1,4})")
+RANGE_ABSOLUTE_RE = re.compile(r"absolute\s+(\d{1,4})\s*(?:…|\.\.\.)\s*(\d{1,4})")
 COUNT_SPANS_RE = re.compile(
     r"(?:the\s+)?project\b[^.\n]{0,40}\b(?:spans|has\s+run|ran)\b[^.\n]{0,30}?"
     r"\b([a-z-]+|\d+)\s+sessions",
@@ -94,7 +94,7 @@ def as_number(token: str) -> int | None:
 
 def newest_note() -> int:
     numbers = []
-    for path in (DOCS / "sessions").glob("session-[0-9][0-9].md"):
+    for path in (DOCS / "sessions").glob("session-*.md"):
         suffix = path.stem.split("-", 1)[1]
         if suffix.isdigit():
             numbers.append(int(suffix))
@@ -310,7 +310,7 @@ def main() -> int:
 
     newest = newest_note()
     if newest == 0:
-        print("docs_audit: no docs/sessions/session-NN.md notes found", file=sys.stderr)
+        print("docs_audit: no docs/sessions/session-<N>.md notes found", file=sys.stderr)
         return 1
 
     files = canonical_docs()

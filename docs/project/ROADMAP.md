@@ -233,6 +233,10 @@ command, the three states, the A/B),
 `kumo-srcsync-guard-run-2026-12-07.txt` (the patched runs),
 `kumo-null-srcsync-2026-12-06.txt` (the symptom),
 `kumo-kick-values-2026-12-06.txt`, `kumo-kick-field-2026-12-06.txt`.
+  **Session-100 update:** Cheip's own browser (`cheip-web`) opens and works
+  on the clean stack once `CONFIG_USER_NS=y` and the initramfs switch_root
+  (`MS_MOVE`, trap 513) are in; it is very slow (WebKit). The Kumo/WPE line
+  above stays parked. **Closes when** a page is usable at acceptable speed.
 * **(7a-a2) a heavy-redraw / frame-latency measurement** — now meaningful twice
   over: the TILER pressure is gone and the renderer is real hardware.  The
   `epitaph` draw counters (`render=`/`swap=`) are already in the tinydm log and
@@ -401,6 +405,29 @@ command, the three states, the A/B),
   re-enables it. **Closes when** the patched Skia shell passes the
   operator shade/app-open test with no ≥0.5 s freeze and a live panel;
   then Skia can replace FemtoVG (operator decision).
+  **Session-100 update:** Skia OpenGL is **live** with the PowerVR54x
+  ALPHA8 workaround (`cheip-shell-exp9`, md5 `d041e4cc…`;
+  `skia-0001-powerpvr54x-alpha8.patch`); operator confirmed the
+  quick-settings shade and Settings app smooth (0 frames ≥0.5 s, max
+  non-boot flush 118 ms; overlay ~32 fps main / 20–28 fps Settings).
+  SmallPathRenderer disabled; forced partial and tile bands rejected
+  (trap 510). Remaining: 60 fps (vblank serialisation + pacer +
+  render ~18.4 ms over 16.6 ms; needs a shell change). DECISIONS §154.
+
+* **(7a-boot-stall) post-flash boot stall — OPEN, top priority (session 100).**
+  After the r8 and r9 region-0 flashes the unit sat at the two Tux logos
+  with a frozen cursor, USB absent, then reset itself and booted (three
+  times; trap 515). Cause unknown. **Closes when** the stall is caught
+  with an early capture (ACM/serial/pstore) and explained/removed, or
+  shown to be a harmless bootloader state with a documented recovery.
+
+* **(7a-waydroid) Android apps through Waydroid — OPEN (session 100).**
+  Kernel options enabled (binder IPC+fs, PSI, veth, pids/cpuset cgroups,
+  FUSE, checksum), matching modules installed, Waydroid initialised with
+  Lineage 20 images (helper `response[-1]` bug fixed), session and
+  container RUNNING (`IP UNKNOWN`). No Android app install/launch
+  verified end-to-end yet. **Closes when** a Store Android app installs
+  and opens reliably (network and IME included).
 
 * **(7a-port-boot) CLOSED (session 96)** — the production series
   0001-0010 boots without `0900` (0010 backend extraction + 0009 rewrite,

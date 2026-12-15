@@ -205,9 +205,9 @@ autoconnect ~100 s NM backoff; FW watchdog on failed auths), WM8994
 audio speakers+headphones at 48 kHz, ISL9519+TWL6030 charging and
 BQ27541 gauge, MPU3050 gyroscope (live IIO), CM3217 ambient light,
 TMP103 temperature, cpufreq. GPU hardware works (closed SGX540 DDK via
-pvrports, `GL_RENDERER: PowerVR SGX 540` cold-verified) but the Cheip
-desktop on FemtoVG is laggy/choppy with lockscreen glyph damage, so
-`gpu-ui` stays in *missing* until a batching renderer is smooth.
+pvrports, `GL_RENDERER: PowerVR SGX 540` cold-verified); the Cheip desktop
+runs on Skia OpenGL (GPU) and is smooth since session 100's ALPHA8 atlas
+fix (`gpu-ui` now listed in *works*; ~32 fps main, 20–28 fps Settings).
 
 **Works in the kernel, NOT detected right by Cheip yet:** charging/battery
 (the UI freezes at its shell-start reading — `smooth_battery`'s 2 %/min

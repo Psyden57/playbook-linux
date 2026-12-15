@@ -5938,8 +5938,10 @@ report 121 §3/§11/§12.
            `dirty_pct` is the 100 % fallback, and
            `SLINT_SKIA_PARTIAL_RENDERING=log` prints no `repainting` lines.
            `SLINT_SKIA_FORCE_PARTIAL=1` keeps partial rendering on with the
-           notifier (session-99 switch; not yet verified on the unit).
-           (Session 99.)
+           notifier (session-99 switch; session 100 verified: it helps
+           Settings steady redraw but regressed the quick-settings shade with
+           ~90 glBindFramebuffer / 22 glTexStorage2D per frame and 70–90 ms
+           frames; keep it off). (Session 99/100.)
 
 507. **SGX540 `glTexSubImage2D` / first-draw cost scales with the WHOLE
            texture size once the texture has been used.** Microbenchmarks on
@@ -5966,7 +5968,117 @@ report 121 §3/§11/§12.
            patch `local/work/build99/skia-smallpath-env.patch`) are built
            into `cheip-shell-exp8` but not yet verified on the unit. Note
            Skia's objects are bundled in `libskia_bindings-*.rlib`, not
-           only `libskia.a`. (Session 99.)
+           only `libskia.a`. Session 100 verified exp8 and superseded the
+           shrink route with trap 509's ALPHA8 workaround. (Session 99/100.)
+
+509. **SGX540 `glTexSubImage2D` to an already-drawn A8 texture is ~100×
+           faster in ALPHA8 than in GL_R8/GL_RED; the A8 glyph atlas cannot
+           shrink below 512².** Unit microbenchmarks `uploadtime13/14.c`
+           (512×512, 28×15 patch + first draw): R8 (`ifmt=0x8229`,
+           `fmt=0x1903`) update **50 ms**, draw **15 ms**; ALPHA8
+           (`ifmt=0x803c`, `fmt=0x1906`) update **0.2–0.5 ms**, draw
+           **0.1 ms**; `glTexStorage2DEXT(GL_ALPHA8)` succeeds. Skia's
+           `GrGLCaps.cpp` already has `fDisallowR8ForPowerVRSGX54x`
+           under `#ifdef SK_BUILD_FOR_ANDROID` for renderer
+           `kPowerVR54x` (`PowerVR SGX 540` matches); removing the
+           `#ifdef` makes A8 masks fall back to ALPHA8 — the session-100
+           fix (`rootfs/cheip/patches/skia-0001-powerpvr54x-alpha8.patch`,
+           `cheip-shell-exp9` md5 `d041e4cc…`). Also:
+           `GrDrawOpAtlasConfig` floors ARGB at 256² and A8 = 2× ARGB, so
+           `CHEIP_SKIA_GLYPH_KB=128` still allocates 512×512 (the read
+           budget is not the page size). (Session 100.)
+
+510. **Skia's ~30 fps ceiling and the non-viable redraw switches.**
+           With Skia OpenGL live, the operator's FPS overlay reads ~32 fps
+           main / 20–28 fps Settings. `renderer/skia.rs:183` calls
+           `wait_for_page_flip()` before presenting; render ~18.4 ms is
+           just over the 16.6 ms vblank, so a frame lands two vblanks
+           later; the backend `FramePacer::defer` also adds a half-refresh
+           (8.3 ms) wait after `frame_drawn`. Settings scroll flush is
+           30–40 ms from ~50–90 `glDrawArrays` (~0.3–0.5 ms each). Forced
+           partial regressed the shade; `SLINT_SKIA_TILE_BANDS=8` gave
+           per-band 66–144 ms flushes, banding and a present per band
+           (operator: unusable). Keep partial and tile bands off. Reaching
+           60 fps needs a shell change (pacer + render under ~16.6 ms).
+           (Session 100.)
+
+511. **`apk add` on this unit exits 2 ("2 errors") even when the package
+           installs; the Store helper must check the installed DB.** `apk
+           add gnome-console` installs the package and prints
+           `2 errors; 1125.0 MiB in 559 packages`, rc=2, also with
+           `--no-scripts --no-commit-hooks`. `cheip-helper`'s `&&` chain
+           therefore showed "Install failed" for a successful install
+           (Console icon appeared). Fixed in `system/cheip-helper`:
+           `apk add ... || true` (set -eu) then `apk info -e "$3"` decides,
+           for both `app add` and `linux add`. Operator confirmed the
+           Store Linux tab installs cleanly. (Session 100.)
+
+512. **The OTA `/etc/hosts` pin blocked the Store's Android catalog.**
+           `cheipstudio-cmyk.github.io` hosts both the Cheip OTA and the
+           Store catalog (`/cheip-os/store/catalog.json`); pinning the host
+           to 127.0.0.1 made the Android tab show "Connect to Wi-Fi and
+           open the Store again" while the apk-mirror Linux tab worked.
+           Narrowed the block: remove the hosts pin (backup
+           `/root/hosts.pre100.bak`), remove the `cheip-os/ota` line from
+           `/etc/apk/repositories` (backup
+           `/root/apk-repositories.pre100.bak`; `apk policy cheip-shell`
+           then lists only installed), and set `/etc/cheip/update.json`
+           manifest to `http://127.0.0.1:9/manifest.json`. Operator
+           confirmed the Android tab works. (Session 100.)
+
+513. **`CONFIG_USER_NS=y` is not enough for bwrap if PID 1 is
+           `chroot`ed: `current_chrooted()` refuses user namespaces.**
+           `create_user_ns()` in `kernel/user_namespace.c:106` returns
+           `-EPERM` when `current_chrooted()` is true
+           (`fs/namespace.c:6556` compares `fs_root.mnt` with the mount
+           namespace root). The initramfs `chroot`ed into hd3 without
+           making it the namespace root. Fix: switch_root pattern in
+           `initramfs/init.c` — `mount(".", "/", NULL, MS_MOVE, NULL);`
+           `chroot("."); chdir("/");` (the old initramfs stays covered).
+           With it, `unshare -Ur id`, plain and nested `bwrap` all pass as
+           playbook; browser opens (slow). (Session 100.)
+
+514. **Waydroid needs more kernel options than binder; a config change
+           also invalidates every module's `module_layout` CRC.** Required
+           and enabled in `kernel/winchester-7.3.3.config` (session 100):
+           `ANDROID_BINDER_IPC=y`, `ANDROID_BINDERFS=y`, `PSI=y`,
+           `CGROUP_PIDS=y`, `CPUSETS=y`, `VETH=y`, `FUSE_FS=y`, and
+           `NETFILTER_XT_TARGET_CHECKSUM` (resolved `=m`). `waydroid
+           init` failed `Failed to load binder driver` until binder; the
+           init script requires `/sys/fs/fuse/connections`; net needs
+           veth + bridge (module loads). Changing kernel config changed
+           `module_layout`, so hd3's old modules fail `disagrees about
+           version of symbol module_layout` — install the matching
+           `/lib/modules/7.3.3` from the kernel apk every time. Helper
+           also used `response[-1]` on the newest-first Waydroid OTA
+           JSON → downloaded Lineage 17.1 (2021); fixed to max(datetime),
+           images refreshed to Lineage 20; session/container RUNNING.
+           (Session 100.)
+
+515. **Post-flash boot stall — OPEN, top priority.** After r8 and r9
+           region-0 flashes the unit sat at the two Tux logos with a
+           frozen cursor, USB absent (one check saw 0fca:0001 bootrom,
+           another no device), then reset itself and booted; three
+           occurrences this session (operator). The reset loop crossed
+           `BOOTCTR_FCTRY` below `0x1e`: `/init` topped up to `0x32` (one
+           sealed write) and the next boot read `0x31`. Cause unknown;
+           not yet captured (no serial at the hang). Settle with a
+           controlled flash + early console/pstore, r7 vs r8/r9 A/B, and
+           a plain reboot test. (Session 100.)
+
+516. **Console (linux.gnome-console) exits at start intermittently.**
+           `wayland: linux.gnome-console closed at start`, empty app log;
+           manual launches under the shell env intermittently SIGSEGV
+           (exit 139 after ~2–3 s, ~1 in 2 runs); operator later opened it
+           once. Not yet root-caused. (Session 100.)
+
+517. **Settings > System "Graphics: not reported by the driver" is the
+           shell's clock probe, not a missing GPU capability.**
+           `system::clock_info()` only reads a GPU clock from
+           `/sys/class/devfreq/*{gpu,kgsl,adreno}*` or Qualcomm
+           `/sys/class/kgsl/kgsl-3d0`; the PlayBook has neither and
+           `pvrsrvkm` exposes no clock sysfs. The GPU works (Skia OpenGL on
+           SGX540, 0 PVR_K errors). (Session 100.)
 
 ## 3. Corrections to older reports
 These corrections are preserved deliberately.

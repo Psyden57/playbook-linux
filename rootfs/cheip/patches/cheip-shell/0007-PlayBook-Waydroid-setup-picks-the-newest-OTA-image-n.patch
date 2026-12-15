@@ -1,0 +1,28 @@
+From 78bc199c7c88b37aaf85655e2acddc3b58fb0caf Mon Sep 17 00:00:00 2001
+From: Psyden57 <42501054+Psyden57@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 13:52:40 -0300
+Subject: [PATCH 7/7] PlayBook: Waydroid setup picks the newest OTA image, not
+ the oldest
+
+The OTA channel JSON is newest-first; response[-1] downloaded Lineage 17.1
+(2021) instead of the current Lineage 20 image. Pick max(datetime).
+---
+ system/cheip-helper | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/system/cheip-helper b/system/cheip-helper
+index 733deac..a6bfbf4 100755
+--- a/system/cheip-helper
++++ b/system/cheip-helper
+@@ -391,7 +391,7 @@ case "${1:-}" in
+ 							vendor) J=https://ota.waydro.id/vendor/waydroid_arm/MAINLINE.json ;;
+ 						esac
+ 						[ -s $I/$kind.img ] && [ -e $C/$kind.done ] && continue
+-						set -- $(wget -qO- "$J" | python3 -c 'import json,sys; r=json.load(sys.stdin)["response"][-1]; print(r["url"], r["id"])' 2>/dev/null)
++						set -- $(wget -qO- "$J" | python3 -c 'import json,sys; r=max(json.load(sys.stdin)["response"], key=lambda r: r["datetime"]); print(r["url"], r["id"])' 2>/dev/null)
+ 						U=$1; H=$2; F=$C/$kind.zip
+ 						[ -n "$U" ] || { echo "no OTA info for $kind" >> $P.log; rc=1; break; }
+ 						T=$(wget --spider -S "$U" 2>&1 | sed -n 's/.*Content-Length: *\([0-9]*\).*/\1/p' | tail -n 1)
+-- 
+2.56.1
+

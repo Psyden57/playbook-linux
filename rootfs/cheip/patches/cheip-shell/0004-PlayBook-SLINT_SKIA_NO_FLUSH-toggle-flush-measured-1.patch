@@ -1,0 +1,30 @@
+From dfe90e543b2117250d0face85ef5357e64f98157 Mon Sep 17 00:00:00 2001
+From: Psyden57 <42501054+Psyden57@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 00:10:36 -0300
+Subject: [PATCH 4/7] PlayBook: SLINT_SKIA_NO_FLUSH toggle (flush measured
+ 126-900ms)
+
+---
+ shell/vendor/i-slint-renderer-skia-1.19.1/lib.rs | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/shell/vendor/i-slint-renderer-skia-1.19.1/lib.rs b/shell/vendor/i-slint-renderer-skia-1.19.1/lib.rs
+index d40f404..66c0a90 100644
+--- a/shell/vendor/i-slint-renderer-skia-1.19.1/lib.rs
++++ b/shell/vendor/i-slint-renderer-skia-1.19.1/lib.rs
+@@ -1006,7 +1006,11 @@ impl SkiaRenderer {
+             }
+         }
+ 
+-        if let Some(ctx) = gr_context.as_mut() {
++        // PlayBook/SGX (session 98): ctx.flush() measured 126-900 ms/frame
++        // (worst 2867 ms) -- the transition freezes. Ganesh submits on swap
++        // anyway; SLINT_SKIA_NO_FLUSH=1 skips this explicit flush.
++        let skip_flush = std::env::var_os("SLINT_SKIA_NO_FLUSH").is_some();
++        if let Some(ctx) = gr_context.as_mut().filter(|_| !skip_flush) {
+             let flush_t0 = std::time::Instant::now();
+             // Cheip OS: a failed flush drops this frame, it does not end the
+             // shell. GPU caches are freed so the next frame has room, and the
+-- 
+2.56.1
+

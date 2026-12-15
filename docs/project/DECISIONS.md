@@ -5366,3 +5366,77 @@ FemtoVG only after the atlas fix passes the operator transition test.**
 **Evidence.** `docs/sessions/session-99.md`, traps 506–508,
 `local/work/cheip-os` branch `playbook-0.6.42` commit `b246eca`,
 `local/work/build99/{uploadtime*.c,skia-smallpath-env.patch}`.
+
+## 154. Skia OpenGL with the PowerVR54x ALPHA8 workaround is the live renderer; partial and tile-band rendering are off (session 100)
+
+**Decision.** The standing renderer is **Skia OpenGL** (`linuxkms-skia-opengl`,
+GPU) with Skia's PowerVR54x workaround enabled on every platform
+(`fDisallowR8ForPowerVRSGX54x`, patched into `GrGLCaps.cpp`; A8 masks fall back
+to ALPHA8), `CHEIP_SKIA_NO_SMALL_PATHS=1`, and partial rendering / tile bands
+**off**. FemtoVG remains only as the backed-up fallback, not the live renderer.
+The ~30 fps pacing ceiling is left open (operator stopped here).
+
+**Why.** On the SGX540, updating an already-drawn GL_R8/GL_RED texture costs
+whole-texture time (512² 50 ms + draw 15 ms) while ALPHA8 is ~0.2–0.5 ms +
+0.1 ms (`uploadtime13/14.c`). Skia carried the workaround but compiled it only
+under `SK_BUILD_FOR_ANDROID`. With the fix (`cheip-shell-exp9`, md5
+`d041e4cc…`), glyph/SmallPath atlas uploads are ~0–0.3 ms; the operator
+confirmed the quick-settings shade and Settings app smooth, telemetry 0 frames
+≥0.5 s (max non-boot 118 ms, render 20.2 / worst 41.4 / interval 34.5 ms).
+SmallPathRenderer re-enabled was slower (render 42.6 / interval 54.7 ms);
+forced partial regressed the shade (~90 glBindFramebuffer, 70–90 ms frames);
+`SLINT_SKIA_TILE_BANDS=8` produced per-band 66–144 ms flushes and severe
+banding (operator: unusable). The remaining ~32 fps main / 20–28 fps Settings
+is vblank-serialisation (`skia.rs:183` waits for the previous page flip) plus
+the pacer's half-refresh wait, with render ~18.4 ms just over 16.6 ms.
+
+**Constraint.** Do not redeploy `SLINT_SKIA_NO_FLUSH` (black panel); keep
+partial and tile bands off; do not re-enable the small-path renderer
+(measured slower). The flatness is ~20–32 fps until a shell pacer/render
+change; the operator accepted the smoothness at that rate.
+
+**Evidence.** `docs/sessions/session-100.md`; traps 509–510;
+`local/work/build99/{uploadtime13.c,uploadtime14.c,skia-powerpvr-alpha8.patch}`;
+tracked `rootfs/cheip/patches/skia-0001-powerpvr54x-alpha8.patch`,
+`skia-0002-atlas-env.patch`, `cheip-shell/0001..0007-*.patch`;
+`local/work/cheip-os` branch `playbook-0.6.42` commit `b246eca` + session-100
+commits; `devices/blackberry-playbook/files/shell.env`.
+
+## 155. Kernel config for browser and Waydroid; switch_root init; narrow OTA block; Store helper fixes (session 100)
+
+**Decision.** The clean stack's kernel config (`kernel/winchester-7.3.3.config`
+and its pmaports mirror) now includes `CONFIG_USER_NS=y`, `PSI=y`,
+`CGROUP_PIDS=y`, `CPUSETS=y`, `VETH=y`, `ANDROID_BINDER_IPC=y`,
+`ANDROID_BINDERFS=y`, `FUSE_FS=y`, and `NETFILTER_XT_TARGET_CHECKSUM`
+(`=m`). `initramfs/init.c` makes the hd3 root the mount-namespace root
+(`MS_MOVE` + `chroot(".")`) instead of a plain `chroot`. The Cheip OTA host pin
+is narrowed to an OTA-only block (hosts pin removed, `cheip-os/ota` removed from
+`/etc/apk/repositories`, `/etc/cheip/update.json` manifest pointed at dead
+localhost) so the Store catalog on the same host works. The helper decides
+Store installs on the installed DB (`apk info -e`), and picks the newest
+Waydroid OTA image (`max(datetime)`); kernel config changes require
+reinstalling the matching `/lib/modules/7.3.3` (module_layout CRC changes).
+
+**Why.** `CONFIG_USER_NS=y` alone left `bwrap` `EPERM` because the chrooted PID
+1 makes `current_chrooted()` true (`kernel/user_namespace.c:106`); with the
+`MS_MOVE` switch_root, `unshare -Ur`, plain and nested bwrap pass and the
+browser opens (slow). Waydroid failed stepwise (`Failed to load binder driver`,
+then FUSE in waydroid-container `start_pre`, then veth/net/cgroups), and its
+init loaded Lineage 17.1 (helper `response[-1]` oldest) — fixed to newest
+(Lineage 20); Waydroid session/container now RUNNING. Store showed "Install
+failed" because `apk add` exits 2 on two persistent errors even after
+installing; the helper now checks `apk info -e` (operator confirmed Linux-tab
+installs succeed). The Android tab failed because the OTA pin blocked the
+Store catalog host; the narrowed block keeps OTA off while the catalog loads
+(operator confirmed).
+
+**Constraint.** Changing any kernel config changes `module_layout`; install the
+matching module tree from the kernel apk immediately (otherwise pvr/wlcore/etc
+fail to load). Keep the OTA blocked only by the three OTA-only mechanisms, not
+by a hosts pin. The post-flash boot stall (trap 515) is an **open** problem,
+top priority, not settled by this decision.
+
+**Evidence.** `docs/sessions/session-100.md`; traps 511–514;
+`kernel/winchester-7.3.3.config`, `initramfs/init.c`;
+`local/work/build96/imgpmb9/kernel.img` (crc `0x7D4912E9`);
+pmaports `linux-blackberry-playbook` r6–r9; unit state in `STATE.md`.

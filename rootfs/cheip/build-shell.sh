@@ -3,9 +3,10 @@
 # host.  Reproduces upstream scripts/cross-shell.sh, with two deliberate
 # differences:
 #
-#  * the feature set is `device`, not `device-skia`.  Skia needs a libstdc++
-#    build of its own; the `device` set already includes FemtoVG + software,
-#    which is what the PlayBook uses.
+#  * the feature set is `device-skia`: the PlayBook runs the Skia OpenGL
+#    renderer on the closed SGX540 DDK (with the Skia patches in patches/
+#    and the cheip-shell series, see README.md); `device` alone has only
+#    FemtoVG + software.
 #
 #  * the sysroot is built by this script into a scratch directory, unprivileged
 #    (apk --usermode), from Alpine edge.  Upstream's cross-sysroot.sh needs
@@ -95,7 +96,7 @@ export BINDGEN_EXTRA_CLANG_ARGS="--target=$TRIPLE --sysroot=$SYSROOT"
 # --- build -------------------------------------------------------------------
 cd "$CO/shell"
 cargo build --release --target "$TARGET" --no-default-features \
-	--features device --bin cheip-shell
+	--features device-skia --bin cheip-shell
 
 B="target/$TARGET/release/cheip-shell"
 mkdir -p "$(dirname "$OUT")"

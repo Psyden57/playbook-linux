@@ -677,8 +677,29 @@ static void rootfs_boot(void)
 		return;
 	}
 
-	if (chdir(NEW_ROOT) || chroot(NEW_ROOT) || chdir("/")) {
+	/* Make the new root the root of the mount namespace (the switch_root
+	 * pattern: MS_MOVE then chroot(".")), not a chroot inside the
+	 * initramfs: create_user_ns() refuses a caller for which
+	 * current_chrooted() is true, which would break bubblewrap/user
+	 * namespaces for the browser.  The old initramfs stays mounted
+	 * underneath the new root and is covered by it. */
+	if (chdir(NEW_ROOT)) {
+		kf("PLAYBOOK: rootfs: chdir failed: %s\n", strerror(errno));
+		return;
+	}
+	if (mount(".", "/", NULL, MS_MOVE, NULL) < 0) {
+		kf("PLAYBOOK: rootfs: MS_MOVE failed: %s (falling back to chroot)\n",
+		   strerror(errno));
+		if (chroot(NEW_ROOT)) {
+			kf("PLAYBOOK: rootfs: chroot failed: %s\n", strerror(errno));
+			return;
+		}
+	} else if (chroot(".") < 0) {
 		kf("PLAYBOOK: rootfs: chroot failed: %s\n", strerror(errno));
+		return;
+	}
+	if (chdir("/")) {
+		kf("PLAYBOOK: rootfs: chdir / failed: %s\n", strerror(errno));
 		return;
 	}
 	out("<0>PLAYBOOK: handing PID 1 to /sbin/init on the hd3 root (read-write)\n");

@@ -6,7 +6,7 @@
 # in pmaports main/cheip-device-blackberry-playbook/ (same contents).
 pkgname=cheip-device-blackberry-playbook
 pkgver=0.1
-pkgrel=3
+pkgrel=4
 pkgdesc="Cheip OS: BlackBerry PlayBook (OMAP4430) device fixes"
 url="https://github.com/cheipstudio-cmyk/cheip-os"
 arch="armv7"
@@ -28,7 +28,8 @@ package() {
 	# The session script keys its renderer off /dev/dri/renderD128, which
 	# exists here (omapdrm) but is not the Adreno/freedesktop GPU the
 	# linuxkms-*-mdp backends drive (they poke MSM MDSS registers via
-	# /dev/mem).  Force the software renderer: this device's proven config.
+	# /dev/mem).  Select Skia OpenGL on the closed SGX540 DDK (needs the
+	# patched cheip-shell; rootfs/cheip/patches/).
 	install -Dm644 "$srcdir"/shell.env "$pkgdir"/var/lib/cheip/shell.env
 	# Autologin shell on the Cheip gadget ACM port (ttyGS1) for bring-up.
 	install -Dm755 "$srcdir"/playbook-acm-getty.start \
@@ -48,7 +49,7 @@ package() {
 }
 
 sha512sums="
-043b7680ce0f819834d864db7881d33bb63d2e6ef081ebec91bc0bba679f8d078521010c1dc1f8e21d34e3f6173fe009272adaf4b9143188e50b1b8b6de8800b  shell.env
+4f88cce5058897d5ea3449b6fdbe2b0f45e09b0f6eee16f7af217436aace080a04246d771b14f25887ac8d4691efe774303315739527b5c0eef10fc43e2a6a97  shell.env
 66b24674618223da0b72a7535dd4ec026fdd5d41638a851b15e0ace4f2c8408d8bccd77198c2b8cae7a3c4c9b0efc9659dc120a76222ca92916a5c1a53a392eb  99-playbook-wifi.conf
 beeacd559b387e37afb2073aabe2cd0bbce8fafa37816af5e0bfad1847447d9603101d78fc90c2db733a45af337641a692304a8192d5076957bc9c63d2a81b84  playbook-acm-getty.start
 da7af4071880a667e7b003c5761e1f35a8aa7e3ee372dda77612d70a7f87b698cb4f3146ef9fc7681cc364d96797f8803ee8ba336a15552ebdeeb8445d387729  playbook-screen-timeout.start

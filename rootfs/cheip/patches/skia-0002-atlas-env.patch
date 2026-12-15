@@ -1,0 +1,69 @@
+From: PlayBook port <playbook-linux>
+Subject: [PATCH] skia: env knobs for the SmallPathAtlas size and atlas path renderers
+
+CHEIP_SKIA_SMALL_PATH_KB overrides SmallPathAtlasMgr's hard-coded
+2048x2048 kMaxAtlasTextureBytes; CHEIP_SKIA_NO_SMALL_PATHS and
+CHEIP_SKIA_NO_ATLAS_PATHS omit those path renderers from the chain.
+Session-99 instrumentation; used for the session-100 atlas verdict.
+---
+--- a/src/gpu/ganesh/ops/SmallPathAtlasMgr.cpp
++++ b/src/gpu/ganesh/ops/SmallPathAtlasMgr.cpp
+@@ -6,6 +6,7 @@
+  */
+ 
+ #include "src/gpu/ganesh/ops/SmallPathAtlasMgr.h"
++#include <cstdlib>
+ 
+ #include "include/core/SkSize.h"
+ #include "include/gpu/GpuTypes.h"
+@@ -61,6 +62,11 @@
+     }
+ 
+     static constexpr size_t kMaxAtlasTextureBytes = 2048 * 2048;
++    size_t maxAtlasBytes = kMaxAtlasTextureBytes;
++    if (const char* e = std::getenv("CHEIP_SKIA_SMALL_PATH_KB")) {
++        long kb = std::strtol(e, nullptr, 10);
++        if (kb > 0) maxAtlasBytes = static_cast<size_t>(kb) * 1024;
++    }
+     static constexpr size_t kPlotWidth = 512;
+     static constexpr size_t kPlotHeight = 256;
+ 
+@@ -68,7 +74,7 @@
+     const GrBackendFormat format = caps->getDefaultBackendFormat(atlasColorType,
+                                                                  GrRenderable::kNo);
+ 
+-    GrDrawOpAtlasConfig atlasConfig(caps->maxTextureSize(), kMaxAtlasTextureBytes);
++    GrDrawOpAtlasConfig atlasConfig(caps->maxTextureSize(), maxAtlasBytes);
+     SkISize size = atlasConfig.atlasDimensions(MaskFormat::kA8);
+     fAtlas = GrDrawOpAtlas::Make(proxyProvider, format,
+                                  GrColorTypeToSkColorType(atlasColorType),
+--- a/src/gpu/ganesh/PathRendererChain.cpp
++++ b/src/gpu/ganesh/PathRendererChain.cpp
+@@ -5,6 +5,7 @@
+  * found in the LICENSE file.
+  */
+ #include "src/gpu/ganesh/PathRendererChain.h"
++#include <cstdlib>
+ 
+ #include "include/gpu/ganesh/GrRecordingContext.h"
+ #include "src/gpu/ganesh/GrRecordingContextPriv.h"
+@@ -40,7 +41,8 @@
+     if (options.fGpuPathRenderers & GpuPathRenderers::kAALinearizing) {
+         fChain.push_back(sk_make_sp<AALinearizingConvexPathRenderer>());
+     }
+-    if (options.fGpuPathRenderers & GpuPathRenderers::kAtlas) {
++    const bool noAtlasPaths = std::getenv("CHEIP_SKIA_NO_ATLAS_PATHS") != nullptr;
++    if ((options.fGpuPathRenderers & GpuPathRenderers::kAtlas) && !noAtlasPaths) {
+         if (auto atlasPathRenderer = AtlasPathRenderer::Make(context)) {
+             fAtlasPathRenderer = atlasPathRenderer.get();
+             context->priv().addOnFlushCallbackObject(atlasPathRenderer.get());
+@@ -48,7 +50,8 @@
+         }
+     }
+ #if !defined(SK_ENABLE_OPTIMIZE_SIZE)
+-    if (options.fGpuPathRenderers & GpuPathRenderers::kSmall) {
++    const bool noSmallPaths = std::getenv("CHEIP_SKIA_NO_SMALL_PATHS") != nullptr;
++    if ((options.fGpuPathRenderers & GpuPathRenderers::kSmall) && !noSmallPaths) {
+         fChain.push_back(sk_make_sp<SmallPathRenderer>());
+     }
+     if (options.fGpuPathRenderers & GpuPathRenderers::kTriangulating) {

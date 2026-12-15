@@ -1,0 +1,78 @@
+From cdc316f2836a856fea5826b625122fdbd46ddd47 Mon Sep 17 00:00:00 2001
+From: Psyden57 <42501054+Psyden57@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 23:49:33 -0300
+Subject: [PATCH 3/7] PlayBook: skia render sub-timings (components draw vs
+ flush)
+
+---
+ .../i-slint-renderer-skia-1.19.1/lib.rs       | 37 ++++++++++++++++++-
+ 1 file changed, 36 insertions(+), 1 deletion(-)
+
+diff --git a/shell/vendor/i-slint-renderer-skia-1.19.1/lib.rs b/shell/vendor/i-slint-renderer-skia-1.19.1/lib.rs
+index 44f29b6..d40f404 100644
+--- a/shell/vendor/i-slint-renderer-skia-1.19.1/lib.rs
++++ b/shell/vendor/i-slint-renderer-skia-1.19.1/lib.rs
+@@ -955,6 +955,9 @@ impl SkiaRenderer {
+                 }
+             }
+ 
++            // PlayBook/SGX profiling (session 98): sub-timings for the
++            // transition freezes (render 300-600 ms CPU/frame measured).
++            let prof_t0 = std::time::Instant::now();
+             for (component, origin) in components {
+                 if let Some(component) = ItemTreeWeak::upgrade(component) {
+                     i_slint_core::item_rendering::render_component_items(
+@@ -965,6 +968,21 @@ impl SkiaRenderer {
+                     );
+                 }
+             }
++            {
++                #[derive(Clone, Copy, Default)]
++                struct Prof { n: u32, draw: f64, worst: f64 }
++                thread_local! { static PROF: std::cell::Cell<Prof> = std::cell::Cell::new(Prof::default()); }
++                let ms = prof_t0.elapsed().as_secs_f64() * 1000.0;
++                PROF.with(|p| {
++                    let mut v = p.get();
++                    v.n += 1; v.draw += ms; v.worst = v.worst.max(ms);
++                    if v.n >= 20 {
++                        eprintln!("skia-prof: components {:.1} ms avg, worst {:.1} ms", v.draw / v.n as f64, v.worst);
++                        v = Prof::default();
++                    }
++                    p.set(v);
++                });
++            }
+ 
+             post_render(item_renderer);
+ 
+@@ -989,10 +1007,27 @@ impl SkiaRenderer {
+         }
+ 
+         if let Some(ctx) = gr_context.as_mut() {
++            let flush_t0 = std::time::Instant::now();
+             // Cheip OS: a failed flush drops this frame, it does not end the
+             // shell. GPU caches are freed so the next frame has room, and the
+             // whole window is redrawn
+-            if let Err(err) = ctx.flush(None) {
++            let flush_res = ctx.flush(None);
++            {
++                #[derive(Clone, Copy, Default)]
++                struct FProf { n: u32, flush: f64, worst: f64 }
++                thread_local! { static FPROF: std::cell::Cell<FProf> = std::cell::Cell::new(FProf::default()); }
++                let ms = flush_t0.elapsed().as_secs_f64() * 1000.0;
++                FPROF.with(|p| {
++                    let mut v = p.get();
++                    v.n += 1; v.flush += ms; v.worst = v.worst.max(ms);
++                    if v.n >= 20 {
++                        eprintln!("skia-prof: flush {:.1} ms avg, worst {:.1} ms", v.flush / v.n as f64, v.worst);
++                        v = FProf::default();
++                    }
++                    p.set(v);
++                });
++            }
++            if let Err(err) = flush_res {
+                 eprintln!("Skia renderer: {err} (frame dropped, GPU caches freed)");
+                 ctx.free_gpu_resources();
+                 if let Some(p) = self.partial_rendering_state() {
+-- 
+2.56.1
+

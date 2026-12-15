@@ -1,0 +1,1165 @@
+From b246eca996ddcfd408bec0c8a73f155fe5bd34e4 Mon Sep 17 00:00:00 2001
+From: Psyden57 <42501054+Psyden57@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 23:56:30 -0300
+Subject: [PATCH 5/7] PlayBook: SGX540 Skia atlas instrumentation and fixes
+ (session 99)
+
+- GL-call profiler (CHEIP_GL_PROF) with per-call trace and texture metadata
+- glyph cache budget env (CHEIP_SKIA_GLYPH_KB): 256 KiB -> 512x512 A8 atlas
+- banded progressive full-frame renderer (SLINT_SKIA_TILE_BANDS, off by default)
+- SLINT_SKIA_FORCE_PARTIAL keeps Slint partial rendering on with the shell's
+  rendering notifier
+- SLINT_SKIA_SUBPIXEL_OFF toggle
+---
+ .../i-slint-renderer-skia-1.19.1/glprof.rs    | 641 ++++++++++++++++++
+ .../itemrenderer.rs                           |   9 +-
+ .../i-slint-renderer-skia-1.19.1/lib.rs       | 347 +++++++++-
+ .../opengl_surface.rs                         |  14 +-
+ 4 files changed, 980 insertions(+), 31 deletions(-)
+ create mode 100644 shell/vendor/i-slint-renderer-skia-1.19.1/glprof.rs
+
+diff --git a/shell/vendor/i-slint-renderer-skia-1.19.1/glprof.rs b/shell/vendor/i-slint-renderer-skia-1.19.1/glprof.rs
+new file mode 100644
+index 0000000..784b42d
+--- /dev/null
++++ b/shell/vendor/i-slint-renderer-skia-1.19.1/glprof.rs
+@@ -0,0 +1,641 @@
++// PlayBook/SGX (session 99): gated GL-call profiler.
++//
++// CHEIP_GL_PROF=1 wraps a set of entry points in the Interface that Skia
++// loads, so the CPU time inside ctx.flush() can be attributed to draw calls,
++// texture/buffer uploads, FBO switches, shader compiles or explicit syncs.
++// Disabled (zero wrapping) unless the env var is set.
++
++use std::ffi::{c_void, CStr};
++use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
++use std::sync::Mutex;
++
++const NAMES: &[&str] = &[
++    "glDrawArrays",
++    "glDrawElements",
++    "glDrawRangeElements",
++    "glDrawElementsInstanced",
++    "glTexImage2D",
++    "glTexSubImage2D",
++    "glBufferData",
++    "glBufferSubData",
++    "glMapBufferRange",
++    "glUnmapBuffer",
++    "glFlush",
++    "glFinish",
++    "glClear",
++    "glReadPixels",
++    "glCompileShader",
++    "glLinkProgram",
++    "glBindFramebuffer",
++    "glFramebufferTexture2D",
++    "glGenTextures",
++    "glDeleteTextures",
++    "glClientWaitSync",
++    "glGetError",
++    "glGetIntegerv",
++    "glBindBuffer",
++    "glUseProgram",
++    "glBindTexture",
++    "glCopyTexSubImage2D",
++    "glBlitFramebuffer",
++    "glGenerateMipmap",
++    "glFenceSync",
++    "glWaitSync",
++    "glActiveTexture",
++    "glTexStorage2D",
++];
++const N: usize = NAMES.len();
++
++static ORIG: [AtomicUsize; N] = [const { AtomicUsize::new(0) }; N];
++static CALLS: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
++static NS: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
++static PS_ORIG: AtomicUsize = AtomicUsize::new(0);
++static TRACK_ROW_LENGTH: AtomicI32 = AtomicI32::new(0);
++static TRACK_ALIGNMENT: AtomicI32 = AtomicI32::new(4);
++static TRACK_SKIP_ROWS: AtomicI32 = AtomicI32::new(0);
++static TRACK_SKIP_PIXELS: AtomicI32 = AtomicI32::new(0);
++static TEXLOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
++static TEXINFO: Mutex<Vec<(u32, i32, i32, u32)>> = Mutex::new(Vec::new());
++static BOUND_TEX_2D: AtomicU32 = AtomicU32::new(0);
++static TRACE: Mutex<Vec<String>> = Mutex::new(Vec::new());
++static LAST_PROG: AtomicU64 = AtomicU64::new(u64::MAX);
++
++fn trace_enabled() -> bool {
++    static E: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *E.get_or_init(|| std::env::var_os("CHEIP_GL_TRACE").is_some())
++}
++fn trace(s: String) {
++    if let Ok(mut l) = TRACE.lock() {
++        if l.len() < 80 {
++            l.push(s);
++        }
++    }
++}
++
++fn idx(name: &str) -> Option<usize> {
++    NAMES.iter().position(|n| *n == name)
++}
++
++fn record_tex(id: u32, w: i32, h: i32, ifmt: u32) {
++    if let Ok(mut v) = TEXINFO.lock() {
++        if let Some(e) = v.iter_mut().find(|e| e.0 == id) {
++            *e = (id, w, h, ifmt);
++        } else {
++            if v.len() >= 64 {
++                v.remove(0);
++            }
++            v.push((id, w, h, ifmt));
++        }
++    }
++}
++
++fn tex_info(id: u32) -> String {
++    if let Ok(v) = TEXINFO.lock() {
++        if let Some(&(_, w, h, ifmt)) = v.iter().find(|e| e.0 == id) {
++            return format!("tex={id} {w}x{h} ifmt={ifmt:#x}");
++        }
++    }
++    format!("tex={id} ?")
++}
++
++fn add(i: usize, t0: std::time::Instant) {
++    let dt = t0.elapsed().as_nanos() as u64;
++    NS[i].fetch_add(dt, Ordering::Relaxed);
++    CALLS[i].fetch_add(1, Ordering::Relaxed);
++}
++
++fn orig(i: usize) -> usize {
++    ORIG[i].load(Ordering::Relaxed)
++}
++
++type DrawArrays = unsafe extern "C" fn(u32, i32, i32);
++type DrawElements = unsafe extern "C" fn(u32, i32, u32, *const c_void);
++type DrawRangeElements = unsafe extern "C" fn(u32, u32, u32, i32, u32, *const c_void);
++type DrawElementsInstanced = unsafe extern "C" fn(u32, i32, u32, *const c_void, i32);
++type TexImage2D = unsafe extern "C" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void);
++type TexSubImage2D = unsafe extern "C" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void);
++type BufferData = unsafe extern "C" fn(u32, isize, *const c_void, u32);
++type BufferSubData = unsafe extern "C" fn(u32, isize, isize, *const c_void);
++type MapBufferRange = unsafe extern "C" fn(u32, isize, isize, u32) -> *mut c_void;
++type UnmapBuffer = unsafe extern "C" fn(u32) -> u8;
++type Simple = unsafe extern "C" fn();
++type Clear = unsafe extern "C" fn(u32);
++type ReadPixels = unsafe extern "C" fn(i32, i32, i32, i32, u32, u32, *mut c_void);
++type Shader = unsafe extern "C" fn(u32);
++type BindFramebuffer = unsafe extern "C" fn(u32, u32);
++type FramebufferTexture2D = unsafe extern "C" fn(u32, u32, u32, u32, i32);
++type GenTextures = unsafe extern "C" fn(i32, *mut u32);
++type DeleteTextures = unsafe extern "C" fn(i32, *const u32);
++type ClientWaitSync = unsafe extern "C" fn(*mut c_void, u32, u64) -> u32;
++type GetError = unsafe extern "C" fn() -> u32;
++type GetIntegerv = unsafe extern "C" fn(u32, *mut i32);
++type BindBuffer = unsafe extern "C" fn(u32, u32);
++type UseProgram = unsafe extern "C" fn(u32);
++type BindTexture = unsafe extern "C" fn(u32, u32);
++type CopyTexSubImage2D =
++    unsafe extern "C" fn(u32, i32, i32, i32, i32, i32, i32, i32);
++type BlitFramebuffer =
++    unsafe extern "C" fn(i32, i32, i32, i32, i32, i32, i32, i32, u32, u32);
++type GenerateMipmap = unsafe extern "C" fn(u32);
++type FenceSync = unsafe extern "C" fn(u32, u32) -> *mut c_void;
++type WaitSync = unsafe extern "C" fn(*mut c_void, u32, u64);
++type ActiveTexture = unsafe extern "C" fn(u32);
++type TexStorage2D = unsafe extern "C" fn(u32, i32, u32, i32, i32);
++type PixelStorei = unsafe extern "C" fn(u32, i32);
++
++fn pixel_bpp(format: u32, ty: u32) -> Option<usize> {
++    // Packed types carry the whole pixel in one 16-bit unit.
++    if matches!(ty, 0x8363 | 0x8033 | 0x8034) {
++        return Some(2);
++    }
++    let tsize = match ty {
++        0x1400 | 0x1401 => 1, // BYTE / UNSIGNED_BYTE
++        0x1402 | 0x1403 | 0x8D61 => 2, // SHORT / UNSIGNED_SHORT / HALF_FLOAT_OES
++        0x1404 | 0x1405 | 0x1406 => 4, // INT / UNSIGNED_INT / FLOAT
++        _ => return None,
++    };
++    let comps = match format {
++        0x1903 | 0x1906 | 0x1909 => 1, // RED / ALPHA / LUMINANCE
++        0x190A => 2,                   // LUMINANCE_ALPHA
++        0x1907 => 3,                   // RGB
++        0x1908 | 0x80E1 => 4,          // RGBA / BGRA
++        _ => return None,
++    };
++    Some(comps * tsize)
++}
++
++unsafe extern "C" fn w_draw_arrays(m: u32, f: i32, c: i32) {
++    let t0 = std::time::Instant::now();
++    let p: DrawArrays = unsafe { std::mem::transmute(orig(0)) };
++    unsafe { p(m, f, c) };
++    let ms = t0.elapsed().as_secs_f64() * 1000.0;
++    add(0, t0);
++    if trace_enabled() && ms >= 1.0 {
++        trace(format!("DA{} n={} {:.0}ms", m, c, ms));
++    }
++}
++unsafe extern "C" fn w_draw_elements(m: u32, c: i32, t: u32, i: *const c_void) {
++    let t0 = std::time::Instant::now();
++    let p: DrawElements = unsafe { std::mem::transmute(orig(1)) };
++    unsafe { p(m, c, t, i) };
++    let ms = t0.elapsed().as_secs_f64() * 1000.0;
++    add(1, t0);
++    if trace_enabled() && ms >= 1.0 {
++        trace(format!("DE{} n={} t={:#x} {:.0}ms", m, c, t, ms));
++    }
++}
++unsafe extern "C" fn w_draw_range_elements(m: u32, s: u32, e: u32, c: i32, t: u32, i: *const c_void) {
++    let t0 = std::time::Instant::now();
++    let p: DrawRangeElements = unsafe { std::mem::transmute(orig(2)) };
++    unsafe { p(m, s, e, c, t, i) };
++    add(2, t0);
++}
++unsafe extern "C" fn w_draw_elements_instanced(m: u32, c: i32, t: u32, i: *const c_void, n: i32) {
++    let t0 = std::time::Instant::now();
++    let p: DrawElementsInstanced = unsafe { std::mem::transmute(orig(3)) };
++    unsafe { p(m, c, t, i, n) };
++    add(3, t0);
++}
++unsafe extern "C" fn w_tex_image_2d(
++    t: u32, l: i32, ifmt: i32, w: i32, h: i32, b: i32, fmt: u32, ty: u32, px: *const c_void,
++) {
++    let t0 = std::time::Instant::now();
++    let p: TexImage2D = unsafe { std::mem::transmute(orig(4)) };
++    unsafe { p(t, l, ifmt, w, h, b, fmt, ty, px) };
++    let ms = t0.elapsed().as_secs_f64() * 1000.0;
++    add(4, t0);
++    if trace_enabled() {
++        trace(format!("img{w}x{h} ifmt={ifmt:#x} {:.0}ms", ms));
++    }
++    if w > 0 && h > 0 {
++        record_tex(BOUND_TEX_2D.load(Ordering::Relaxed), w, h, ifmt as u32);
++        if let Ok(mut l) = TEXLOG.lock() {
++            if l.len() < 6 {
++                l.push(format!(
++                    "img {} {w}x{h} ifmt={ifmt:#x} {ms:.0}ms",
++                    BOUND_TEX_2D.load(Ordering::Relaxed)
++                ));
++            }
++        }
++    }
++}
++unsafe extern "C" fn w_tex_sub_image_2d(
++    t: u32, l: i32, x: i32, y: i32, w: i32, h: i32, fmt: u32, ty: u32, px: *const c_void,
++) {
++    let t0 = std::time::Instant::now();
++    let p: TexSubImage2D = unsafe { std::mem::transmute(orig(5)) };
++    let mut did_repack = false;
++    let mut tmp: Vec<u8> = Vec::new();
++    // PlayBook/SGX540 (session 99): the DDK's glTexSubImage2D for a strided
++    // GL_RED upload (GL_UNPACK_ROW_LENGTH set, as Skia does for glyph-atlas
++    // subrects) burns ~850 ms. Repack rows tightly on the CPU and upload with
++    // ROW_LENGTH 0 instead.
++    if w > 0
++        && h > 0
++        && !px.is_null()
++        && TRACK_SKIP_PIXELS.load(Ordering::Relaxed) == 0
++        && TRACK_SKIP_ROWS.load(Ordering::Relaxed) == 0
++        && PS_ORIG.load(Ordering::Relaxed) != 0
++        && !matches!(std::env::var("CHEIP_GL_ROWREPACK").as_deref(), Ok("0"))
++    {
++        if let Some(bpp) = pixel_bpp(fmt, ty) {
++            let row_bytes = w as usize * bpp;
++            let rl = TRACK_ROW_LENGTH.load(Ordering::Relaxed);
++            let align = TRACK_ALIGNMENT.load(Ordering::Relaxed).max(1) as usize;
++            let stride = if rl > 0 {
++                rl as usize * bpp
++            } else {
++                (row_bytes + align - 1) / align * align
++            };
++            if stride > row_bytes {
++                tmp.resize(row_bytes * h as usize, 0);
++                let src = px as *const u8;
++                for row in 0..h as usize {
++                    std::ptr::copy_nonoverlapping(
++                        src.add(row * stride),
++                        tmp.as_mut_ptr().add(row * row_bytes),
++                        row_bytes,
++                    );
++                }
++                let ps: PixelStorei = unsafe { std::mem::transmute(PS_ORIG.load(Ordering::Relaxed)) };
++                let saved_align = TRACK_ALIGNMENT.load(Ordering::Relaxed);
++                unsafe {
++                    ps(0x0CF2, 0);
++                    ps(0x0CF5, 1);
++                    p(t, l, x, y, w, h, fmt, ty, tmp.as_ptr() as *const c_void);
++                    ps(0x0CF5, saved_align);
++                    ps(0x0CF2, rl);
++                }
++                did_repack = true;
++            }
++        }
++    }
++    if !did_repack {
++        unsafe { p(t, l, x, y, w, h, fmt, ty, px) };
++    }
++    let ms = t0.elapsed().as_secs_f64() * 1000.0;
++    add(5, t0);
++    if enabled() {
++        if let Ok(mut l) = TEXLOG.lock() {
++            if l.len() < 6 {
++                l.push(format!(
++                    "sub {} {w}x{h}+{x},{y} fmt={fmt:#x} ty={ty:#x} rl={} al={} {ms:.0}ms{}",
++                    tex_info(BOUND_TEX_2D.load(Ordering::Relaxed)),
++                    TRACK_ROW_LENGTH.load(Ordering::Relaxed),
++                    TRACK_ALIGNMENT.load(Ordering::Relaxed),
++                    if did_repack { " repack" } else { "" }
++                ));
++            }
++        }
++    }
++    if trace_enabled() {
++        trace(format!(
++            "sub{w}x{h}@{x},{y} {:.0}ms{}",
++            ms,
++            if did_repack { " repack" } else { "" }
++        ));
++    }
++}
++unsafe extern "C" fn w_pixel_store_i(pname: u32, param: i32) {
++    let p: PixelStorei = unsafe { std::mem::transmute(PS_ORIG.load(Ordering::Relaxed)) };
++    match pname {
++        0x0CF2 => TRACK_ROW_LENGTH.store(param, Ordering::Relaxed),
++        0x0CF5 => TRACK_ALIGNMENT.store(param, Ordering::Relaxed),
++        0x0CF3 => TRACK_SKIP_ROWS.store(param, Ordering::Relaxed),
++        0x0CF4 => TRACK_SKIP_PIXELS.store(param, Ordering::Relaxed),
++        _ => {}
++    }
++    if trace_enabled() {
++        trace(format!("ps{pname:#x}={param}"));
++    }
++    unsafe { p(pname, param) };
++}
++unsafe extern "C" fn w_buffer_data(t: u32, s: isize, d: *const c_void, u: u32) {
++    let t0 = std::time::Instant::now();
++    let p: BufferData = unsafe { std::mem::transmute(orig(6)) };
++    unsafe { p(t, s, d, u) };
++    add(6, t0);
++}
++unsafe extern "C" fn w_buffer_sub_data(t: u32, o: isize, s: isize, d: *const c_void) {
++    let t0 = std::time::Instant::now();
++    let p: BufferSubData = unsafe { std::mem::transmute(orig(7)) };
++    unsafe { p(t, o, s, d) };
++    add(7, t0);
++}
++unsafe extern "C" fn w_map_buffer_range(t: u32, o: isize, l: isize, a: u32) -> *mut c_void {
++    let t0 = std::time::Instant::now();
++    let p: MapBufferRange = unsafe { std::mem::transmute(orig(8)) };
++    let r = unsafe { p(t, o, l, a) };
++    add(8, t0);
++    r
++}
++unsafe extern "C" fn w_unmap_buffer(t: u32) -> u8 {
++    let t0 = std::time::Instant::now();
++    let p: UnmapBuffer = unsafe { std::mem::transmute(orig(9)) };
++    let r = unsafe { p(t) };
++    add(9, t0);
++    r
++}
++unsafe extern "C" fn w_flush() {
++    let t0 = std::time::Instant::now();
++    let p: Simple = unsafe { std::mem::transmute(orig(10)) };
++    unsafe { p() };
++    add(10, t0);
++}
++unsafe extern "C" fn w_finish() {
++    let t0 = std::time::Instant::now();
++    let p: Simple = unsafe { std::mem::transmute(orig(11)) };
++    unsafe { p() };
++    add(11, t0);
++}
++unsafe extern "C" fn w_clear(m: u32) {
++    let t0 = std::time::Instant::now();
++    let p: Clear = unsafe { std::mem::transmute(orig(12)) };
++    unsafe { p(m) };
++    let ms = t0.elapsed().as_secs_f64() * 1000.0;
++    add(12, t0);
++    if trace_enabled() {
++        trace(format!("clear {:.1}ms", ms));
++    }
++}
++unsafe extern "C" fn w_read_pixels(x: i32, y: i32, w: i32, h: i32, f: u32, t: u32, p: *mut c_void) {
++    let t0 = std::time::Instant::now();
++    let q: ReadPixels = unsafe { std::mem::transmute(orig(13)) };
++    unsafe { q(x, y, w, h, f, t, p) };
++    add(13, t0);
++}
++unsafe extern "C" fn w_compile_shader(s: u32) {
++    let t0 = std::time::Instant::now();
++    let p: Shader = unsafe { std::mem::transmute(orig(14)) };
++    unsafe { p(s) };
++    let ms = t0.elapsed().as_secs_f64() * 1000.0;
++    add(14, t0);
++    if trace_enabled() && ms >= 1.0 {
++        trace(format!("compile {s} {:.0}ms", ms));
++    }
++}
++unsafe extern "C" fn w_link_program(s: u32) {
++    let t0 = std::time::Instant::now();
++    let p: Shader = unsafe { std::mem::transmute(orig(15)) };
++    unsafe { p(s) };
++    let ms = t0.elapsed().as_secs_f64() * 1000.0;
++    add(15, t0);
++    if trace_enabled() && ms >= 1.0 {
++        trace(format!("link {s} {:.0}ms", ms));
++    }
++}
++unsafe extern "C" fn w_bind_framebuffer(t: u32, f: u32) {
++    let t0 = std::time::Instant::now();
++    let p: BindFramebuffer = unsafe { std::mem::transmute(orig(16)) };
++    unsafe { p(t, f) };
++    let ms = t0.elapsed().as_secs_f64() * 1000.0;
++    add(16, t0);
++    if trace_enabled() && ms >= 1.0 {
++        trace(format!("fb {f} {:.0}ms", ms));
++    }
++}
++unsafe extern "C" fn w_framebuffer_texture_2d(t: u32, a: u32, tt: u32, tx: u32, l: i32) {
++    let t0 = std::time::Instant::now();
++    let p: FramebufferTexture2D = unsafe { std::mem::transmute(orig(17)) };
++    unsafe { p(t, a, tt, tx, l) };
++    add(17, t0);
++}
++unsafe extern "C" fn w_gen_textures(n: i32, t: *mut u32) {
++    let t0 = std::time::Instant::now();
++    let p: GenTextures = unsafe { std::mem::transmute(orig(18)) };
++    unsafe { p(n, t) };
++    add(18, t0);
++}
++unsafe extern "C" fn w_delete_textures(n: i32, t: *const u32) {
++    let t0 = std::time::Instant::now();
++    let p: DeleteTextures = unsafe { std::mem::transmute(orig(19)) };
++    unsafe { p(n, t) };
++    add(19, t0);
++}
++unsafe extern "C" fn w_client_wait_sync(s: *mut c_void, f: u32, t: u64) -> u32 {
++    let t0 = std::time::Instant::now();
++    let p: ClientWaitSync = unsafe { std::mem::transmute(orig(20)) };
++    let r = unsafe { p(s, f, t) };
++    add(20, t0);
++    r
++}
++unsafe extern "C" fn w_get_error() -> u32 {
++    let t0 = std::time::Instant::now();
++    let p: GetError = unsafe { std::mem::transmute(orig(21)) };
++    let r = unsafe { p() };
++    add(21, t0);
++    r
++}
++unsafe extern "C" fn w_get_integerv(n: u32, d: *mut i32) {
++    let t0 = std::time::Instant::now();
++    let p: GetIntegerv = unsafe { std::mem::transmute(orig(22)) };
++    unsafe { p(n, d) };
++    add(22, t0);
++}
++unsafe extern "C" fn w_bind_buffer(t: u32, b: u32) {
++    let t0 = std::time::Instant::now();
++    let p: BindBuffer = unsafe { std::mem::transmute(orig(23)) };
++    unsafe { p(t, b) };
++    add(23, t0);
++}
++unsafe extern "C" fn w_use_program(p: u32) {
++    let t0 = std::time::Instant::now();
++    let q: UseProgram = unsafe { std::mem::transmute(orig(24)) };
++    unsafe { q(p) };
++    add(24, t0);
++    if trace_enabled() && LAST_PROG.swap(p as u64, Ordering::Relaxed) != p as u64 {
++        trace(format!("prog {p}"));
++    }
++}
++unsafe extern "C" fn w_bind_texture(t: u32, x: u32) {
++    let t0 = std::time::Instant::now();
++    let p: BindTexture = unsafe { std::mem::transmute(orig(25)) };
++    unsafe { p(t, x) };
++    if t == 0x0DE1 {
++        BOUND_TEX_2D.store(x, Ordering::Relaxed);
++    }
++    add(25, t0);
++}
++unsafe extern "C" fn w_copy_tex_sub_image_2d(
++    t: u32, l: i32, xo: i32, yo: i32, x: i32, y: i32, w: i32, h: i32,
++) {
++    let t0 = std::time::Instant::now();
++    let p: CopyTexSubImage2D = unsafe { std::mem::transmute(orig(26)) };
++    unsafe { p(t, l, xo, yo, x, y, w, h) };
++    add(26, t0);
++}
++unsafe extern "C" fn w_blit_framebuffer(
++    x0: i32, y0: i32, x1: i32, y1: i32, x2: i32, y2: i32, x3: i32, y3: i32, m: u32, f: u32,
++) {
++    let t0 = std::time::Instant::now();
++    let p: BlitFramebuffer = unsafe { std::mem::transmute(orig(27)) };
++    unsafe { p(x0, y0, x1, y1, x2, y2, x3, y3, m, f) };
++    add(27, t0);
++}
++unsafe extern "C" fn w_generate_mipmap(t: u32) {
++    let t0 = std::time::Instant::now();
++    let p: GenerateMipmap = unsafe { std::mem::transmute(orig(28)) };
++    unsafe { p(t) };
++    add(28, t0);
++}
++unsafe extern "C" fn w_fence_sync(c: u32, f: u32) -> *mut c_void {
++    let t0 = std::time::Instant::now();
++    let p: FenceSync = unsafe { std::mem::transmute(orig(29)) };
++    let r = unsafe { p(c, f) };
++    add(29, t0);
++    r
++}
++unsafe extern "C" fn w_wait_sync(s: *mut c_void, f: u32, t: u64) {
++    let t0 = std::time::Instant::now();
++    let p: WaitSync = unsafe { std::mem::transmute(orig(30)) };
++    unsafe { p(s, f, t) };
++    add(30, t0);
++}
++unsafe extern "C" fn w_active_texture(t: u32) {
++    let t0 = std::time::Instant::now();
++    let p: ActiveTexture = unsafe { std::mem::transmute(orig(31)) };
++    unsafe { p(t) };
++    add(31, t0);
++}
++unsafe extern "C" fn w_tex_storage_2d(t: u32, levels: i32, ifmt: u32, w: i32, h: i32) {
++    let t0 = std::time::Instant::now();
++    let p: TexStorage2D = unsafe { std::mem::transmute(orig(32)) };
++    unsafe { p(t, levels, ifmt, w, h) };
++    let ms = t0.elapsed().as_secs_f64() * 1000.0;
++    add(32, t0);
++    let id = BOUND_TEX_2D.load(Ordering::Relaxed);
++    if w > 0 && h > 0 {
++        record_tex(id, w, h, ifmt);
++    }
++    if trace_enabled() {
++        trace(format!("stor {id} {w}x{h} ifmt={ifmt:#x} {:.1}ms", ms));
++    }
++    if let Ok(mut l) = TEXLOG.lock() {
++        if l.len() < 6 {
++            l.push(format!("storage {id} {w}x{h} ifmt={ifmt:#x} {ms:.0}ms"));
++        }
++    }
++}
++
++pub fn wrap(name: &CStr, original: *const c_void) -> *const c_void {
++    if original.is_null() {
++        return original;
++    }
++    let Ok(s) = name.to_str() else { return original };
++    if s == "glPixelStorei" {
++        PS_ORIG.store(original as usize, Ordering::Relaxed);
++        return w_pixel_store_i as *const c_void;
++    }
++    let prof = std::env::var_os("CHEIP_GL_PROF").is_some();
++    let rowrepack = !matches!(std::env::var("CHEIP_GL_ROWREPACK").as_deref(), Ok("0"));
++    if s == "glTexSubImage2D" && (prof || rowrepack) {
++        ORIG[5].store(original as usize, Ordering::Relaxed);
++        return w_tex_sub_image_2d as *const c_void;
++    }
++    if !prof {
++        return original;
++    }
++    let i = if s == "glTexStorage2DEXT" {
++        32
++    } else {
++        match idx(s) {
++            Some(i) => i,
++            None => return original,
++        }
++    };
++    ORIG[i].store(original as usize, Ordering::Relaxed);
++    let w: *const c_void = match i {
++        0 => w_draw_arrays as *const c_void,
++        1 => w_draw_elements as *const c_void,
++        2 => w_draw_range_elements as *const c_void,
++        3 => w_draw_elements_instanced as *const c_void,
++        4 => w_tex_image_2d as *const c_void,
++        5 => w_tex_sub_image_2d as *const c_void,
++        6 => w_buffer_data as *const c_void,
++        7 => w_buffer_sub_data as *const c_void,
++        8 => w_map_buffer_range as *const c_void,
++        9 => w_unmap_buffer as *const c_void,
++        10 => w_flush as *const c_void,
++        11 => w_finish as *const c_void,
++        12 => w_clear as *const c_void,
++        13 => w_read_pixels as *const c_void,
++        14 => w_compile_shader as *const c_void,
++        15 => w_link_program as *const c_void,
++        16 => w_bind_framebuffer as *const c_void,
++        17 => w_framebuffer_texture_2d as *const c_void,
++        18 => w_gen_textures as *const c_void,
++        19 => w_delete_textures as *const c_void,
++        20 => w_client_wait_sync as *const c_void,
++        21 => w_get_error as *const c_void,
++        22 => w_get_integerv as *const c_void,
++        23 => w_bind_buffer as *const c_void,
++        24 => w_use_program as *const c_void,
++        25 => w_bind_texture as *const c_void,
++        26 => w_copy_tex_sub_image_2d as *const c_void,
++        27 => w_blit_framebuffer as *const c_void,
++        28 => w_generate_mipmap as *const c_void,
++        29 => w_fence_sync as *const c_void,
++        30 => w_wait_sync as *const c_void,
++        31 => w_active_texture as *const c_void,
++        32 => w_tex_storage_2d as *const c_void,
++        _ => original,
++    };
++    w
++}
++
++pub struct Snap {
++    calls: [u64; N],
++    ns: [u64; N],
++}
++
++pub fn enabled() -> bool {
++    std::env::var_os("CHEIP_GL_PROF").is_some()
++}
++
++pub fn snapshot() -> Snap {
++    let mut s = Snap { calls: [0; N], ns: [0; N] };
++    for i in 0..N {
++        s.calls[i] = CALLS[i].load(Ordering::Relaxed);
++        s.ns[i] = NS[i].load(Ordering::Relaxed);
++    }
++    if let Ok(mut l) = TEXLOG.lock() {
++        l.clear();
++    }
++    if let Ok(mut l) = TRACE.lock() {
++        l.clear();
++    }
++    s
++}
++
++pub fn report(tag: &str, snap: &Snap) {
++    let mut parts = String::new();
++    for i in 0..N {
++        let c = CALLS[i].load(Ordering::Relaxed) - snap.calls[i];
++        if c == 0 {
++            continue;
++        }
++        let ns = NS[i].load(Ordering::Relaxed) - snap.ns[i];
++        if !parts.is_empty() {
++            parts.push(' ');
++        }
++        parts.push_str(&format!("{}={}c/{:.1}ms", NAMES[i], c, ns as f64 / 1e6));
++    }
++    if let Ok(mut l) = TEXLOG.lock() {
++        if !l.is_empty() {
++            parts.push_str("; tex:[");
++            parts.push_str(&l.join(" | "));
++            parts.push(']');
++            l.clear();
++        }
++    }
++    if let Ok(l) = TRACE.lock() {
++        if !l.is_empty() {
++            parts.push_str("; trace:[");
++            parts.push_str(&l.join(" "));
++            parts.push(']');
++        }
++    }
++    if !parts.is_empty() {
++        eprintln!("skia-glprof[{tag}]: {parts}");
++    }
++}
+diff --git a/shell/vendor/i-slint-renderer-skia-1.19.1/itemrenderer.rs b/shell/vendor/i-slint-renderer-skia-1.19.1/itemrenderer.rs
+index c0dab72..aa2e2fa 100644
+--- a/shell/vendor/i-slint-renderer-skia-1.19.1/itemrenderer.rs
++++ b/shell/vendor/i-slint-renderer-skia-1.19.1/itemrenderer.rs
+@@ -1274,7 +1274,14 @@ impl GlyphRenderer for SkiaItemRenderer<'_> {
+             return;
+         };
+         let mut font = skia_safe::Font::from_typeface(type_face, font_size.get());
+-        font.set_subpixel(true);
++        // PlayBook/SGX (session 99): subpixel positioning generates fresh scaled
++        // glyph masks for fractional translation offsets, each landing in the
++        // glyph atlas and triggering a texture upload in flush. Allow turning
++        // it off (integer glyph positions reuse the cached masks).
++        static SUBPIXEL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++        font.set_subpixel(
++            *SUBPIXEL.get_or_init(|| std::env::var_os("SLINT_SKIA_SUBPIXEL_OFF").is_none()),
++        );
+         // The typeface itself is cached (keyed on blob + variation settings, not synthesis), so
+         // faux styling has to be applied to this per-draw-call `Font` instead: skewing or
+         // emboldening the cached typeface would leak into every other run drawn with it.
+diff --git a/shell/vendor/i-slint-renderer-skia-1.19.1/lib.rs b/shell/vendor/i-slint-renderer-skia-1.19.1/lib.rs
+index 66c0a90..597c20f 100644
+--- a/shell/vendor/i-slint-renderer-skia-1.19.1/lib.rs
++++ b/shell/vendor/i-slint-renderer-skia-1.19.1/lib.rs
+@@ -37,6 +37,7 @@ type PhysicalBorderRadius = BorderRadius<f32, PhysicalPx>;
+ 
+ mod cached_image;
+ mod font_cache;
++mod glprof;
+ mod itemrenderer;
+ 
+ #[cfg(skia_backend_software)]
+@@ -428,6 +429,15 @@ struct SkiaSharedContextInner {
+ #[derive(Clone, Default)]
+ pub struct SkiaSharedContext(#[allow(dead_code)] Rc<SkiaSharedContextInner>);
+ 
++/// Banded progressive rendering state (PlayBook/SGX, session 99).
++struct TileState {
++    surface: skia_safe::Surface,
++    width: i32,
++    height: i32,
++    bands: u32,
++    next_band: u32,
++}
++
+ /// Use the SkiaRenderer when implementing a custom Slint platform where you deliver events to
+ /// Slint and want the scene to be rendered using Skia as underlying graphics library.
+ pub struct SkiaRenderer {
+@@ -448,6 +458,7 @@ pub struct SkiaRenderer {
+     dirty_region_debug_mode: DirtyRegionDebugMode,
+     /// Tracking dirty regions indexed by buffer age - 1. More than 3 back buffers aren't supported, but also unlikely to happen.
+     dirty_region_history: RefCell<[DirtyRegion; 3]>,
++    tile_state: RefCell<Option<TileState>>,
+     shared_context: SkiaSharedContext,
+ }
+ 
+@@ -497,6 +508,7 @@ impl SkiaRenderer {
+             partial_rendering_state,
+             dirty_region_debug_mode: Default::default(),
+             dirty_region_history: Default::default(),
++            tile_state: Default::default(),
+             shared_context: context.clone(),
+         }
+     }
+@@ -786,6 +798,8 @@ impl SkiaRenderer {
+ 
+         let window_inner = WindowInner::from_pub(window);
+ 
++        let identity_transform =
++            rotation_angle_degrees == 0.0 && translation.0 == 0.0 && translation.1 == 0.0;
+         let dirty_region = window_inner
+             .draw_contents(|components, post_render| {
+                 self.render_components_to_canvas(
+@@ -795,6 +809,7 @@ impl SkiaRenderer {
+                     surface,
+                     window,
+                     invoke_rendering_notifier,
++                    identity_transform,
+                     components,
+                     post_render,
+                 )
+@@ -820,6 +835,7 @@ impl SkiaRenderer {
+         surface: Option<&dyn Surface>,
+         window: &i_slint_core::api::Window,
+         invoke_rendering_notifier: bool,
++        identity_transform: bool,
+         components: &[(ItemTreeWeak, LogicalPoint)],
+         post_render: &dyn Fn(&mut dyn ItemRenderer),
+     ) -> Result<Option<DirtyRegion>, PlatformError> {
+@@ -847,6 +863,8 @@ impl SkiaRenderer {
+         );
+ 
+         let mut dirty_region = None;
++        let mut dirty_pct = 100.0f32;
++        let mut comp_ms = 0.0f64;
+ 
+         {
+             let mut item_renderer: &mut dyn ItemRenderer = &mut skia_item_renderer;
+@@ -889,10 +907,61 @@ impl SkiaRenderer {
+                 }
+ 
+                 dirty_region = partial_renderer.dirty_region.clone().into();
++                let area_to_repaint: f32 =
++                    partial_renderer.dirty_region.iter().map(|b| b.area()).sum();
++                dirty_pct = area_to_repaint * 100. / logical_window_size.area().max(1.0);
+ 
+                 dirty_region_history.rotate_right(1);
+                 dirty_region_history[0] = dirty_region_for_this_frame;
+ 
++                // PlayBook/SGX (session 99): banded progressive rendering for
++                // large dirty frames. Flush once per band across event-loop
++                // ticks, showing the accumulated bands as they complete.
++                let tile_bands_cfg: u32 = std::env::var("SLINT_SKIA_TILE_BANDS")
++                    .ok()
++                    .and_then(|v| v.parse().ok())
++                    .unwrap_or(0);
++                let tile_min_pct: f32 = std::env::var("SLINT_SKIA_TILE_MIN_PCT")
++                    .ok()
++                    .and_then(|v| v.parse().ok())
++                    .unwrap_or(40.0);
++                let tile_active = self.tile_state.borrow().is_some();
++                let start_tile = !tile_active
++                    && tile_bands_cfg >= 2
++                    && identity_transform
++                    && dirty_pct >= tile_min_pct;
++                if (tile_active || dirty_pct >= tile_min_pct)
++                    && std::env::var_os("SLINT_SKIA_TILE_DEBUG").is_some()
++                {
++                    eprintln!(
++                        "skia-tile-debug: active={tile_active} bands={tile_bands_cfg} dirty={dirty_pct:.1} min={tile_min_pct} identity={identity_transform} start={start_tile}"
++                    );
++                }
++                if tile_active || start_tile {
++                    let handled = self.render_tiled_band(
++                        skia_canvas,
++                        &mut gr_context,
++                        window,
++                        &window_inner,
++                        &window_adapter,
++                        surface,
++                        components,
++                        post_render,
++                        back_buffer_age,
++                        dirty_pct,
++                        start_tile,
++                    )?;
++                    if handled {
++                        return Ok(dirty_region);
++                    }
++                    if start_tile {
++                        eprintln!(
++                            "skia-tile: not started (bands={} dirty={dirty_pct:.1}% identity={identity_transform})",
++                            tile_bands_cfg
++                        );
++                    }
++                }
++
+                 let visualize =
+                     matches!(self.dirty_region_debug_mode, DirtyRegionDebugMode::Visualize);
+                 if !visualize && partial_renderer.dirty_region.iter().count() == 1 {
+@@ -973,6 +1042,7 @@ impl SkiaRenderer {
+                 struct Prof { n: u32, draw: f64, worst: f64 }
+                 thread_local! { static PROF: std::cell::Cell<Prof> = std::cell::Cell::new(Prof::default()); }
+                 let ms = prof_t0.elapsed().as_secs_f64() * 1000.0;
++                comp_ms = ms;
+                 PROF.with(|p| {
+                     let mut v = p.get();
+                     v.n += 1; v.draw += ms; v.worst = v.worst.max(ms);
+@@ -1009,39 +1079,250 @@ impl SkiaRenderer {
+         // PlayBook/SGX (session 98): ctx.flush() measured 126-900 ms/frame
+         // (worst 2867 ms) -- the transition freezes. Ganesh submits on swap
+         // anyway; SLINT_SKIA_NO_FLUSH=1 skips this explicit flush.
+-        let skip_flush = std::env::var_os("SLINT_SKIA_NO_FLUSH").is_some();
+-        if let Some(ctx) = gr_context.as_mut().filter(|_| !skip_flush) {
+-            let flush_t0 = std::time::Instant::now();
+-            // Cheip OS: a failed flush drops this frame, it does not end the
+-            // shell. GPU caches are freed so the next frame has room, and the
+-            // whole window is redrawn
+-            let flush_res = ctx.flush(None);
+-            {
+-                #[derive(Clone, Copy, Default)]
+-                struct FProf { n: u32, flush: f64, worst: f64 }
+-                thread_local! { static FPROF: std::cell::Cell<FProf> = std::cell::Cell::new(FProf::default()); }
+-                let ms = flush_t0.elapsed().as_secs_f64() * 1000.0;
+-                FPROF.with(|p| {
+-                    let mut v = p.get();
+-                    v.n += 1; v.flush += ms; v.worst = v.worst.max(ms);
+-                    if v.n >= 20 {
+-                        eprintln!("skia-prof: flush {:.1} ms avg, worst {:.1} ms", v.flush / v.n as f64, v.worst);
+-                        v = FProf::default();
+-                    }
+-                    p.set(v);
+-                });
++        if !self.flush_direct_context(&mut gr_context, "flush", back_buffer_age, dirty_pct, comp_ms) {
++            return Ok(None);
++        }
++
++        Ok(dirty_region)
++    }
++
++    fn flush_direct_context(
++        &self,
++        gr_context: &mut Option<&mut skia_safe::gpu::DirectContext>,
++        tag: &str,
++        back_buffer_age: u8,
++        dirty_pct: f32,
++        comp_ms: f64,
++    ) -> bool {
++        if std::env::var_os("SLINT_SKIA_NO_FLUSH").is_some() {
++            return true;
++        }
++        let Some(ctx) = gr_context.as_mut().map(|c| &mut **c) else {
++            return true;
++        };
++        let flush_t0 = std::time::Instant::now();
++        let gl_snap = if glprof::enabled() { Some(glprof::snapshot()) } else { None };
++        // Cheip OS: a failed flush drops this frame, it does not end the
++        // shell. GPU caches are freed so the next frame has room, and the
++        // whole window is redrawn
++        let flush_mode = std::env::var("SLINT_SKIA_FLUSH").unwrap_or_default();
++        let flush_res = match flush_mode.as_str() {
++            "submit" => ctx.flush_and_submit(),
++            "sync" => ctx.flush_submit_and_sync_cpu(),
++            _ => ctx.flush(None),
++        };
++        let ms = flush_t0.elapsed().as_secs_f64() * 1000.0;
++        if let Some(snap) = gl_snap.as_ref() {
++            if ms >= 20.0 || std::env::var_os("CHEIP_GL_PROF_ALWAYS").is_some() {
++                glprof::report(tag, snap);
+             }
+-            if let Err(err) = flush_res {
+-                eprintln!("Skia renderer: {err} (frame dropped, GPU caches freed)");
+-                ctx.free_gpu_resources();
+-                if let Some(p) = self.partial_rendering_state() {
+-                    p.force_screen_refresh();
++        }
++        if std::env::var_os("CHEIP_SKIA_FRAME_PROF").is_some() && ms >= 30.0 {
++            eprintln!(
++                "skia-frame: tag={tag} age={back_buffer_age} dirty={dirty_pct:.1}% comp={comp_ms:.1}ms flush={ms:.1}ms mode={}",
++                if flush_mode.is_empty() { "flush" } else { &flush_mode }
++            );
++        }
++        {
++            #[derive(Clone, Copy, Default)]
++            struct FProf { n: u32, flush: f64, worst: f64 }
++            thread_local! { static FPROF: std::cell::Cell<FProf> = std::cell::Cell::new(FProf::default()); }
++            FPROF.with(|p| {
++                let mut v = p.get();
++                v.n += 1; v.flush += ms; v.worst = v.worst.max(ms);
++                if v.n >= 20 {
++                    eprintln!("skia-prof: flush {:.1} ms avg, worst {:.1} ms", v.flush / v.n as f64, v.worst);
++                    v = FProf::default();
+                 }
+-                return Ok(None);
++                p.set(v);
++            });
++        }
++        if let Err(err) = flush_res {
++            eprintln!("Skia renderer: {err} (frame dropped, GPU caches freed)");
++            ctx.free_gpu_resources();
++            if let Some(p) = self.partial_rendering_state() {
++                p.force_screen_refresh();
+             }
++            return false;
+         }
++        true
++    }
+ 
+-        Ok(dirty_region)
++    fn render_tiled_band(
++        &self,
++        skia_canvas: &skia_safe::Canvas,
++        gr_context: &mut Option<&mut skia_safe::gpu::DirectContext>,
++        window: &i_slint_core::api::Window,
++        window_inner: &WindowInner,
++        window_adapter: &Rc<dyn WindowAdapter>,
++        surface: Option<&dyn Surface>,
++        components: &[(ItemTreeWeak, LogicalPoint)],
++        post_render: &dyn Fn(&mut dyn ItemRenderer),
++        back_buffer_age: u8,
++        dirty_pct: f32,
++        start: bool,
++    ) -> Result<bool, PlatformError> {
++        let bands: u32 = std::env::var("SLINT_SKIA_TILE_BANDS")
++            .ok()
++            .and_then(|v| v.parse().ok())
++            .unwrap_or(0);
++        if bands < 2 {
++            return Ok(false);
++        }
++        let mut state = self.tile_state.borrow_mut();
++        if state.is_none() {
++            if !start {
++                return Ok(false);
++            }
++            let phys = window.size();
++            let (w, h) = (phys.width as i32, phys.height as i32);
++            if w <= 0 || h <= 0 {
++                return Ok(false);
++            }
++            let Some(ctx) = gr_context.as_mut().map(|c| &mut **c) else {
++                return Ok(false);
++            };
++            let info = image_info(
++                (w, h),
++                skia_safe::ColorType::RGBA8888,
++                skia_safe::AlphaType::Premul,
++            );
++            let mut off = skia_safe::gpu::surfaces::render_target(
++                ctx,
++                skia_safe::gpu::Budgeted::No,
++                &info,
++                None,
++                Some(skia_safe::gpu::SurfaceOrigin::BottomLeft),
++                None,
++                Some(false),
++                None,
++            );
++            if off.is_none() {
++                eprintln!("skia-tile: render_target failed ({w}x{h} srgb BottomLeft No)");
++                let info2 = skia_safe::ImageInfo::new(
++                    (w, h),
++                    skia_safe::ColorType::RGBA8888,
++                    skia_safe::AlphaType::Premul,
++                    None,
++                );
++                off = skia_safe::gpu::surfaces::render_target(
++                    ctx,
++                    skia_safe::gpu::Budgeted::Yes,
++                    &info2,
++                    None,
++                    Some(skia_safe::gpu::SurfaceOrigin::BottomLeft),
++                    None,
++                    Some(false),
++                    None,
++                );
++                if off.is_none() {
++                    eprintln!("skia-tile: render_target failed with no colorspace too");
++                }
++            }
++            let Some(off) = off else {
++                return Ok(false);
++            };
++            eprintln!("skia-tile: offscreen {w}x{h} bands={bands}");
++            *state = Some(TileState {
++                surface: off,
++                width: w,
++                height: h,
++                bands,
++                next_band: 0,
++            });
++        }
++        let st = state.as_mut().unwrap();
++        let b = st.next_band.min(st.bands - 1);
++        let y0 = (b as i32 * st.height) / st.bands as i32;
++        let y1 = ((b + 1) as i32 * st.height) / st.bands as i32;
++        let final_band = b + 1 >= st.bands;
++        let band_comp_ms;
++        {
++            let off_canvas = st.surface.canvas();
++            off_canvas.save();
++            off_canvas.clip_rect(
++                skia_safe::Rect::from_ltrb(0., y0 as f32, st.width as f32, y1 as f32),
++                None,
++                false,
++            );
++            let mut off_renderer = itemrenderer::SkiaItemRenderer::new(
++                off_canvas,
++                window,
++                surface,
++                &self.image_cache,
++                &self.layer_cache,
++                &self.path_cache,
++                &self.text_layout_cache,
++                &self.box_shadow_cache,
++            );
++            let logical_window_size = i_slint_core::lengths::logical_size_from_api(
++                window.size().to_logical(window_inner.scale_factor()),
++            );
++            if let Some(window_item_rc) = window_inner.window_item_rc() {
++                let window_item =
++                    window_item_rc.downcast::<i_slint_core::items::WindowItem>().unwrap();
++                let background = window_item.as_pin_ref().background();
++                if let Brush::SolidColor(clear_color) = background {
++                    off_canvas.clear(itemrenderer::to_skia_color(&clear_color));
++                } else {
++                    if !background.is_opaque() {
++                        off_canvas.clear(skia_safe::Color::TRANSPARENT);
++                    }
++                    off_renderer.draw_rectangle(
++                        window_item.as_pin_ref(),
++                        &window_item_rc,
++                        logical_window_size,
++                        &window_item.as_pin_ref().cached_rendering_data,
++                    );
++                }
++            }
++            let prof_t0 = std::time::Instant::now();
++            for (component, origin) in components {
++                if let Some(component) = ItemTreeWeak::upgrade(component) {
++                    i_slint_core::item_rendering::render_component_items(
++                        &component,
++                        &mut off_renderer,
++                        *origin,
++                        window_adapter,
++                    );
++                }
++            }
++            band_comp_ms = prof_t0.elapsed().as_secs_f64() * 1000.0;
++            post_render(&mut off_renderer);
++            off_canvas.restore();
++        }
++        let tile_tag = format!("tile {}/{}", b + 1, st.bands);
++        if !self.flush_direct_context(gr_context, &tile_tag, back_buffer_age, dirty_pct, band_comp_ms) {
++            *state = None;
++            return Ok(true);
++        }
++        {
++            let snap = st.surface.image_snapshot();
++            skia_canvas.save();
++            skia_canvas.clip_rect(
++                skia_safe::Rect::from_ltrb(0., 0., st.width as f32, y1 as f32),
++                None,
++                false,
++            );
++            let mut paint = skia_safe::Paint::default();
++            paint.set_blend_mode(skia_safe::BlendMode::Src);
++            skia_canvas.draw_image(&snap, (0.0, 0.0), Some(&paint));
++            skia_canvas.restore();
++        }
++        if !self.flush_direct_context(gr_context, "blit", back_buffer_age, dirty_pct, band_comp_ms) {
++            *state = None;
++            return Ok(true);
++        }
++        if final_band {
++            *state = None;
++            if let Some(p) = self.partial_rendering_state() {
++                p.force_screen_refresh();
++            }
++        } else {
++            st.next_band = b + 1;
++            window.request_redraw();
++        }
++        Ok(true)
+     }
+ 
+     fn window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+@@ -1065,7 +1346,15 @@ impl SkiaRenderer {
+ 
+     fn partial_rendering_state(&self) -> Option<&PartialRenderingState> {
+         // We don't know where the application might render to, so disable partial rendering.
+-        if self.has_rendering_notifier.get() { None } else { self.partial_rendering_state.as_ref() }
++        // Cheip OS (PlayBook, session 99): the shell installs a rendering notifier only to
++        // report presentation; SLINT_SKIA_FORCE_PARTIAL keeps partial rendering on with it.
++        if self.has_rendering_notifier.get()
++            && std::env::var_os("SLINT_SKIA_FORCE_PARTIAL").is_none()
++        {
++            None
++        } else {
++            self.partial_rendering_state.as_ref()
++        }
+     }
+ }
+ 
+diff --git a/shell/vendor/i-slint-renderer-skia-1.19.1/opengl_surface.rs b/shell/vendor/i-slint-renderer-skia-1.19.1/opengl_surface.rs
+index a5271d4..9d0a38d 100644
+--- a/shell/vendor/i-slint-renderer-skia-1.19.1/opengl_surface.rs
++++ b/shell/vendor/i-slint-renderer-skia-1.19.1/opengl_surface.rs
+@@ -308,13 +308,25 @@ impl OpenGLSurface {
+         };
+ 
+         let gl_interface = skia_safe::gpu::gl::Interface::new_load_with_cstr(|name| {
+-            current_glutin_context.display().get_proc_address(name) as *const _
++            let p = current_glutin_context.display().get_proc_address(name) as *const _;
++            crate::glprof::wrap(name, p)
+         })
+         .ok_or_else(|| {
+             "Skia Renderer: Internal Error: Could not create OpenGL Interface".to_string()
+         })?;
+ 
+         let mut options = skia_safe::gpu::ContextOptions::new();
++        if let Ok(v) = std::env::var("CHEIP_SKIA_GLYPH_KB") {
++            if let Ok(kb) = v.parse::<usize>() {
++                // PlayBook/SGX540 (session 99): the DDK charges a whole-texture
++                // cost (hundreds of ms) on every glyph-atlas update and on the
++                // first draw afterwards, proportional to the atlas page size
++                // (2048x2048 A8 ~ 1.2 s, 512x512 ~ 125 ms). Skia picks the page
++                // from this budget: < 512 KiB -> 512x512 A8, 1 MiB -> 1024x1024.
++                options.glyph_cache_texture_maximum_bytes = kb.saturating_mul(1024).max(1);
++                eprintln!("Skia: glyph cache budget {} KiB", kb);
++            }
++        }
+         if resolves_multisampled_r8_on_cpu(&gl) {
+             options.internal_multisample_count = 0;
+         }
+-- 
+2.56.1
+

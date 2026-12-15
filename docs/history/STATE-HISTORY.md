@@ -5125,3 +5125,73 @@ recorded as broken in the clean stack; the session-97 note shows that was a
 **5-second measurement window** — it associates after minutes of retries,
 and the catacomb hand stack behaves the same. Full record:
 `docs/sessions/session-96.md`.
+
+---
+
+## Session 94 close — superseded snapshot moved out of STATE.md at session 100
+
+> **Kept as the record.**  The device-side change list and the renderer
+> reasoning are useful history; current state is in
+> [`docs/project/STATE.md`](../project/STATE.md).
+
+**Renderer: SOFTWARE — and that is a measurement, not a fallback.**  On the
+SGX540 the GL path (FemtoVG) renders this UI at **3 fps** using ~12 % of one core,
+i.e. it is *waiting* on the driver; the software renderer of the same scene does
+**30 fps** at ~83 %.  Cause, measured (`tools/bench/gpu/pvr-gles-bench.c`):
+per-draw-call cost in the closed DDK is ~0.16 ms — 400 draws over a VBO take
+63 ms where the same geometry in **one** draw takes 0.1 ms — and fill rate is
+fine (12.3 Mpix of blended overdraw in 5 ms).  FemtoVG emits one draw per path
+(and two for every antialiased path), so a few hundred elements cost ~0.3 s per
+frame.  The GPU path stays available (`SLINT_BACKEND=linuxkms-femtovg`) and a
+**batching** GL renderer (Skia, `--features device-skia`) is the way back to the
+GPU.  See ROADMAP **7a-cheip-renderer**.
+
+**Bench at the session-94 close — read on the unit that session.**
+
+| item | value |
+|---|---|
+| OS | **Linux `7.3.3` (`7.3.3 #5 SMP`, `armv7l`)**, `PRETTY_NAME="Nura edge"` — **not** TabletOS |
+| region 0 | **`0x02C1DDC2`** — from the image file `boot/chainloader/kernel.img` (10 450 520 B), sha256 **`70474c01…`** |
+| region 1 | **`20a5edd3…`** — not re-read in session 94 |
+| hd3 | `5d3eac8f…` at `0x4915`, 62.5 G; raw ext4 superblock magic `53 ef` at `0x49000000 + 1024`; root `/dev/loop0` ext4 rw, UUID `aed244ce-021b-4bd8-9031-05c4a56dd213` |
+| `BOOTCTR_FCTRY` | **`0x27`** logged at the session-94 start; not readable at the wrap-up (dmesg wrapped) |
+| CPU | `nproc` 2 |
+| GPU | `56000000.gpu` → `/sys/bus/platform/drivers/pvrsrvkm`; `card0`/`renderD128` = omapdrm, `card1`/`renderD129` = pvr; **0 `PVR_K:(Error)`** |
+| module | vendor-stock `56eac1ba…` at the close; GEM build `1b561565…` swapped out for the glyph test; restore `…ko.keep-s94-gem` before any Kumo work |
+| GLES lib | **PATCHED** `libGLESv2_PVR_MESA.so.1.17.4948957` = **`5727eaa7…`** (zero-handle guard); stock `ce00fb37…` |
+| Mesa | `libgbm.so.1.0.0` **`3b95d1b8…`** |
+| libdbm | **`fb3b3350…`** (patched); stock `9a496937…` neutral on the GL glitch |
+| session | Cheip OS via tinydm: `/var/lib/tinydm/default-session.desktop` → `cheip.desktop` → `/usr/local/bin/cheip-playbook-session` → `/usr/bin/cheip-shell` |
+| renderer | **software** (`linuxkms-software`), `SLINT_SCALE_FACTOR=1.0`, `SLINT_DRM_FLIP=1` |
+| removed | `catacomb`, `epitaph`, `tabula`, `postmarketos-ui-catacomb(-openrc)`; APKs in `/root/retired-s94/`; **purged 215 packages** — trap 483 |
+| net | `usb0` `169.254.0.1/16` UP, dropbear up; `wlan0` DOWN (NM/dbus/wpa/polkit/elogind/pulse purged — trap 483) |
+| panel | `card0-LVDS-1` connected, `1024x600`, `bl_power` 0 |
+| battery | Full, 100 %, 4.135 V at the wrap-up |
+
+**Device-side changes in session 94 (no flash, no module change, no
+RPMB/NVRAM/MCT write):** `/usr/bin/cheip-shell`;
+`/usr/local/bin/cheip-playbook-session`;
+`/usr/share/wayland-sessions/cheip.desktop` and the tinydm default-session
+link; `/etc/udev/rules.d/99-playbook-tty.rules`; `/etc/init.d/cheip-runtime-dir`;
+`/etc/conf.d/tinydm` `AUTOLOGIN_UID=10000`;
+`~playbook/.local/share/cheip/data.json` `screen_timeout=5`;
+`MESA_LOADER_DRIVER_OVERRIDE=pvr` in `env-wayland.d/60-pvr.sh`.
+Deployed binaries: `/usr/bin/cheip-shell` md5
+`8124437987d68a1df61035b844fe374f`;
+`/usr/local/bin/cheip-playbook-session` md5
+`744eb559a6888a7d4b03e90fcfb87d2d`.  The vendor-stock
+`pvrsrvkm_omap4_sgx540_120.ko` (`56eac1ba…`) replaced the GEM build for the
+glyph test.
+
+**The pvr render node exports — the buffer wall gone; the browser not yet**
+(session 90): `gbm_bo_create(GBM_BO_USE_RENDERING)` on `renderD129` returned
+`fd_for_plane0=6, gbm_bo_get_fd=7` (1.000×); the full WebKit surface chain
+passed 3/3.  Fixes: Mesa `gbm_dri` (`0002-gbm-dumb-buffer-on-render-node.patch`),
+`libdbm` (`dbm.c`: pvr driver, `bpp=32 width=bytes/4`, `cpu_access_prepare`
+uses `get_primary_fd()`); the DDK userspace `PVRDRIGetDeviceTypeFromFd` type-3
+branch is vendor design — don't force it.  `libgbm`/`libEGL_amber` are a
+matched pair.  Session 91 deployed the `libGLESv2` sync-info guard
+(`5727eaa7…`) and session 92/93 named the remaining `EVENT_OBJECT_WAIT` (73)
+fence wedge; captures `kumo-wedge-eventobjectwait-2026-12-08.txt`,
+`kumo-srcsync-guard-run-2026-12-07.txt`, etc.  Closing Kumo wedges the GPU
+(trap 472).  Session 91's two instrumented modules were reverted.

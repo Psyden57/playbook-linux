@@ -1,0 +1,30 @@
+From: PlayBook port <playbook-linux>
+Subject: [PATCH] skia: apply the PowerVR54x R8->ALPHA8 workaround on every platform
+
+The PlayBook SGX540 (GL_RENDERER 'PowerVR SGX 540', kPowerVR54x) shows the
+same driver penalty Flutter saw on MC18: updating an already-drawn GL_R8
+(GL_RED) texture costs whole-texture time (~50 ms at 512x512) while
+GL_ALPHA8 is ~0.4 ms (uploadtime13/14 on the unit). Skia's workaround was
+compiled only under SK_BUILD_FOR_ANDROID; enable it on all platforms so
+A8 masks (glyph and small-path atlases) fall back to ALPHA8.
+---
+--- a/src/gpu/ganesh/gl/GrGLCaps.cpp
++++ b/src/gpu/ganesh/gl/GrGLCaps.cpp
+@@ -4119,13 +4119,15 @@
+         fMipmapSupport = false;
+     }
+ 
+-#ifdef SK_BUILD_FOR_ANDROID
++    // The same PowerVR54x driver penalty applies on the PlayBook SGX540 DDK:
++    // updating an already-drawn R8 (GL_RED) texture costs ~50 ms at 512x512,
++    // while ALPHA8 is ~0.5 ms (measured, session 100 uploadtime13). Apply the
++    // workaround on every platform so A8 masks fall back to ALPHA8.
+     if (ctxInfo.renderer() == GrGLRenderer::kPowerVR54x) {
+         // Flutter found glTexSubImage2D for GL_RED is much slower than GL_ALPHA on the
+         // "MC18 PERSONAL SHOPPER"
+         formatWorkarounds->fDisallowR8ForPowerVRSGX54x = true;
+     }
+-#endif
+ 
+     // Reported on skia-discuss as occurring with these GL strings:
+     // GL_VERSION:  3.1.0 - Build 9.17.10.4459
