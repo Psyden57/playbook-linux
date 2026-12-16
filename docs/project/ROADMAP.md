@@ -418,6 +418,22 @@ command, the three states, the A/B),
   reference, the same GLES workload on both, Cheip Web CPU vs GPU, and
   whether the Waydroid 2D game runs on the GPU or SwiftShader.  Android
   Store verification follows.  See `HANDOFF.md` §3.
+  **Session-102 result (report 300): the gap is explained.**  The SGX is at
+  **192 MHz** (DPLL_PER 192, M7 ÷2) vs the reference's **307.2 MHz**
+  (DPLL_PER 768, M7 ÷5); the DT's 307.2 MHz rate is lost because DPLL_PER is
+  shared with DSS and `pvrsrvkm` never sets a rate.  Per-draw/state cost is
+  still the wall (`pvr-gles-bench`: 400 paths 0.115 ms/path = 46.0 ms/frame;
+  batched 1.94 ms/frame; fill 13.4 ms) — a DDK round-trip, mostly CPU/driver.
+  **Cheip Web is CPU-bound** and never gets GL: the GPU option gates on
+  `/dev/dri/renderD128` (omapdrm; SGX is `renderD129`) and failed/pinned to
+  the CPU path; WebKit's single main thread is 93 % (JS page), 96 %
+  (CSS-only), 18 % (google idle), both cores 73–75 % busy.  **Tower is the
+  shell's built-in Slint/Skia game on the SGX** (not Waydroid/SwiftShader);
+  its ~15 fps is the Skia render/page-flip pacing.  Open: try the
+  DPLL_PER 768 MHz clock in a one-variable boot image (DSS at M5=16 = 96 MHz,
+  M7=5 = 307.2; DPLL_PER writes can glitch the panel), a node-aware browser
+  GPU test (or keep CPU), and the reference QNX GLES A/B (not run — unit on
+  Linux).
 
 * **(7a-waydroid) Android apps through Waydroid — OPEN (session 100; follows
   the GPU question in session 102).** Kernel options enabled (binder IPC+fs, PSI, veth, pids/cpuset
@@ -428,6 +444,24 @@ command, the three states, the A/B),
   `cannot find target node`; at the session-101 close Session was STOPPED,
   Vendor MAINLINE. No Android app verified end-to-end yet. **Closes when** a
   Store Android app installs and opens reliably (network and IME included).
+  **Session-102 result (report 300 §5): the blocker is before install.**
+  Starting the session/container via the helper + `waydroid session start`
+  reaches Session RUNNING / Container RUNNING and a working
+  `/dev/binderfs/binder` (chmod 666), with both `/dev/dri/renderD128` and
+  `renderD129` exposed — but **`sys.boot_completed` never becomes 1**.  The
+  guest uses ANGLE over **SwiftShader Vulkan** (`vulkan.pastel.so`, renderer
+  `ANGLE (Google, Vulkan 1.2.0 (SwiftShader Device (LLVM 10.0.0)),
+  SwiftShader driver-5.0.0)`; cfg/waydroid.prop `ro.hardware.egl=swiftshader`
+  → guest `egl=angle`, `vulkan=pastel`, `gralloc=default`,
+  `gralloc.gbm.device=/dev/dri/renderD128`=omapdrm), and **SurfaceFlinger
+  SIGSEGVs in `sw::DrawCall::setupSolidTriangles` in a restart loop**
+  (`init.svc.surfaceflinger=restarting`, `zygote=stopping`; logcat 1976 fatal
+  lines).  Host PSI works; the guest's `libpsi` trigger write fails EINVAL.
+  `/var/lib/cheip/android-soft` remains.  **Next:** choose a rendering route
+  that can boot (a different EGL/Vulkan backend or Lineage image; SwiftShader
+  is the only option if the closed DDK cannot serve Android's gralloc/EGL) —
+  then the Store install/launch check.  Capture
+  `docs/captures/playbook-live-2026-12-16-waydroid-swiftshader-crash.txt`.
 
 * **(7a-port-boot) CLOSED (session 96)** — the production series
   0001-0010 boots without `0900` (0010 backend extraction + 0009 rewrite,

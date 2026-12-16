@@ -5485,3 +5485,54 @@ capture `docs/captures/playbook-live-2026-12-15-boot-stall-smc-cpu1.txt`;
 `local/work/build96/session101/` (raw ring dumps + decoded logs + r7 config);
 `initramfs/rpmb.c`; `local/work/build96/imgpmb10/kernel.img` (crc `0x25A28CD3`);
 pmaports `linux-blackberry-playbook` r10.
+
+## 157. The browser stays on the CPU path; the GPU toggle is not to be flipped until the render-node wiring is fixed; the SGX clock is a separate open experiment (session 102)
+
+**Decision.** Cheip Web remains on its **CPU path** on the PlayBook
+(`~/.local/share/cheip-web/gpu = 0`; `GSK_RENDERER=cairo`,
+`GDK_DISABLE=gl,vulkan`, WebKit `HardwareAccelerationPolicy.NEVER`).  The
+"Faster scrolling (GPU)" option must not be re-enabled or judged until the
+render-node wiring is corrected — both `cheip-web` `gpu_wanted()` and the
+shell's `wl.rs render_node()` (linux-dmabuf v4 feedback) use
+`/dev/dri/renderD128`, which on this board is **omapdrm**; the SGX is
+**`renderD129`**.  The SGX clock experiment (DPLL_PER 768 MHz / M7 ÷5 =
+307.2 MHz) is recorded as the first open hardware-side experiment, to be done
+in a one-variable boot image, not live.
+
+**Why.** Session 102 measured the gap (report 300): (a) the SGX runs at
+**192 MHz** on Linux (`dpll_per_ck` 192, `dpll_per_m7x2_ck` 192,
+`sgx_clk_mux` 192) vs **307.2 MHz** on the 1917 reference (DPLL_PER 768, M7
+÷5; reports 185/118/223); the DT's 307.2 MHz `&sgx_module` rate is lost
+because `dpll_per` is shared with DSS and the closed `pvrsrvkm` never sets a
+rate; (b) per-draw/state cost is still the wall (`pvr-gles-bench` at 192 MHz:
+femtovg-like 400 paths 0.115 ms/path = 46.0 ms/frame, batched 1.94 ms/frame,
+fill 13.4 ms) and is a DDK round-trip, not fill; (c) Cheip Web is CPU-bound
+(WebKit main thread 93–96 % on animated pages, 18 % on loaded google; GTK
+10–20 %, shell 10–20 %; both cores 73–75 % busy) and never gets GL because
+the GPU path is keyed to omapdrm and failed → the self-fallback wrote `gpu =
+0`; the operator found the GPU mode "way slower and not even work right",
+consistent with the closed DDK's dmabuf/EGL export limits (sessions 89/90)
+and the SGX540 whole-texture `glTexSubImage2D` cost (traps 507/509);
+(d) "Tower" is the shell's built-in Slint/Skia game on the SGX (not Waydroid
+/SwiftShader); its ~15 fps is the Skia render/page-flip pacing (the cap pref
+is `frame_rate`, absent → panel 60 fixed; the `fps` pref is the overlay).
+Waydroid/Lineage 20 does not boot (SurfaceFlinger SIGSEGV in SwiftShader
+Vulkan `vulkan.pastel.so sw::DrawCall::setupSolidTriangles`), so the Store
+check is blocked before install (report 300 §5; capture
+`docs/captures/playbook-live-2026-12-16-waydroid-swiftshader-crash.txt`).
+
+**Constraint.** No media/rootfs/kernel change was made in session 102; the
+GPU clock experiment and any renderD129-aware browser change are follow-ups.
+Do not change DPLL_PER on the live unit (it can glitch the panel — reports
+118/190); test as a single-variable boot image with the fallback ready.  The
+reference-side GLES A/B (the 1917 minimal oracle) was not run: the unit was
+on Linux.  The browser profile's manual-launch caveat (the shell only shows
+windows it opens through its UI) is recorded in the session note.
+
+**Evidence.** `docs/reports/300-gpu-ui-performance-gap-2026-12-16.md`;
+`docs/sessions/session-102.md`; traps 519–522;
+`local/work/cheip-os/shell/src/{wl.rs,ctl_wl.rs,ctl_games.rs,ctl_settings.rs}`
+and `system/cheip-web/cheip-web`;
+`local/kernel-tree/drivers/gpu/drm/pvrsgx/1.17.4948957/eurasia_km/`
+(omap system code, Makefile, `sysconfig-am4.h`); `omap443x.dtsi`,
+`omap4-winchester.dts`, `omap44xx-clocks.dtsi`; `local/work/build102/pvr-gles-bench`.

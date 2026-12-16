@@ -1,0 +1,72 @@
+Waydroid / Lineage 20 ARM on the PlayBook (Linux 7.3.3 #11-winchester) —
+boot-loop evidence, 2026-12-16 (session 102).
+
+Context: host (Linux) started the container with
+  /usr/libexec/cheip/cheip-helper android start
+  su playbook ... waydroid session start
+Waydroid: Session RUNNING, Container RUNNING, Vendor MAINLINE;
+/dev/binder -> /dev/binderfs/binder (binderfs mounted, chmod 666).
+Guest props loaded: ro.hardware.egl = swiftshader (waydroid.cfg/waydroid.prop);
+what the guest reports:
+  [ro.hardware.egl]: [angle]
+  [ro.hardware.gralloc]: [default]
+  [ro.hardware.vulkan]: [pastel]
+  [gralloc.gbm.device]: [/dev/dri/renderD128]
+  [sys.boot_completed]: []            (never 1; >10 min)
+  [init.svc.surfaceflinger]: [restarting]
+  [init.svc.zygote]: [stopping]
+  [init.svc.bootanim]: [stopped]
+
+Guest logcat (timestamp lines truncated; recovered with
+  lxc-attach -P /var/lib/waydroid/lxc -n waydroid --clear-env -- /system/bin/logcat -d):
+
+12-16 06:27:50.751  2286  2291 I RenderEngine: OpenGL ES informations:
+12-16 06:27:50.751  2286  2291 I RenderEngine: vendor    : Google Inc. (Google)
+12-16 06:27:50.751  2286  2291 I RenderEngine: renderer  : ANGLE (Google, Vulkan 1.2.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver-5.0.0)
+12-16 06:27:50.751  2286  2291 I RenderEngine: version   : OpenGL ES 3.1.0 (ANGLE 2.1.20440 git hash: 353815e0d958)
+...
+12-16 06:31:12.853  3377  3383 F DEBUG   : signal 0 (SIGSEGV), code 2 (SEGV_ACCERR), fault addr --------
+12-16 06:31:12.853  3377  3383 F DEBUG   : backtrace:
+12-16 06:31:12.853  3377  3383 F DEBUG   :       #00 pc 0001b810  <anonymous:b6581000>
+12-16 06:31:12.853  3377  3383 F DEBUG   :       #01 pc 002c3231  /vendor/lib/hw/vulkan.pastel.so (sw::DrawCall::setupSolidTriangles(vk::Device*, sw::Triangle*, sw::Primitive*, sw::DrawCall const*, int)+84) (BuildId: 176f0a8b928801e6efba3b87eed0390b)
+12-16 06:31:12.853  3377  3383 F DEBUG   :       #02 pc 002c7c9f  /vendor/lib/hw/vulkan.pastel.so (std::__1::__function::__func<sw::DrawCall::run(...)::$_1, ...>::operator()()+218) (BuildId: 176f0a8b928801e6efba3b87eed0390b)
+12-16 06:31:12.853  3377  3383 F DEBUG   :       #03 pc 0038d9c8  /vendor/lib/hw/vulkan.pastel.so (marl::Scheduler::Worker::runUntilIdle()+744)
+12-16 06:31:12.853  3377  3383 F DEBUG   :       #04 pc 0038d600  /vendor/lib/hw/vulkan.pastel.so (marl::Scheduler::Worker::run()+480)
+12-16 06:31:12.854  3377  3383 F DEBUG   :       #05 pc 00390264  /vendor/lib/hw/vulkan.pastel.so (marl::Scheduler::Worker::start()::$_1 ...)
+12-16 06:31:12.893    40    40 E tombstoned: Tombstone written to: tombstone_05
+12-16 06:31:12.923   952   952 D android.hardware.graphics.composer@2.1-service: destroying composer client
+12-16 06:31:12.944  3291  3291 E libpsi  : /proc/pressure/memory write failed for psi stall type 'some'; errno=22
+12-16 06:31:12.944  3291  3291 E LowMemDetector: Failed to register psi trigger
+
+Later logcat count: 1976 lines matching "F DEBUG|Fatal signal"; the process
+keeps dying:
+  Cmdline: /system/bin/surfaceflinger
+  pid: 3508, tid: 3513, name: Thread<00>  >>> /system/bin/surfaceflinger <<<
+  uid: 1000
+  signal 0 (SIGSEGV), code 2 (SEGV_ACCERR), fault addr --------
+  ... /vendor/lib/hw/vulkan.pastel.so (sw::DrawCall::setupSolidTriangles+84)
+  SurfaceComposerClient: ComposerService remote (surfaceflinger) died
+  init: failed to createProcessGroup(1000, ...) for service 'surfaceflinger'
+  init: Control message: Could not find 'aidl/SurfaceFlinger' ...
+
+Guest dmesg tail at the same point (init/libprocessgroup noise):
+  libprocessgroup: Failed to make and chown /sys/fs/cgroup/uid_1000: Read-only file system
+  init: failed to set task profiles
+  init: Control message: Could not find 'aidl/SurfaceFlinger' for ctl.interface_start
+
+Host side at the same time:
+  /proc/pressure/memory readable (PSI present):
+    some avg10=51.85 avg60=62.71 avg300=49.72 total=338087927
+    full avg10=22.42 avg60=21.49 avg300=14.04 total=100982379
+  host /proc/loadavg ~9-10 while the container booted/crashed.
+  waydroid log: lxc-start cgfsng "Resource busy - Could not enable
+  '+cpuset +cpu +io +memory +pids' controllers in the unified cgroup 8"
+  (twice), lxc-info RUNNING.
+
+Disposition: container/session stopped again
+  su playbook ... waydroid session stop
+  /usr/libexec/cheip/cheip-helper android stop
+  rc-service waydroid-container stop
+  waydroid status -> Session STOPPED, Vendor MAINLINE.
+No app was installed; no Android app verified.  /var/lib/cheip/android-soft
+remains present (mtime Dec 15 14:31).

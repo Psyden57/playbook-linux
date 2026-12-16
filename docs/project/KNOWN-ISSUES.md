@@ -6098,6 +6098,64 @@ report 121 §3/§11/§12.
            SMC user must also run on CPU 0.  (Session 101; DECISIONS §156;
            `docs/captures/playbook-live-2026-12-15-boot-stall-smc-cpu1.txt`.)
 
+519. **Cheip Web's GPU option is keyed to `/dev/dri/renderD128` = omapdrm on
+           the PlayBook; the SGX is `renderD129`.**  Both `cheip-web`
+           `gpu_wanted()` (tests `/dev/dri/renderD128` exists) and the shell's
+           `wl.rs render_node()` (linux-dmabuf v4 feedback) hardcode
+           `renderD128`.  On the PlayBook `card0`/`renderD128` is omapdrm and
+           `card1`/`renderD129` is `pvrsrvkm`; the GPU start fails, the
+           self-fallback writes `~/.local/share/cheip-web/gpu = 0`, and the CPU
+           path forces `GSK_RENDERER=cairo`, `GDK_DISABLE=gl,vulkan`, WebKit
+           `HardwareAccelerationPolicy.NEVER`.  The operator found the GPU
+           option "way slower and not even work right" — the closed DDK's
+           dmabuf/EGL export limits (sessions 89/90) and the
+           SGX540 whole-texture `glTexSubImage2D` cost (traps 507/509) work
+           against GPU page tiles too.  Do not flip the GPU pref until the node
+           wiring is fixed and a GPU browser test passes; keep the browser on
+           the CPU path.  (Session 102; report 300 §3.)
+
+520. **The SGX clock is 192 MHz under Linux vs 307.2 MHz on the 1917
+           reference.**  Live `clk_summary`: `dpll_per_ck` 192 MHz,
+           `dpll_per_m7x2_ck` 192 MHz, `sgx_clk_mux`
+           (`l3-gfx-clkctrl:0000:24`) 192 MHz; the reference's DPLL_PER is
+           768 MHz (CLKSEL `0x2801`), M7 ÷5 = 307.2 MHz (reports 185 §1/118
+           §7.2/223).  The DT `assigned-clock-rates` 307 200 000 on
+           `&sgx_module` is lost because `dpll_per` is shared with DSS
+           (`dpll_per_m5x2_ck` 96 MHz); the closed `pvrsrvkm` never sets a
+           rate (no `clk_set_rate`; no `sgxfreq` built for omap4;
+           `SYS_SGX_CLOCK_SPEED = 200000000` is only a timing constant).  A
+           768 MHz DPLL_PER can serve DSS at M5=16 (96 MHz) and SGX at M7=5
+           (307.2) within max-div 31, but reprogramming DPLL_PER live glitches
+           the panel (reports 118/190): test as a one-variable boot image.
+           (Session 102; report 300 §1.)
+
+521. **Waydroid / Lineage 20 ARM does not boot: SurfaceFlinger crash-loops in
+           SwiftShader Vulkan (ANGLE).**  Container + session RUN, binder
+           works (`/dev/binderfs/binder`, chmod 666) and both render nodes are
+           exposed, but `sys.boot_completed` never becomes 1.  Guest
+           RenderEngine is `ANGLE (Google, Vulkan 1.2.0 (SwiftShader Device
+           (LLVM 10.0.0)), SwiftShader driver-5.0.0)` and SurfaceFlinger
+           SIGSEGVs (`SEGV_ACCERR`) in
+           `/vendor/lib/hw/vulkan.pastel.so sw::DrawCall::setupSolidTriangles`
+           in a restart loop (`init.svc.surfaceflinger=restarting`,
+           `zygote=stopping`; logcat 1976 fatal lines).  Guest props
+           `ro.hardware.egl=angle`, `ro.hardware.vulkan=pastel`,
+           `ro.hardware.gralloc=default`, `gralloc.gbm.device=/dev/dri/renderD128`
+           (omapdrm) while `waydroid.cfg` says `swiftshader`.  Host PSI is
+           present but the guest's `libpsi` trigger write fails EINVAL.
+           `/var/lib/cheip/android-soft` stays present.  No Android app has
+           been installed or launched; settle the rendering route before the
+           Store check.  (Session 102; report 300 §5; capture
+           `docs/captures/playbook-live-2026-12-16-waydroid-swiftshader-crash.txt`.)
+
+522. **The shell frame-rate cap is the `frame_rate` pref, not `fps`.**  The
+           `cheip` `data.json` pref `"fps": "0"` is the *show frame rate*
+           overlay toggle; the cap key is `frame_rate` (`ctl_settings.rs`
+           `fps_pref`, `apply_frame_rate`), absent ⇒ panel rate (60 fixed,
+           shell log `fps: fixed 60 (panel 60 Hz)`).  The ~32 fps main /
+           Tower ~15 fps ceiling is the Skia render time vs the DRM page flip
+           (trap 510), not a 30 fps setting.  (Session 102; report 300 §4.)
+
 ## 3. Corrections to older reports
 These corrections are preserved deliberately.
 

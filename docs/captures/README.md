@@ -350,3 +350,10 @@ CPU-1 monitor SMC reproduction:
 | file | what it shows |
 |---|---|
 | `playbook-live-2026-12-15-boot-stall-smc-cpu1.txt` | Hung r9 and r8 boot logs recovered from the persistent DEBUG_LL ring in DRAM (`0x90000000`, `RHND` handoff): r9 stops after the first `random: pbrpmb: uninitialized urandom read` at 1.759796 s (WDT2 already reprogrammed to 58.6 s at 0.444 s; `/init` ran at 1.439 s); r8 stops after the second nonce read at 1.732452 s.  Also the r7 `taskset` matrix: `counter`/`read` (MMC only) succeed on CPU 0 and CPU 1, `blockscan` (adds `/dev/pbunseal` SMC) succeeds on CPU 0 and **freezes the unit from CPU 1**.  QNX `rpmb-omap4` carries the same `can't set runmask` string.  Validation builds: topup-off 6/6 reboots, pinned+topup 6/6 reboots, r10 automatic top-up write `0x1d -> 0x32 PASS`, then `0x31` no-write. |
+
+Session **102** added one — the Android/Waydroid boot-loop evidence (Section
+§3b of the session):
+
+| file | what it shows |
+|---|---|
+| `playbook-live-2026-12-16-waydroid-swiftshader-crash.txt` | Waydroid/Lineage 20 ARM started via the Cheip helper + `waydroid session start`: Session/Container RUNNING, `/dev/binderfs/binder` mounted, both `/dev/dri/renderD128` (omapdrm) and `renderD129` (pvr) exposed, yet **`sys.boot_completed` never 1** (>10 min).  Guest RenderEngine = `ANGLE (Google, Vulkan 1.2.0 (SwiftShader Device (LLVM 10.0.0)), SwiftShader driver-5.0.0)`; **SurfaceFlinger loops with `signal 0 (SIGSEGV), code 2 (SEGV_ACCERR)` in `/vendor/lib/hw/vulkan.pastel.so sw::DrawCall::setupSolidTriangles+84`** (logcat 1976 `F DEBUG`/`Fatal signal` lines; `init.svc.surfaceflinger=restarting`, `zygote=stopping`).  Guest props `ro.hardware.egl=angle`, `ro.hardware.vulkan=pastel`, `ro.hardware.gralloc=default`, `gralloc.gbm.device=/dev/dri/renderD128` (omapdrm) while `waydroid.cfg`/`waydroid.prop` say `ro.hardware.egl=swiftshader`.  Host PSI readable (`some avg10=51.85`); guest `libpsi: /proc/pressure/memory write failed ... errno=22` and `LowMemDetector: Failed to register psi trigger`.  Container/session stopped again; no Android app installed/launched. |
