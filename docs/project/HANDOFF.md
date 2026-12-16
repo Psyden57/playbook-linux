@@ -16,10 +16,11 @@ session-101 close. See `docs/sessions/NUMBERING.md`.
 > `0x1d -> 0x32`, `PASS`). Android Store verification was deferred to session
 > 102.
 
-> **THE ONE JOB NEXT: verify an Android Store app install/launch end-to-end
-> on the running Waydroid session.** The unit is on r10 + Cheip; Waydroid
-> `Session` was **STOPPED** (Vendor MAINLINE) at the session-101 close and no
-> Android app has been verified yet.
+> **THE ONE JOB NEXT: explain the Linux GPU/UI performance gap (operator,
+> session-101 close).** The SGX540 composites a full frame in 0.4–1.4 ms, but
+> the closed DDK charges ~0.16 ms per draw, the Skia shell is paced at ~32 fps,
+> the browser is very slow and the SGX core clock/OPP under Linux is
+> unmeasured.  Android Store verification (§3b) follows.
 
 ## 0. Documents to follow (read these first)
 
@@ -116,7 +117,67 @@ Fallbacks above; FemtoVG backups as listed; quiet readback
   `docs/captures/playbook-live-2026-12-15-boot-stall-smc-cpu1.txt`).  The
   `0x88000000` mirror may be overwritten by the readback kernel's own `rlog`.
 
-## 3. THE ONE JOB — verify Android Store app install/launch end-to-end
+## 3. THE ONE JOB — explain the Linux GPU/UI performance gap
+
+**Question (operator).** On the reference OS the UI is a locked 60 fps and
+2011-era 2D/3D games (Angry Birds, GTA 3) run well; on Linux a simple 2D game
+can sit at ~15 fps and the browser is very slow.  Split the gap into
+(a) GPU clock/throughput, (b) CPU/WebKit/Android work, (c) frame pacing, and
+(d) what the reference does natively that we do not.
+
+**Already measured (do not re-derive).**
+- The SGX540 composites a full 1024×585 frame in **0.4–1.4 ms render /
+  0.1–3 ms swap** (session 89).
+- Per-draw cost in the closed DDK is **~0.16 ms** (400 draws over one VBO =
+  63 ms; the same geometry as one indexed draw = 0.1 ms), while fill rate is
+  fine (12.3 Mpix blended overdraw = 30–40 ms).  Batching is the cure
+  (DECISIONS §148, trap 485).
+- Skia OpenGL is live and smooth; **~32 fps main / 20–28 fps Settings is
+  pacing**: render ~18.4 ms is just over the 16.6 ms vblank, `renderer/skia.rs`
+  waits for the previous page flip and the pacer adds a half-refresh wait
+  (trap 510).  The panel is 1024×600 @ 60 Hz.
+- The reference uses RIM's own QNX graphics stack (`winmgr`/`displayHAL`) and
+  the DISPC GFX overlay scans our buffer (reports 118/124), so composition does
+  not need a GPU draw per layer.
+- Cheip Web "opens but is very slow": **no profile yet** of WebKit CPU vs GPU.
+- **The SGX core clock/OPP under Linux is unknown.**  The vendor `pvrsrvkm`
+  owns it; there is no GPU devfreq, and `clk_summary` shows no `sgx` clock
+  (only `l3-gfx-clkctrl` at 192 MHz).  This is the biggest unmeasured
+  hardware-side variable.
+
+**Experiments, in order (one variable per boot).**
+1. **SGX clock/OPP: Linux vs reference.**  Find the clock the vendor driver
+   programs (source in `local/kernel-tree/drivers/gpu/drm/pvrsgx/…`; PVR
+   debugfs counters, or `devmem` the CM/DPLL registers) and read the same
+   state on the 1917 oracle (`qconn`/ssh, `/pps`, or its HAL logs).  If Linux
+   runs the SGX at a lower OPP, that is the first fix; if they match, the gap
+   is software.
+2. **Same-workload GPU A/B.**  The existing `tools/bench/gpu/pvr-gles-bench.c`
+   gives Linux per-draw vs batched and fill numbers.  If time allows, build the
+   same GLES2 client with the QNX 6.6 toolchain
+   (`local/toolchains/qnx660-master`) and run it on the minimal 1917 oracle
+   (report 207).  A matching per-draw cost on QNX means the DDK/hardware; a
+   much lower one implicates our driver/DDK bridge.
+3. **Browser profile.**  Run Cheip Web on a fixed local page and on
+   google.com; record per-process CPU (`/proc/<pid>/stat`, `top`), WebKit
+   thread activity, and whether the GPU is idle-waiting or saturated.  Split
+   layout/paint/JS CPU from GPU time.  CPU-bound → WebKit/CPU problem;
+   GPU-bound → count draws per frame.
+4. **The 2D game.**  Identify it and where it runs.  Under Waydroid, check
+   `getprop ro.hardware.egl`/`gralloc` and whether the helper selected
+   SwiftShader (`/var/lib/cheip/android-soft`); software rendering would
+   explain ~15 fps directly.  As a native GL client, count its draws per frame
+   (0.16 ms each).
+5. **Frame pacing.**  Only after 1–4: if render is under 16.6 ms, the pacer /
+   page-flip serialisation is the 60 fps blocker (trap 510).
+
+**What each outcome means.**  Low SGX OPP under Linux → fix clock/OPP.
+Per-draw cost much worse than QNX → driver/bridge overhead.  GPU idle while a
+core is busy → CPU-bound (WebKit/Android), optimise there.  Android on
+SwiftShader → fix GPU selection before judging the app.  Deliverable: a short
+report with the numbers and which of these is true.
+
+## 3b. AFTER THE GPU QUESTION — verify Android Store app install/launch end-to-end
 
 **Start state (session-101 close).** `waydroid status` shows Session STOPPED,
 Vendor MAINLINE; the container supervisor may be running
@@ -200,7 +261,7 @@ interface; if IME is missing, check the guest input service.  The goal closes
 ## 5. What could not be verified
 
 * **Android Store app install/launch end-to-end** on Waydroid/Lineage 20:
-  Session was STOPPED at the close; *settle with* §3.
+  Session was STOPPED at the close; *settle with* §3b.
 * **Quiet readback image's occasional hang:** UP (`maxcpus=1`), not the CPU-1
   SMC path; reproduce/capture if it matters.
 * **Kernel-side CPU-0 enforcement for monitor SMC users:** only `pbrpmb` pins
@@ -239,11 +300,12 @@ itself to CPU 0 (initramfs/rpmb.c).  Waydroid status at the close:
 Session STOPPED, Vendor MAINLINE; /dev/binder absent; no Android app
 verified yet.
 
-THE ONE JOB: verify an Android Store app install/launch end-to-end on
-the running Waydroid session (HANDOFF §3): start session/container,
-waydroid status, sys.boot_completed, Store Android install/launch,
-network + IME, GPU vs SwiftShader; record logs/state.  Do not re-derive
-the boot-stall fix.
+THE ONE JOB: explain the Linux GPU/UI performance gap (HANDOFF §3)
+before anything else: measure the SGX clock/OPP under Linux vs the 1917
+reference, run the same GLES workload on both if possible, profile Cheip
+Web (CPU vs GPU), and check whether the 2D game under Waydroid is on the
+GPU or SwiftShader.  Do not re-derive the boot-stall fix.  Android Store
+verification is HANDOFF §3b, after the GPU question.
 
 BENCH: SSH root@172.16.42.1 (host adds 172.16.42.2/24 to
 enp8s0f3u1i2 first); ACM /dev/ttyACM0 after pkexec chmod 666.

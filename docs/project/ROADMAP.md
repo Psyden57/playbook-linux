@@ -413,9 +413,14 @@ command, the three states, the A/B),
   SmallPathRenderer disabled; forced partial and tile bands rejected
   (trap 510). Remaining: 60 fps (vblank serialisation + pacer +
   render ~18.4 ms over 16.6 ms; needs a shell change). DECISIONS §154.
+  **Session-101 direction (operator): investigate the Linux GPU/UI
+  performance gap first next session** — SGX clock/OPP Linux vs the
+  reference, the same GLES workload on both, Cheip Web CPU vs GPU, and
+  whether the Waydroid 2D game runs on the GPU or SwiftShader.  Android
+  Store verification follows.  See `HANDOFF.md` §3.
 
-* **(7a-waydroid) Android apps through Waydroid — OPEN (session 100; next job
-  session 102).** Kernel options enabled (binder IPC+fs, PSI, veth, pids/cpuset
+* **(7a-waydroid) Android apps through Waydroid — OPEN (session 100; follows
+  the GPU question in session 102).** Kernel options enabled (binder IPC+fs, PSI, veth, pids/cpuset
   cgroups, FUSE, checksum), matching modules installed, Waydroid initialised
   with Lineage 20 images (helper `response[-1]` bug fixed); session and
   container were RUNNING (`IP UNKNOWN`), but at the final check Session was

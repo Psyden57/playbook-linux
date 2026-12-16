@@ -1,6 +1,6 @@
 # Current state
 
-## Current state — 2026-12-15 (session 101 close: post-flash boot stall root-caused and fixed — CPU-1 monitor SMC hang; pbrpmb pinned to CPU 0, r10 top-up verified; Android Store verification next)
+## Current state — 2026-12-15 (session 101 close: post-flash boot stall root-caused and fixed — CPU-1 monitor SMC hang; pbrpmb pinned to CPU 0, r10 top-up verified; GPU/UI performance investigation next)
 
 **The post-flash boot stall is solved (session 101).** The hang at the two Tux
 logos with a frozen cursor and no USB is the boot-time `/init` → `/pbrpmb`
@@ -29,13 +29,20 @@ bwrap/browser work (slow); Store Linux installs fixed (`apk info -e` helper);
 the OTA block was narrowed so the Store Android catalog works; Waydroid
 kernel options enabled with Lineage 20 images initialised.
 
-**Android verification is the next job.** `waydroid status` at the session-101
-close: **Session STOPPED**, Vendor MAINLINE (the images/init from session 100
-remain; `/dev/binder` absent at the wrap-up read).  No Android Store app has
-been verified installed/launched yet.  `cheip-shell` 0.6.42-r2 apk, QNX capture
-(buttons/accel/magnetometer), NM autoconnect, console SIGSEGV and upstream gaps
-remain queued.  A quiet-readback-image hang observed by the operator has no
-CPU-1 path (`maxcpus=1`) and remains open/low priority.
+**The GPU/UI performance gap is the next job (operator, session-101 close).**
+The SGX540 composites a full frame in 0.4–1.4 ms, but the closed DDK charges
+~0.16 ms per draw, the Skia shell is paced at ~32 fps, the browser is very
+slow and the SGX core clock/OPP under Linux is unmeasured; the reference UI
+runs at 60 fps.  Plan: measure the SGX OPP Linux vs reference, run the same
+GLES workload on both if possible, profile Cheip Web (CPU vs GPU), and check
+whether the 2D game under Waydroid is GPU or SwiftShader (HANDOFF §3).
+**Android verification follows (HANDOFF §3b).** `waydroid status` at the
+session-101 close: **Session STOPPED**, Vendor MAINLINE (the images/init from
+session 100 remain; `/dev/binder` absent at the wrap-up read).  No Android
+Store app has been verified installed/launched yet.  `cheip-shell` 0.6.42-r2
+apk, QNX capture (buttons/accel/magnetometer), NM autoconnect, console SIGSEGV
+and upstream gaps remain queued.  A quiet-readback-image hang observed by the
+operator has no CPU-1 path (`maxcpus=1`) and remains open/low priority.
 
 **Bench at the session-101 close — measured from media/unit this session.**
 
