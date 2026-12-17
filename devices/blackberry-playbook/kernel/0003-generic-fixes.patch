@@ -309,3 +309,47 @@ Files:
 +		dev_info(&(d)->gadget->dev , fmt , ## args); } while (0)
  
  #endif	/* __LINUX_USB_COMPOSITE_H */
+
+--- a/drivers/input/misc/twl4030-pwrbutton.c
++++ b/drivers/input/misc/twl4030-pwrbutton.c
+@@ -36,16 +36,26 @@
+ struct twl_pwrbutton_chipdata {
+ 	u8 status_reg;
+ 	bool need_manual_irq;
++	bool active_low;
+ };
+ 
+ static const struct twl_pwrbutton_chipdata twl4030_chipdata = {
+ 	.status_reg = 0xf,
+ 	.need_manual_irq = false,
++	.active_low = false,
+ };
+ 
+ static const struct twl_pwrbutton_chipdata twl6030_chipdata = {
+ 	.status_reg = 0x2,
+ 	.need_manual_irq = true,
++	/*
++	 * The TWL6030 PWRON key is active-low and STS_HW_CONDITIONS bit 0
++	 * reports the pin level (0 pressed, 1 released); the TWL4030 status
++	 * bit is already a pressed flag.  Measured on the PlayBook: without
++	 * the inversion a press reports KEY_UP and the release KEY_DOWN, so
++	 * the key stays stuck down in the input core.
++	 */
++	.active_low = true,
+ };
+ 
+ static irqreturn_t powerbutton_irq(int irq, void *_pwr)
+@@ -57,8 +67,12 @@
+ 
+ 	err = twl_i2c_read_u8(TWL_MODULE_PM_MASTER, &value, pdata->status_reg);
+ 	if (!err)  {
++		bool pressed = !!(value & PWR_PWRON_IRQ);
++
+ 		pm_wakeup_event(pwr->dev.parent, 0);
+-		input_report_key(pwr, KEY_POWER, value & PWR_PWRON_IRQ);
++		if (pdata->active_low)
++			pressed = !pressed;
++		input_report_key(pwr, KEY_POWER, pressed);
+ 		input_sync(pwr);
+ 	} else {
+ 		dev_err(pwr->dev.parent, "twl4030: i2c error %d while reading"

@@ -5610,3 +5610,31 @@ MB/s and ~870).
 oracle-regs.txt}`; capture
 `docs/captures/playbook-live-2026-12-16-qnx-clocks-and-memory.txt`;
 `tools/bench/membw.c`; report 301; report 263 §4b.
+
+## 160. The reference DRAM-latency figure is a QNX `rand()` artifact; the memory path is not the fix target (session 104)
+
+**Decision.**  The "reference reads DRAM 6x faster" result of session 103 is
+withdrawn.  `membw.c`'s Fisher-Yates shuffle uses `rand() % (i + 1)`; QNX's
+`RAND_MAX` is 32767, so the permutation is biased and the pointer chase keeps
+87.5 % L2 hits (simulation) instead of ~22 %.  Running the same biased chain
+builder on Linux measured **50.8 ns at 4 MiB and 53.9 ns at 64 MiB**
+(uniform: **210.7 / 285.5 ns**, `tools/bench/chasebias.c`), reproducing the
+reference's 47.2 ns on the same hardware.  Future cross-OS memory A/Bs use an
+explicit 32-bit PRNG for the shuffle.
+
+**Why.** The latency ladder's TLB-boundary step and the PL310/TLB candidates
+were all properties of the biased permutation.  The 4 MiB kernel-direct-map
+chase (1 MiB sections, no TLB misses) still measures ~201 ns, and changing
+PL310 latency/AUX/DPLL autoidle changed nothing.  EMIF/DDR/L3 registers are
+identical on both OSes.
+
+**Constraint.** The sequential-read arm still differs (QNX 0.32–0.44 GB/s vs
+Linux 0.16, 0.52 with software PLD); it is a separate open question needing
+the reference PL310 `PREFETCH_CTRL`/`POWER_CTRL` and ACTLR (a reference boot)
+or one binary on both OSes.  Do **not** write PL310 registers directly from
+non-secure Linux: it wedged the unit with no watchdog recovery (session 104).
+
+**Evidence.** `docs/sessions/session-104.md`; trap 532; report 301; session-103
+note; `tools/bench/chasebias.c`; `local/work/build104/{chasebias.out,
+membw-r13-baseline.txt,membw-r14-pl310-latency.txt,membw-r18-aux.txt,
+membw-r21-prefetch.txt,r19-chase.txt}`.

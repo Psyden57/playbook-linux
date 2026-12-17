@@ -6317,6 +6317,20 @@ report 121 §3/§11/§12.
            (`0x000`/`0x111` on the reference vs the DTS `<3 3 3>` → `0x222`;
            AUX `0x1E070000` vs Linux `0x7E470000`).  Not yet isolated.
            (Session 103; updates trap 523.)
+           **Session-104 correction (superseded):** the 47 ns is a QNX
+           `rand()` shuffle artifact (trap 532); the Linux hardware latency
+           registers were already `0x000`/`0x111`, the DTS values never
+           applied (duplicate L2 node), and the TLB was not the cause.
+
+532. **QNX's `RAND_MAX = 32767` biases `membw.c`'s Fisher-Yates shuffle; the
+           reference's ~47 ns DRAM latency was that bias, not faster memory.**
+           QNX `stdlib.h` defines `RAND_MAX 32767u`, so `rand() % (i + 1)` for
+           `i > 32767` only reaches the low 32K entries.  On Linux the same
+           chain builder with that bias measures 4 MiB **50.8 ns**, 64 MiB
+           **53.9 ns**, versus uniform **210.7 / 285.5 ns**
+           (`tools/bench/chasebias.c`).  An L2 simulation gives 87.5 % hits for
+           the biased 4 MiB walk vs 21.8 % uniform.  Use an explicit 32-bit
+           PRNG for any cross-OS shuffle A/B.  (Session 104.)
 
 ## 3. Corrections to older reports
 These corrections are preserved deliberately.

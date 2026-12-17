@@ -1433,34 +1433,53 @@ Files:
  		fck = clk_round_rate(dss->dss_clk, max_dss_fck);
  	} else {
  		prate = clk_get_rate(dss->parent_clk);
-@@ -1457,6 +1467,31 @@
+@@ -1457,6 +1467,50 @@
  	if (r)
  		goto err_put_clocks;
  
 +	/*
-+	 * PlayBook (winchester): the DSS functional clock is the DISPC's core
-+	 * clock, and on this board the boot chain leaves it at 48 MHz
-+	 * (dpll_per_m5x2) while the panel's pixel clock is 50.4 MHz.  The
-+	 * reference OS runs the same DSS at 100.8 MHz.  A core clock below the
-+	 * pixel clock is the kind of marginality that shows up as an unstable
-+	 * picture, so ask the parent for the reference's rate; the log line
-+	 * says whether the clock tree allowed it.  Report 133.
++	 * PlayBook (winchester): the board has the SGX on dpll_per_m7x2 and
++	 * the reference runs DPLL_PER at 768 MHz with M5=16 (DSS 96 MHz),
++	 * M2=8 (func_96m 96 MHz) and M7=5 (SGX 307.2 MHz).  The clock
++	 * framework settled at 192 MHz because the dividers cannot change
++	 * their parent; set the DPLL and each divider explicitly here.
 +	 */
 +	if (of_machine_is_compatible("blackberry,omap4-winchester")) {
 +		struct clk *pc = clk_get_parent(dss->dss_clk);
++		struct clk *c;
++		int rr;
 +
++		c = clk_get(NULL, "dpll_per_ck");
++		if (!IS_ERR(c)) {
++			rr = clk_set_rate(c, 768000000);
++			pr_err("pb dss: dpll_per_ck want 768000000 rr %d -> %lu\n",
++			       rr, clk_get_rate(c));
++			clk_put(c);
++		} else {
++			pr_err("pb dss: no dpll_per_ck (%ld)\n", PTR_ERR(c));
++		}
++		c = clk_get(NULL, "dpll_per_m2x2_ck");
++		if (!IS_ERR(c)) {
++			rr = clk_set_rate(c, 192000000);
++			pr_err("pb dss: m2x2 want 192000000 rr %d -> %lu\n",
++			       rr, clk_get_rate(c));
++			clk_put(c);
++		}
++		c = clk_get(NULL, "dpll_per_m7x2_ck");
++		if (!IS_ERR(c)) {
++			rr = clk_set_rate(c, 307200000);
++			pr_err("pb dss: m7x2 want 307200000 rr %d -> %lu\n",
++			       rr, clk_get_rate(c));
++			clk_put(c);
++		}
 +		if (pc) {
-+			int rr = clk_set_rate(pc, 100800000);
-+			unsigned long fck = clk_get_rate(dss->dss_clk);
-+
-+			/* the DISPC core clock is now the real rate, not 48 MHz */
-+			dss->dss_clk_rate = fck;
-+			pr_err("pb dss: parent want 100800000 rr %d -> %lu, fck %lu\n",
-+			       rr, clk_get_rate(pc), fck);
++			rr = clk_set_rate(pc, 96000000);
++			dss->dss_clk_rate = clk_get_rate(dss->dss_clk);
++			pr_err("pb dss: m5x2 want 96000000 rr %d -> %lu, fck %lu\n",
++			       rr, clk_get_rate(pc), dss->dss_clk_rate);
 +		} else {
 +			pr_err("pb dss: no parent clock\n");
 +		}
-+	}
 +
  	/* Setup the video PLLs and the DPI and SDI ports. */
  	r = dss_video_pll_probe(dss);

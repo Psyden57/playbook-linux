@@ -577,26 +577,23 @@ command, the three states, the A/B),
 * **(7a-pkg) package the libdbm pitch fix as a `pvr-dbmfix` APK** — it is
   currently loose files in `/usr/local`; the source patch is deployed as
   `/usr/lib/libdbm.so.1.17.4948957` (`fb3b3350…`), so this is now packaging only.
-* **(7a-mem) memory throughput: the reference A/B is measured; the Linux
-   memory-path difference is the open step** (report 263 §4b, report 301,
-   session 103).  Linux (independent calibrated probe `tools/bench/membw.c`,
-   CPU 1008 MHz): sequential DRAM reads **0.16 GB/s** for every load form,
-   **~0.5 GB/s with software prefetch**, **writes ~2 GB/s**, dependent-load
-   latency **~280 ns** at 64 MiB (L1 ~4 ns, L2 ~23–35 ns), `memcpy` 0.30 GB/s;
-   1/2/4 pinned threads 0.16/0.16/0.16 GB/s.  eMMC 8-bit High-Speed: **~30
-   MB/s**, **~870 random 4K IOPS**.  **Session 103 measured the 1917 reference
-   with the same source:** it reads **0.32–0.44 GB/s** with **~47 ns**
-   dependent-load latency (4M/64M) and scales 0.40/0.46/0.47 GB/s; eMMC
-   sequential 22.8–26.3 MB/s and 812–821 4K IOPS.  The **EMIF/DDR registers are
-   identical** on both (report 263 §4b's exact values; trap 531), so the
-   difference is Linux's memory-path configuration.  Candidates: the PL310
-   TAG/DATA latency (the DTS sets `<3 3 3>`; the reference reads `0x000`/
-   `0x111`) and large pages / TLB (QNX uses variable page sizes; the Linux
-   ladder steps at the L2/512-entry-TLB boundary).  **Closes when** a
-   one-variable boot image (latency values first, then a large-page experiment)
-   lifts the Linux probe toward the reference's numbers, measured with the same
-   `membw.c`.  `/dev/mem` cannot read MMIO on r10 and the A9 PMU reads 0
-   (traps 525/526).
+* **(7a-mem) memory throughput: the latency "gap" was a benchmark artifact; the
+   sequential-read A/B is the open question** (report 263 §4b, report 301,
+   sessions 103/104).  Linux (`tools/bench/membw.c`, 1008 MHz): sequential DRAM
+   reads **0.16 GB/s** for every load form, **~0.5 GB/s with software
+   prefetch**, writes **~2 GB/s**, fair-shuffle dependent-load latency
+   **~280 ns** at 64 MiB (L1 ~4 ns, L2 ~23–35 ns); 1/2/4 pinned threads
+   0.16/0.16/0.16 GB/s.  eMMC 8-bit High-Speed: **~30 MB/s**, **~870 random 4K
+   IOPS**.  **Session 104 showed the reference's session-103 "47 ns" is QNX's
+   `RAND_MAX = 32767` shuffle bias** (trap 532; the same biased chain on Linux:
+   50.8/53.9 ns at 4M/64M vs 210.7/285.5 uniform).  EMIF/DDR registers are
+   identical (trap 531).  The **remaining difference is sequential read
+   throughput** (reference 0.32–0.44 GB/s; eMMC 22.8–26.3 MB/s, 812–821 IOPS).
+   **Closes when** a single binary run on both OSes (or a reference boot reading
+   PL310 `PREFETCH_CTRL`/`POWER_CTRL` and A9 ACTLR) explains the read-arm
+   difference.  `/dev/mem` cannot read MMIO on r10 and the A9 PMU reads 0
+   (traps 525/526); **do not write PL310 registers directly** (session 104
+   wedged the unit).
 
 **Closes when:** the unit boots a real rootfs from hd3 unattended, and a trivial
 EGL/GLES 2.0 program runs on SGX540 — **both met since session 55/56** on the
