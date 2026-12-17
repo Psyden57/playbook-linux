@@ -577,22 +577,26 @@ command, the three states, the A/B),
 * **(7a-pkg) package the libdbm pitch fix as a `pvr-dbmfix` APK** — it is
   currently loose files in `/usr/local`; the source patch is deployed as
   `/usr/lib/libdbm.so.1.17.4948957` (`fb3b3350…`), so this is now packaging only.
-* **(7a-mem) memory/storage throughput: measured on Linux, the reference A/B is the open step**
-  (report 263 §4b, report 301).  Session 102 re-measured with an independent
-  calibrated probe (`tools/bench/membw.c`, CPU 1008 MHz): sequential DRAM
-  reads **0.16 GB/s** for every load form, **~0.5 GB/s with software
-  prefetch**, **writes ~2 GB/s**, dependent-load latency **~280 ns** at
-  64 MiB (L1 ~4 ns, L2 ~23–35 ns), `memcpy` 0.30 GB/s.  Threads pinned to
-  both cores: **1/2/4 threads = 0.16/0.18/0.18 GB/s** → the read path is
-  shared and serialised.  The host does 21 GB/s / 82 ns with the same code,
-  and the DDR is running (400 MHz LPDDR2-800; writes prove it).  eMMC is
-  8-bit High-Speed: **~30 MB/s** sequential read, **~870 random 4K IOPS** flat
-  with queue depth.  **Closes when** the same probe runs on the 1917 reference
-  TabletOS and the two are compared: if the reference reads the same, this is
-  a platform characteristic (record it and close the "RAM is broken"
-  question); if it reads several GB/s, the SoC memory-path configuration is
-  the fix target (EMIF/L3/DMM registers, read live on the reference).
-  `/dev/mem` cannot read MMIO on r10 and the A9 PMU reads 0 (traps 525/526).
+* **(7a-mem) memory throughput: the reference A/B is measured; the Linux
+   memory-path difference is the open step** (report 263 §4b, report 301,
+   session 103).  Linux (independent calibrated probe `tools/bench/membw.c`,
+   CPU 1008 MHz): sequential DRAM reads **0.16 GB/s** for every load form,
+   **~0.5 GB/s with software prefetch**, **writes ~2 GB/s**, dependent-load
+   latency **~280 ns** at 64 MiB (L1 ~4 ns, L2 ~23–35 ns), `memcpy` 0.30 GB/s;
+   1/2/4 pinned threads 0.16/0.16/0.16 GB/s.  eMMC 8-bit High-Speed: **~30
+   MB/s**, **~870 random 4K IOPS**.  **Session 103 measured the 1917 reference
+   with the same source:** it reads **0.32–0.44 GB/s** with **~47 ns**
+   dependent-load latency (4M/64M) and scales 0.40/0.46/0.47 GB/s; eMMC
+   sequential 22.8–26.3 MB/s and 812–821 4K IOPS.  The **EMIF/DDR registers are
+   identical** on both (report 263 §4b's exact values; trap 531), so the
+   difference is Linux's memory-path configuration.  Candidates: the PL310
+   TAG/DATA latency (the DTS sets `<3 3 3>`; the reference reads `0x000`/
+   `0x111`) and large pages / TLB (QNX uses variable page sizes; the Linux
+   ladder steps at the L2/512-entry-TLB boundary).  **Closes when** a
+   one-variable boot image (latency values first, then a large-page experiment)
+   lifts the Linux probe toward the reference's numbers, measured with the same
+   `membw.c`.  `/dev/mem` cannot read MMIO on r10 and the A9 PMU reads 0
+   (traps 525/526).
 
 **Closes when:** the unit boots a real rootfs from hd3 unattended, and a trivial
 EGL/GLES 2.0 program runs on SGX540 — **both met since session 55/56** on the

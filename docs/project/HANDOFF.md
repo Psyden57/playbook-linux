@@ -1,287 +1,300 @@
-# Handoff — session 102 (absolute) → session 103
+# Handoff — session 103 (absolute) → session 104
 
-Self-contained. **A paste-ready kickoff prompt is at the end (§6).**
+Self-contained. **A paste-ready kickoff prompt is at the end (§7).**
 Numbering: reports call Linux-era sessions "session 1…N", i.e. absolute
-`N+6` — this handoff is for **absolute 103 = Linux-era 97**, written at the
-session-102 close. See `docs/sessions/NUMBERING.md`.
+`N+6` — this handoff is for **absolute 104 = Linux-era 98**, written at the
+session-103 close. See `docs/sessions/NUMBERING.md`.
 
-> **SESSION 102, one line each:** the GPU/UI performance gap is explained
-> (report 300): SGX **192 MHz** on Linux vs **307.2 MHz** on the reference;
-> per-draw/state is the closed DDK round trip; **Cheip Web is CPU-bound** and
-> never gets GL (its GPU option and the shell's dmabuf feedback gate on
-> `renderD128` = omapdrm, the SGX is `renderD129`); **Tower is the shell's
-> Slint/Skia game on the SGX** (not Waydroid/SwiftShader); **Waydroid/Android
-> never reaches `sys.boot_completed`** (SurfaceFlinger SIGSEGV-loops in
-> SwiftShader Vulkan).  Then the operator asked for core memory/storage
-> speeds (report 301): **DRAM reads ~0.16 GB/s at ~280 ns latency, shared and
-> non-scaling; writes ~2 GB/s; eMMC 8-bit HS ~30 MB/s and ~870 random 4K
-> IOPS.**  No media/rootfs/kernel change.
+> **SESSION 103, one line each:** the 1917 reference A/B was run: **SGX
+> 307.2 MHz confirmed** (DPLL_PER `0x2801` 768 MHz, M7 `0x25` ÷5), **EMIF/DDR
+> registers identical to Linux**, but the reference reads **0.32–0.44 GB/s with
+> ~47 ns** DRAM latency vs Linux **0.16 GB/s / ~280 ns** (same source, 1008
+> MHz) → the memory anomaly is a **Linux memory-path configuration** issue, not
+> the DDR; eMMC same class (ref 22.8–26.3 MB/s, 812–821 4K IOPS); reference GLES
+> DDK is **1.7@788837** (femtovg 0.073 ms/path vs Linux 0.115); **buttons
+> mapped** (GPIO1_20/21/22 = vol−/playpause/vol+, power = TWL6030 PMIC via
+> `battery_win`); sensors captured (BMA150 `0x38`, HMC5883L `0x1E` `-x,-y,z`,
+> MPU3050 `0x68`, BMA150 cal NVRAM `0x282F`, DSP `0x2831` absent).  Linux was
+> restored and verified.
 
-> **THE ONE JOB NEXT (operator, session-102 close): flash the 1917 reference
-> TabletOS and measure the same things there first** (memory read bandwidth,
-> dependent-load latency, thread scaling, eMMC throughput/IOPS, and the live
-> SGX clock) so the Linux numbers have a reference counterpart.  Then restore
-> the r10 Linux image.  See §3.
+> **THE ONE JOB NEXT (operator, session-103 close): four threads, in this
+> order of concreteness:** (1) **implement the hardware buttons** in the board
+> DTS from the captured evidence; (2) **fix the SGX clock** (DPLL_PER 768 MHz in
+> a one-variable boot image); (3) **bring up the sensors** from the reference
+> config/calibration; (4) **look into the memory fix** (the Linux memory-path
+> configuration behind the 47 vs 280 ns gap).  See §3 and the full list §4.
 
 ## 0. Documents to follow (read these first)
 
 * This repo: `docs/project/STATE.md`, `docs/project/SAFETY.md`,
-  `docs/project/ROADMAP.md`, `docs/project/KNOWN-ISSUES.md` (traps 507–526),
-  `docs/project/DECISIONS.md` §154–158, `docs/sessions/session-102.md` (full
-  evidence), reports `docs/reports/300-gpu-ui-performance-gap-2026-12-16.md`
-  and `301-memory-and-storage-speed-2026-12-16.md`, and `docs/reports/263`
-  §4b (the first memory measurement).
+  `docs/project/ROADMAP.md`, `docs/project/KNOWN-ISSUES.md` (traps 507–526 and
+  the new session-103 traps), `docs/project/DECISIONS.md` §157–159,
+  `docs/sessions/session-103.md` (full evidence), reports `300`, `301` and
+  `263` §4b.
 * Reference-oracle background: report `207` (minimal 1917 oracle), report `208`
-  (oracle register reads; `memdump3`/`memw32` live in `/accounts/devuser/bin`),
-  report `118` §7.2 / `185` §1 / `223` (DPLL_PER reference values), report
-  `106` (CM setup).
-* Cheip upstream porting docs: `local/work/cheip-os/docs/PORTING.md`, `OTA.md`,
-  `DEVELOPMENT.md`; reference device folder
-  `local/work/cheip-os/devices/samsung-jflte/`.
+  (oracle register reads), report `185`/`118`/`223` (DPLL_PER), report `106`
+  (CM setup).
+* The 1917 reference material: `docs/reference/startup-playbook/` (GPIO table),
+  `docs/reference/qnx-hwio/` (GPIO/pad tables), and the local `/base` extraction
+  helpers (`bb10mt qnx6 mount`).
+* Cheip upstream porting docs: `local/work/cheip-os/docs/PORTING.md`; reference
+  device folder `local/work/cheip-os/devices/samsung-jflte/`.
 * Device hardware matrix: `devices/blackberry-playbook/device.json` + README
   "Hardware status".
-* Kernel build: `docs/project/KERNEL-PORT.md`, `docs/project/DEVELOPMENT.md`
-  §3–4; the kernel package `local/work/nura/pmaports/device/community/
-  linux-blackberry-playbook/` (`run-build-linux.sh` in `local/work/build96/`).
-  Our divergences from PORTING.md: no fastboot/pmbootstrap-flash (CRC
-  chainloader + pre-OS `0xF7` flasher, `flash_method="none"`); the kernel is
-  built by pmbootstrap and wrapped by `tools/build_kernel_image.py`.
+* Kernel build/flash: `docs/project/KERNEL-PORT.md`, `docs/project/
+  DEVELOPMENT.md` §3–4; the kernel package `local/work/nura/pmaports/device/
+  community/linux-blackberry-playbook/`.
 
-## 1. Bench state at the session-102 close (measured)
+## 1. Bench state at the session-103 close (measured)
 
 | item | value |
 |---|---|
 | OS | **Linux `7.3.3 #11-winchester SMP`** (pmbootstrap r10, Alpine gcc 15.2), clean `ui=cheip`; shell Skia `exp9` (`d041e4cc…`) on `linuxkms-skia-opengl` (GPU); 843 modules |
-| region 0 | crc **`0x25A28CD3`** — r10 image `local/work/build96/imgpmb10/kernel.img` (sha256 `7d07111fd1f03d835e180fa7abb7edcaf7bb60dcf160b01ed6410e0572961be3`, 10 701 612 B = `0xA34B2C`); re-read from `/dev/mmcblk1` read-only: image @ raw `0x8100000`, trailer last-4 `d3 8c a2 25` @ raw `0x8B34B28` |
+| region 0 | crc **`0x25A28CD3`** — r10 image `local/work/build96/imgpmb10/kernel.img` (sha256 `7d07111f…`, 10 701 612 B); media trailer `d3 8c a2 25` @ raw `0x8B34B28` |
 | region 1 | sha256 **`3662f2623d71e2b15ea6a86a5918c0f0403d98370e4bb7d7590a38461e97b462`** (64 MiB @ raw `0x29000000`) |
-| hd3 | `cheip5` rootfs: r10 modules `/lib/modules/7.3.3` (843; `/root/modules-7.3.3-{r5,r8,r9}.bak`); `/usr/bin/cheip-shell` `d041e4cc…`; `/var/lib/cheip/shell.env` (`91f75079…`); `/usr/bin/cheip-web` `a5d6753f…`; helper `76d08652…`; OTA-blocked hosts/apk/update.json; Waydroid Lineage 20 images + init |
-| `BOOTCTR_FCTRY` | **`0x30`** read at this boot (`0x31` at the session's first boot; the operator rebooted host+tablet). Each boot decrements; `/init` tops up below `0x1e`; TabletOS's `startup.sh` writes `0x32`. Health check, not a budget |
+| hd3 | `cheip5` rootfs restored with the session-102 file set (see STATE); pre-session backup `local/work/build103/hd3-root-baseline.tar.gz` (2 221 278 634 B, sha256 `2a1e4499…`) |
+| `BOOTCTR_FCTRY` | **`0x30`** at the close (`/init` tops up below `0x1e`) |
 | `wlan0` | connected to TeleCentro-AW, `192.168.0.232/24` |
-| net | **SSH `172.16.42.1`** (`enp8s0f3u1i2` has `172.16.42.2/24`), gadget `1d6b:0104`; no QNX door (Linux) |
-| panel | connected, `bl_power` 0, brightness 255/255 |
-| battery | **Full, 100 %, 4.147 V** at the close |
-| SGX/DRM | `pvrsrvkm` 1.17@4948957; **clock 192 MHz** (`dpll_per_ck` 192, `sgx_clk_mux` 192); `card0`/`renderD128` = omapdrm, `card1`/`renderD129` = pvrsrvkm |
-| memory | `ddrphy_ck` 400 MHz, L3 200; reads ~0.16 GB/s, writes ~2 GB/s, latency ~280 ns, no thread scaling |
-| storage | eMMC 8-bit HS 52 MHz: ~30 MB/s sequential read, ~870 random 4K IOPS |
-| browser | Cheip Web closed; `~/.local/share/cheip-web/gpu` = `1` (operator toggled the GPU option; `0` = the CPU fallback was in force earlier) |
-| Waydroid | **Session STOPPED**, Vendor MAINLINE; `/var/lib/cheip/android-soft` present; cfg `gralloc=default, egl=swiftshader`; no Android app verified |
+| net / console | **SSH `172.16.42.1`** (`enp8s0f3u1i2` has `172.16.42.2/24`), gadget `1d6b:0104`; ACM `/dev/ttyACM0`; no QNX door (Linux) |
+| panel / touch | panel connected; `/dev/input/event0` `PlayBook Munin Touch` |
+| battery | **Full, 100 %**, 4.055 V |
+| SGX/DRM | `pvrsrvkm` 1.17@4948957; clock **192 MHz**; `renderD128` omapdrm, `renderD129` pvrsrvkm |
+| memory | Linux reads ~0.16 GB/s, latency ~197–292 ns (the reference: 0.32–0.44 GB/s, ~47 ns) |
+| storage | eMMC 8-bit HS: ~30 MB/s, ~870 4K IOPS (reference: 22.8–26.3 MB/s, 812–821 IOPS) |
+| Waydroid | **Session STOPPED**, Vendor MAINLINE; no Android app verified |
 
-**No restore is needed.**  Fallbacks: r9 `local/work/build96/imgpmb9/kernel.img`
-(`0x7D4912E9`) with `/root/modules-7.3.3-r9.bak`; r8 `imgpmb8` (`0xC124A125`);
-r5 `imgpmb5` (`0x8A551A42`); quiet readback
-`local/work/kernel-readback-quiet.img` (`0x5BBCD22E`); FemtoVG backups on hd3.
+**No restore is needed.**  Fallbacks: r9 `imgpmb9/kernel.img` (`0x7D4912E9`)
+with `/root/modules-7.3.3-r9.bak`; r8 `imgpmb8` (`0xC124A125`); r5 `imgpmb5`
+(`0x8A551A42`); quiet readback `local/work/kernel-readback-quiet.img`
+(`0x5BBCD22E`).
 
-## 2. What session 102 established (do not re-derive)
+**To run the 1917 reference again** (this is how session 103 did it; the hd3
+rootfs is overwritten by the UFS and must be restored):
+1. Back up hd3 (`tar` the mounted root to the host) if it may have changed.
+2. Pack and flash `oracle-set.signed` (shim IFS at 16, the latest modified
+   1917 RCFS at 192, the devuser UFS at 16640), reboot the running OS into the
+   bootrom window.
+3. Boot QNX, then restore with `restore-linux.signed` (imgpmb10 at 16,
+   `rootfs-cheip5.img` at 16640) and untar the saved root over it.
+`local/work/build103/` holds both signed containers and the backup.
 
-* **SGX clock/OPP (report 300 §1).**  Linux `sgx_clk_mux` 192 MHz (DPLL_PER
-  192, M7 ÷2) vs reference DPLL_PER 768 MHz, M7 ÷5 = 307.2 MHz (reports
-  185/118/223).  The DT's 307.2 MHz `&sgx_module` rate is lost because
-  `dpll_per` is shared with DSS (96 MHz); `pvrsrvkm` never sets an SGX rate
-  (no `clk_set_rate`, no `sgxfreq` for omap4; `SYS_SGX_CLOCK_SPEED` is only a
-  timing constant).  A 768 MHz DPLL_PER can serve DSS at M5=16 (96 MHz),
-  `func_96m` at M2=8 and SGX at M7=5 (307.2), all within max-div 31; but
-  reprogramming DPLL_PER live glitches the panel (reports 118/190).
-* **GLES bench at 192 MHz (report 300 §2).**  `pvr-gles-bench.c`: femtovg-like
-  400 paths 0.115 ms/path = 46.0 ms/frame; batched 400 quads 1.94 ms/frame
-  (23.7×); fill 20 full-screen quads 13.4 ms; barrier 47.6 ms.  Per-draw/state
-  is a DDK round trip, mostly CPU/driver; the 1.6× clock is not the whole gap.
-* **Browser (report 300 §3, trap 519).**  `cheip-web` `gpu_wanted()` and the
-  shell's `wl.rs render_node()` both use `/dev/dri/renderD128`; on the PlayBook
-  that is omapdrm and the SGX is `renderD129`.  The GPU start fails, the
-  self-fallback writes `gpu = 0`, and the CPU path forces cairo/no-GL/WebKit
-  `HardwareAccelerationPolicy.NEVER`.  The operator confirms GPU mode is
-  "way slower and not even work right" (consistent with the closed DDK's
-  dmabuf/EGL limits, sessions 89/90, and the SGX540 whole-texture
-  `glTexSubImage2D`, traps 507/509).  Profile: WebKit main thread 93 % (JS
-  animated page), 96 % (CSS-only), 18 % (google idle); GTK 10–20 %, shell
-  10–20 %; both cores 73–75 % busy.  Empty page ~0.
-* **Tower (report 300 §4).**  The shell's built-in game (`games.rs`,
-  `games.slint`, `apps.json`), drawn by Slint Skia Ganesh GLES2 on the SGX540.
-  Not Waydroid, not SwiftShader.  Its ~15 fps is the Skia render/page-flip
-  pacing: cap pref `frame_rate` (absent ⇒ panel 60 fixed; `fps` is the overlay
-  toggle, trap 522); `skia.rs:183 wait_for_page_flip()` holds a frame to
-  `ceil(render/16.6 ms)` vblanks (main render ~16–18.4 ms → ~30–32 fps;
-  Tower's render >33 ms → ~15 fps).
-* **Android (§3b, report 300 §5, trap 521).**  Container/session RUN and
-  `/dev/binderfs/binder` works, but `sys.boot_completed` never becomes 1.
-  The guest RenderEngine is `ANGLE (Google, Vulkan 1.2.0 (SwiftShader Device
-  (LLVM 10.0.0)), SwiftShader driver-5.0.0)` and **SurfaceFlinger SIGSEGV-loops**
-  (`SEGV_ACCERR`, `/vendor/lib/hw/vulkan.pastel.so
-  sw::DrawCall::setupSolidTriangles+84`; logcat 1976 fatal lines;
-  `init.svc.surfaceflinger=restarting`, `zygote=stopping`).  Guest props:
-  `ro.hardware.egl=angle`, `ro.hardware.vulkan=pastel`,
-  `ro.hardware.gralloc=default`, `gralloc.gbm.device=/dev/dri/renderD128`
-  (omapdrm); `waydroid.cfg`/`waydroid.prop` say `ro.hardware.egl=swiftshader`
-  (Waydroid maps SwiftShader to ANGLE over the pastel Vulkan).  Guest `libpsi`
-  trigger write fails EINVAL (host PSI works).  Capture
-  `docs/captures/playbook-live-2026-12-16-waydroid-swiftshader-crash.txt`.
-  Attempts to switch the guest EGL to Mesa were silently rewritten by
-  `cheip-helper android start` (it regenerates the props from the cfg/base
-  prop), so changing the renderer needs the helper/base prop to agree; the
-  container/session were stopped again and the cfg is back to the original
-  state (backups `/root/waydroid*.pre102`, `/root/waydroid.cfg.lvp-test`).
-* **Memory (report 301).**  Sequential reads from DRAM: **0.16 GB/s** for
-  every load form (C, LDRD, NEON, `LDMIA`, 12 NEON quads); **~0.5 GB/s** with
-  software prefetch (saturates by 128 B); **writes ~2 GB/s**; `memcpy`
-  0.30 GB/s.  Dependent-load latency **280 ns at 64 MiB**, 204 ns at 4 MiB,
-  L1 ~4 ns, L2 ~23–35 ns.  Threads pinned to both CPUs: **1/2/4 = 0.16/0.18/
-  0.18 GB/s** → shared, serialised read path.  The x86 host runs the same code
-  at 21 GB/s / 82 ns, so the probe is sound.  DDR is running (400 MHz
-  LPDDR2-800; writes prove it).  `/dev/mem` reads RAM but refuses MMIO on r10
-  (`STRICT_DEVMEM`/`IO_STRICT_DEVMEM`, trap 525); the A9 PMU opens but reads 0
-  (trap 526).  No THP in the kernel (every 4 KiB page is a TLB entry).
-* **Storage (report 301 §3, trap 524).**  eMMC `mmcblk1` (MCGAFA 59.4 GiB) at
-  8-bit High-Speed 52 MHz: raw cold read **30 MB/s** (O_DIRECT 28–38 MB/s),
-  O_DIRECT write **61.6 MB/s**, **random 4K reads ~870 IOPS (3.5 MB/s) at 1, 2
-  and 4 threads** (no queue-depth gain).  The `mmc1: Card stuck being busy`
-  WRITE stall + a lost async write still appear.
+## 2. What session 103 established (do not re-derive)
 
-## 3. THE ONE JOB — the 1917 reference TabletOS measurements
+* **SGX clock.**  Reference DPLL_PER 768 MHz, M7 ÷5 = 307.2 MHz;
+  `CM_SGX_SGX_CLKCTRL = 0x01070000` (bit 24 = M7 mux; module disabled/idle in
+  the read, unchanged under load).  Linux is 192 MHz (DPLL_PER 192, M7 ÷2).
+* **DDR/EMIF is identical** between reference and Linux (report 263 §4b's exact
+  values); DMM `LISA_MAP_0 = 0x80640300`; DPLL_CORE 800 MHz.
+* **Memory A/B.**  Reference 64 MiB read 0.32–0.44 GB/s, chase 47.2 ns at 4M
+  and 64M, thread scaling 0.40/0.46/0.47; Linux 0.16 GB/s, chase 197.3/291.8 ns,
+  flat threads.  Linux's jump is at the L2/512-entry-TLB boundary; QNX
+  documents variable page sizes; PL310 latency/AUX differ (`0x000/0x111/
+  0x1E070000` vs `<3 3 3>`/`0x7E470000`).
+* **eMMC.**  Reference sequential 22.8–26.3 MB/s; 4K random 812–821 IOPS flat.
+  The QNX probe needs `_FILE_OFFSET_BITS=64` (`off_t` is 32-bit by default).
+* **Graphics.**  QNX Screen owns the display (1024x600@60, `graphics.conf`
+  `gpu-string = SGX540rev120`, `usage = pvr2d gles2 rotation`); the navigator is
+  GLES2 on the SGX with DDK **1.7@788837** (EGL 1.4 build 1.7@788837); its
+  per-path cost is 0.073 ms (Linux 0.115), batched 3.27 ms/frame (Linux 1.94),
+  fill 25.0 ms (Linux 13.4), barrier 21.0 ms (Linux 47.6).
+* **Buttons.**  GPIO1_20 = vol−, GPIO1_21 = play/pause, GPIO1_22 = vol+,
+  active-low, both-edge, debounced, via `winchester-avcontrols`; the power
+  button is the TWL6030 PMIC PWRON interrupt handled by `battery_win`.
+* **Sensors.**  `/base/etc/system/config/sensor_config.xml` (Winchester rev 0):
+  BMA150 `0x38` (x,y,z; gpio 34), MPU3050 `0x68` (x,y,z; gpio 50), HMC5883L
+  `0x1E` (**-x,-y,z**; gpio 59).  BMA150 calibration in NVRAM **`0x282F`**;
+  DSP record `0x2831` absent.
+* **Reference DDK is older** than Linux's: 1.7@788837 vs 1.17@4948957.
 
-**Operator direction (session-102 close):** when the unit next runs the
-reference TabletOS, measure the memory/storage baseline and the SGX clock on
-it first (DECISIONS §158), then restore the Linux image.
+## 3. THE ONE JOB(S) — the operator's four threads
 
-**Why.**  Linux reads DRAM at ~0.16 GB/s with ~280 ns latency while writes hit
-~2 GB/s; the DDR configuration comes from the shared bootloader, so the
-reference is expected to behave the same — but that is unproven.  This single
-A/B answers whether the "RAM is broken" finding is platform-intrinsic or a
-fixable memory-path misconfiguration.
+### 3a. Implement the hardware buttons (concrete, do this first)
 
-**Steps.**
+**Evidence (session 103):** GPIO1_20/21/22 are the three buttons (active-low,
+both-edge, pads `0x4A1001C0` lo/hi and `0x4A1001C4` lo, mux 3, no internal pull
+on the reference; the reference's `startup-playbook` rows 41–43).  The power
+button is the TWL6030 PMIC PWRON IRQ.
 
-1. **Get to the reference:** flash the 1917 IFS at loader block `0x825` with
-   the pre-OS `0xF7` loop (`local/work/flash825.sh <image>`; the sealed
-   compressed `local/work/ifs1917-compressed.ifs`, or the minimal oracle from
-   report 207), then boot.  Wait for the QNX door (`tools/QCL.py` to
-   `169.254.0.1:9090`, or `PB_LINK=door tools/pbssh.sh`).  Keep the r10 image
-   `local/work/build96/imgpmb10/kernel.img` ready to restore.
-2. **Build the memory probe for QNX.**  `tools/bench/membw.c` is Linux/POSIX:
-   add an `#ifdef __QNX__` for `sched_setaffinity` → `ThreadCtl(_NTO_TCTL_RUNMASK,
-   …)` (or drop the pinning), skip the `/sys/.../cpufreq` read, and compile with
-   the QNX toolchain (`local/toolchains/qnx660-master`,
-   `arm-unknown-nto-qnx6.6.0eabi-gcc`; `. tools/env.sh` sets
-   `QNX_HOST`/`QNX_TARGET`).  Keep the asm/NEON arms (same Cortex-A9).
-3. **Run on the reference:** the memory table (read/ldrd/neon/8st/asm/12-quad
-   at 16K…64M), the prefetch sweep, the thread scaling, the latency ladder,
-   and `dd` for eMMC sequential/random (or a small QNX read loop for IOPS).
-   Record everything.
-4. **Read the SGX clock live:** `memdump3 4A00814C 4` (CM_CLKSEL_DPLL_PER),
-   `memdump3 4A008164 4` (CM_DIV_M7_DPLL_PER), `memdump3 4A009220 4`
-   (CM_SGX_SGX_CLKCTRL) with the `memdump3`/`memw32` in
-   `/accounts/devuser/bin` (report 208).  Also `memdump3 4A00412C 4`
-   (CM_CLKSEL_DPLL_CORE) and `4A004100`/`4A008100` (divider/mux) if the memory
-   comparison needs the L3/DDR path.  This is a **read**, never a write.
-5. **Optionally read the EMIF/DMM registers on the reference** (the reason
-   for the flash): `memdump3 4C000008 0x40` (EMIF1 config/timings),
-   `memdump3 4D000008 0x40` (EMIF2), `memdump3 4E000040 0x8` (DMM LISA maps).
-   Compare with report 263 §4b's Linux values (`SDRAM_CONFIG 0x80001AB9`,
-   `REFRESH 0x00000618`, `TIM1 0x10EB0662`, `PWR_MGMT 0`, `L3_CONFIG 0x070700FF`).
-   Do not write them.
-6. **Restore:** flash `local/work/build96/imgpmb10/kernel.img` at `0x825`,
-   boot, and verify SSH + the media hashes in STATE.  Record the results in the
-   session note and update report 301 / STATE / ROADMAP (7a-mem).
+**Change (proposal, verify against the board DTS conventions first):**
+* `&omap4_pmx_core`: a pin group for the three lines
+  (`OMAP4_IOPAD(0x1C0, PIN_INPUT | MUX_MODE3)`,
+  `OMAP4_IOPAD(0x1C2, PIN_INPUT | MUX_MODE3)`,
+  `OMAP4_IOPAD(0x1C4, PIN_INPUT | MUX_MODE3)`), no pull-up per the reference.
+* A `gpio-keys` node:
+  `linux,code = <KEY_VOLUMEDOWN>` on `&gpio1 20 GPIO_ACTIVE_LOW`,
+  `<KEY_PLAYPAUSE>` on `&gpio1 21 GPIO_ACTIVE_LOW`,
+  `<KEY_VOLUMEUP>` on `&gpio1 22 GPIO_ACTIVE_LOW`.
+  (Check whether the board's gpio numbering uses `&gpio1` 0-based lines; the
+  reference's global 20/21/22 = GPIO1_20/21/22.)
+* Under `&twl`: `pwrbutton { compatible = "ti,twl6030-pwrbutton";
+  interrupts = <0>; };` (the Epson OMAP4 board is the upstream example;
+  `CONFIG_INPUT_TWL4030_PWRBUTTON=m` is already set).
+* Ship the modules (`gpio-keys` is `CONFIG_KEYBOARD_GPIO`; pwrbutton), rebuild,
+  flash region 0, boot, press each button and read
+  `/dev/input/by-path/*event*` (`evtest` or a small reader) for
+  `KEY_VOLUMEUP/DOWN/PLAYPAUSE/POWER`.
 
-**What each result means.**
-* Reference reads ~0.16 GB/s and ~280 ns too → the anomaly is a platform
-  characteristic.  Close the "RAM is broken" question (record it in report
-  301/STATE), and explain the reference's 60 fps by cache locality and the
-  DISPC overlay composition rather than memory bandwidth.
-* Reference reads several GB/s / much lower latency → the SoC memory-path
-  configuration is a real difference.  Compare the EMIF/DMM/L3 registers read
-  in step 5 with Linux's and pursue the difference (a boot-time EMIF/L3/DMM
-  setting would be a real speed fix for everything).
-* The SGX clock on the reference (`sgx_clk_mux`) is the missing live number for
-  report 300 §1; record it.
+**What each result means:** all four events appear → the DTS is right; a
+GPIO button missing → check the pad mux and the active level first (the
+reference idles high); power missing → the TWL6030 IRQ child is not
+instantiated or the PMIC IRQ mask needs the driver's manual unmask.
 
-## 4. Useful build / capture / bench notes
+### 3b. Fix the SGX clock (one-variable boot image)
 
-* Unit access: host `ip addr add 172.16.42.2/24 dev enp8s0f3u1i2` if missing;
-  `ssh root@172.16.42.1`; the QNX door when on TabletOS:
-  `PB_LINK=door tools/pbssh.sh 'cmd'` / `tools/QCL.py exec '…'`.
-* Flashing: `local/work/flash825.sh <image>` (pre-OS `0xF7` loop; region 0 at
-  loader block `0x825`) + `busybox reboot -f`; wait `FLASH_OK`/`COMPLETE
-  0x40C0`; poll `lsusb` (`0fca:0001` ↔ `0fca:8010` ↔ `1d6b:0104`).  The way
-  back to TabletOS is the sealed 1917 IFS; the way to Linux is imgpmb10.
-* Memory probe: `. tools/env.sh; $MUSL_CC --sysroot=$PWD/local/work/build99/sysroot
-  -mcpu=cortex-a9 -mfpu=neon-vfpv3 -mfloat-abi=hard -marm -O2 -pthread -o
-  local/work/build102/membw tools/bench/membw.c`; push to `/tmp` on the unit;
-  `taskset -c 0 /tmp/membw` (the thread-scaling arm lifts the mask itself and
-  pins threads to CPU0/CPU1).  A QNX build needs the QNX toolchain (step 2).
-* The PMU is unusable from userspace in r10 (trap 526); use timing probes.
-* `/dev/mem` on r10: RAM reads work, MMIO returns `EFAULT` (trap 525) — the
-  register reads must be done on the reference or from kernel code.
-* Counter: `dmesg | grep pbrpmb` reads `BOOTCTR_FCTRY`; `/init` tops up below
-  `0x1e`; no agent RPMB writes.
-* Session-102 artefacts: reports 300/301; capture
-  `docs/captures/playbook-live-2026-12-16-waydroid-swiftshader-crash.txt`;
-  `tools/bench/membw.c`, `tools/bench/pmu.c`; host
-  `local/work/build102/{pvr-gles-bench,membw,membw-host,pmu,pmutest}`.
+Change DPLL_PER to 768 MHz: M5 = 16 (DSS 96 MHz), M2 = 8 (func_96m 96 MHz),
+M7 = 5 (SGX 307.2 MHz).  Verify `clk_summary` (`dpll_per_ck` 768, `sgx_clk_mux`
+307.2), the panel still lives (DPLL_PER writes can glitch the panel — reports
+118/190), then re-run `pvr-gles-bench`.  Keep the fallback image ready.  The
+memory A/B shows the reference's per-path time is 1.58× Linux's, matching the
+1.6× clock ratio, so expect ~0.073 ms/path if the panel survives.
+
+### 3c. Sensors from the reference evidence
+
+The board DTS already has (or should have) the I²C4 sensor nodes.  Compare with
+the reference: BMA150 `0x38` with IRQ gpio 34 (GPIO2_2), HMC5883L `0x1E` with
+`-x,-y,z` orientation and IRQ gpio 59 (GPIO2_27), MPU3050 `0x68` with IRQ gpio
+50 (GPIO2_18).  The clean stack currently lacks the BMA150 device (device.json
+"auto-rotate needs in_accel_x_raw"); find out whether the node, the module
+closure (`evdev`, IIO core) or the driver config is missing.  The BMA150
+calibration record `0x282F` is in NVRAM (read-only) and could seed a userspace
+calibration; the DSP record `0x2831` does not exist.
+
+### 3d. Look into the memory fix
+
+Candidates, one variable per boot, each measured with `tools/bench/membw.c`:
+1. PL310 TAG/DATA latency in the board DTS (currently `<3 3 3>`; the reference
+   reads `0x000`/`0x111`).  The DTS comment warns QNX's 1-cycle config was a
+   suspect in earlier wedges, so this is a careful one-variable experiment
+   with the fallback image.
+2. A large-page / THP experiment (the kernel has no THP today; QNX's variable
+   page sizes are the reference's likely advantage).
+3. Re-read EMIF/L3/DMM on Linux from kernel code (trap 525 blocks `/dev/mem`)
+   if a register-level difference is suspected.  The reference values are
+   already captured and identical.
+
+## 4. Full TO-DO list (operator-reviewed; updated session 103)
+
+**A. GPU / desktop**
+1. Paced Skia flushing — success: live panel, no ≥0.5 s transition freeze.
+2. **7a-cheip-gl** glyph reproducer.
+3. **7a-browser (Kumo/WebKit)** end-to-end (needs B5).
+4. **7a-a2** heavy-redraw/frame-latency measurement.
+
+**B. Kernel / browser unblock**
+5. **`CONFIG_USER_NS=y`** is done (session 100); browser opens but is slow.
+6. **HW buttons DTS node** — evidence captured (session 103, §3a); implement
+   `gpio-keys` + `twl6030-pwrbutton`, verify `KEY_POWER/VOLUME*/PLAYPAUSE`.
+
+**C. Cheip-detection gaps**
+7. Battery freeze (`smooth_battery` 2%/min + 2220 mAh Nokia profile).
+8. Audio through Cheip (no `DAC1 Volume`; asound/UCM vs bare `pbplay`).
+9. Accel/rotate (BMA150 `3-0038` unbound on the clean stack; the reference has
+   it at `0x38` with IRQ gpio 34).
+10. Magnetometer calibration (HMC5883L; reference config `-x,-y,z`, DSP cal
+    record absent; BMA150 cal is NVRAM `0x282F`).
+
+**D. Sensors/peripherals still missing**
+11. Bluetooth controller open (stray H4 `0x30`, trap 250); ship
+    l2cap/sco/rfcomm/hidp; LE enable if it exists.
+12. Camera front+back, GPS, FM radio; suspend; smooth video.
+
+**E. Wi-Fi**
+13. **7a-wifi** NM autoconnect delay/offline tuning (closes <~30 s unattended).
+14. Bad-window association soak.
+
+**F. Packaging / upstreaming**
+15. **cheip-shell 0.6.42 apk** from branch `playbook-0.6.42`.
+16. Device-folder upstream gaps: `install.json`, `site/devices.json`,
+    `kernel/*.config`, WM8994 `ucm/`.
+17. **7a-port-clean** remainder: `dtbs_check`; **7a-cpu** supply/clamp (G19).
+18. **7a-pkg** `pvr-dbmfix` APK.
+
+**G. Kernel/platform debt**
+19. **7a-cpu** CPU supply / 1.35 V OPPs + `twl6030_uv_to_vsel` clamp.
+20. **7a-affinity** kernel PID-1 affinity fix.
+21. **7a-usb** intermittent USB teardown (trap 337).
+22. **7a-gem** GEM growth unexplained.
+23. **7a-dpms** power-button DPMS binding decision.
+24. **7a-mem** memory throughput: the reference A/B is now measured
+    (session 103); the open step is the **Linux memory-path fix** (§3d).
+25. eMMC WRITE-busy stall cause.
+26. Touch power/reset GPIOs for cold boots.
+27. **Graceful `reboot` is slow** on the loop root (operator: it does reset
+    eventually; the UI reboot is quick) — find out why.
+
+**H. Reference captures**
+28. **DONE (session 103)** — the live TabletOS capture: buttons, BMA150,
+    HMC5883L, plus the SGX/clock/EMIF baseline.  Remaining follow-ups: the
+    MPU3050 register reads return 0 (why?), `nvram get_record_count`'s two
+    numbers, and the SGX clkctrl module-state discrepancy.
+
+**I. Parked (do not start without operator)**
+29. BB10 port, PlayBook OS image rebuild, Kumo line, open `powervr_sgx` stack
+    (DECISIONS §140).
 
 ## 5. What could not be verified
 
-* **The reference memory/storage/SGX-clock baseline** — the one job above.
-* **Android Store app install/launch end-to-end** — blocked before install:
-  SurfaceFlinger SwiftShader Vulkan crash loop; the rendering route must be
-  settled first.
-* **Browser GPU path on this board** — the node wiring is wrong and the
-  closed DDK's dmabuf/EGL limits apply; the browser stays CPU per DECISIONS
-  §157.
-* **Tower's exact frame time** — mechanism documented, not captured with the
-  profiler on the game this session.
-* **Carried open:** console intermittent SIGSEGV (trap 516); quiet-readback
-  image hang; 60 fps Skia pacing; `cheip-shell` 0.6.42-r2 apk; QNX capture
-  (buttons/accel/magnetometer); NM autoconnect; upstream gaps (`dtbs_check`,
-  `site/devices.json`, `install.json`, WM8994 `ucm/`); eMMC WRITE-busy stall;
-  `7a-cpu`, `7a-affinity`, `7a-usb`, `7a-gem`, `7a-dpms`.
+* **The cause** of the memory latency/bandwidth gap (TLB/page size vs PL310
+  latency vs another A9 setting) — measured, not yet isolated.
+* **`CM_SGX_SGX_CLKCTRL` module state**: it reads disabled even while GLES runs;
+  the mux bit and the DPLL dividers are the confirmed part.
+* **The MPU3050's I²C data reads** return 0 while the QNX gyro device is live.
+* **The Android Store app end-to-end** (Waydroid still cannot boot: SwiftShader
+  Vulkan SurfaceFlinger crash).
+* **The console intermittent SIGSEGV** (trap 516) and the quiet-readback hang.
+* Carried: 60 fps Skia pacing, `cheip-shell` 0.6.42-r2 apk, NM autoconnect,
+  upstream gaps.
 
-## 6. Paste-ready kickoff prompt
+## 6. Artefacts from session 103
+
+* Captures: `docs/captures/playbook-live-2026-12-16-qnx-{clocks-and-memory,
+  gles-sensors-and-buttons,platform-and-storage}.txt`.
+* Tools (tracked): `tools/bench/membw.c` (QNX portability), `tools/bench/
+  qnx_disk.c`, `tools/bench/qnx_sensor.c`.
+* Host builds (gitignored): `local/work/build103/` (`membw-qnx`, `membw-linux`,
+  `qnx_disk`, `qnx_sensor`, `qnx_btnmon`, `qnx_egltest`, `qnx_gles_bench`,
+  `oracle-set.signed`, `restore-linux.signed`, `hd3-root-baseline.tar.gz` +
+  its manifest).
+
+## 7. Paste-ready kickoff prompt
 
 ```
-PlayBook (OMAP4430 "winchester") — session 103 (absolute; Linux-era 97)
+PlayBook (OMAP4430 "winchester") — session 104 (absolute; Linux-era 98)
 
 Workspace: this repository — a git checkout.  Map: docs/README.md.
 Read first: docs/project/HANDOFF.md, docs/project/SAFETY.md,
-docs/project/STATE.md, docs/sessions/session-102.md, traps 507-526,
-DECISIONS 154-158, reports 300, 301 and 263 section 4b, and
-devices/blackberry-playbook/device.json (hardware matrix).
+docs/project/STATE.md, docs/sessions/session-103.md, traps 507-526 and the
+session-103 traps, DECISIONS 157-159, reports 300, 301 and 263 section 4b,
+and devices/blackberry-playbook/device.json (hardware matrix).
 
 WHERE IT STANDS. Clean stack r10 kernel 7.3.3 #11-winchester (crc
 0x25A28CD3) + cheip5 hd3; Linux, Skia OpenGL live (cheip-shell-exp9
 d041e4cc); USER_NS + switch_root init; Store Linux installs; OTA hosts pin
-narrowed; r10 modules installed (843); BOOTCTR_FCTRY 0x30 read at the last
-boot; battery Full 100% 4.147V; wlan0 connected 192.168.0.232; SSH
-172.16.42.1, ACM /dev/ttyACM0.  Session 102 explained the GPU/UI gap (report
-300: SGX 192 MHz Linux vs 307.2 MHz reference; per-draw DDK round-trip;
-Cheip Web CPU-bound with the GPU option keyed to renderD128=omapdrm instead
-of renderD129; Tower is the shell's Slint/Skia game on the SGX, not
-Waydroid/SwiftShader; Android fails to boot in SwiftShader Vulkan) and
-measured core memory/storage (report 301: DRAM reads ~0.16 GB/s at ~280 ns
-latency, shared and non-scaling; writes ~2 GB/s; eMMC 8-bit HS ~30 MB/s and
-~870 random 4K IOPS).  No media/rootfs/kernel change in session 102.
-Waydroid at the close: Session STOPPED, Vendor MAINLINE, android-soft
-present.
+narrowed; r10 modules installed (843); BOOTCTR_FCTRY 0x30 at the last boot;
+battery Full 100%; wlan0 connected 192.168.0.232; SSH 172.16.42.1, ACM
+/dev/ttyACM0; touch /dev/input/event0.  Session 103 ran the 1917 reference
+A/B: SGX 307.2 MHz confirmed (DPLL_PER 0x2801, M7 0x25), EMIF/DDR registers
+identical to Linux, but the reference reads 0.32-0.44 GB/s at ~47 ns DRAM
+latency vs Linux 0.16 GB/s at ~197-292 ns (same membw source, 1008 MHz) ->
+the memory anomaly is a Linux memory-path configuration, not the DDR; eMMC
+same class (ref 22.8-26.3 MB/s, 812-821 4K IOPS); reference GLES DDK is
+1.7@788837; buttons mapped (GPIO1_20/21/22 = vol-/playpause/vol+, power =
+TWL6030 PMIC via battery_win); sensors captured (BMA150 0x38, HMC5883L
+0x1E -x,-y,z, MPU3050 0x68, BMA150 cal NVRAM 0x282F, DSP 0x2831 absent).
+Linux restored and verified (region 0 0x25A28CD3, region 1 3662f262...).
 
-THE ONE JOB (operator direction): flash the 1917 reference TabletOS
-(oracle) and measure the same things there first, then restore the r10
-Linux image:
- - the memory probe (tools/bench/membw.c; build a QNX variant with the QNX
-   toolchain local/toolchains/qnx660-master) — read bandwidth, latency
-   ladder, thread scaling;
- - eMMC sequential and random throughput (dd / a small QNX read loop);
- - the live SGX clock: memdump3 4A00814C 4 (DPLL_PER CLKSEL),
-   4A008164 4 (M7 divider), 4A009220 4 (CM_SGX_SGX_CLKCTRL) using the
-   memdump3/memw32 in /accounts/devuser/bin;
- - optionally the EMIF/DMM registers (4C000008, 4D000008, 4E000040) to
-   compare with report 263 section 4b; READ only.
-What each result means: if the reference also reads ~0.16 GB/s, the memory
-anomaly is platform-intrinsic and the "RAM is broken" question closes; if
-it reads GB/s, the SoC memory-path configuration is the fix target.  Then
-restore imgpmb10 and verify SSH + the media hashes.
+THE ONE JOB(S) (operator direction): (1) implement the hardware buttons in
+the board DTS (gpio-keys for GPIO1_20/21/22 active-low + a
+ti,twl6030-pwrbutton child under &twl), build, flash, verify KEY_* events;
+(2) fix the SGX clock in a one-variable boot image (DPLL_PER 768 MHz, M5=16,
+M2=8, M7=5 -> SGX 307.2 MHz) and re-run pvr-gles-bench; (3) bring up the
+sensors from the reference config/calibration; (4) look into the memory fix
+(PL310 latency vs large pages, one variable per boot, measured with
+tools/bench/membw.c).  Exact inputs and decision tables: HANDOFF section 3.
 
 BENCH: SSH root@172.16.42.1 (host adds 172.16.42.2/24 to
-enp8s0f3u1i2 first); ACM /dev/ttyACM0 after pkexec chmod 666; QNX door:
-PB_LINK=door tools/pbssh.sh / tools/QCL.py.
+enp8s0f3u1i2 first); ACM /dev/ttyACM0; the QNX reference procedure is in
+HANDOFF section 1 (back up hd3, flash oracle-set.signed, later restore).
 SAFETY: agent never writes RPMB; NVRAM read-only; one variable/boot; no
 sync on the eMMC; never run the monitor SMC (/dev/pbseal, /dev/pbunseal,
 pbrpmb) on CPU 1 — it hangs the unit.

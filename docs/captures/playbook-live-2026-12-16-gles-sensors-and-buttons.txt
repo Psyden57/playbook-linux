@@ -1,0 +1,394 @@
+# QNX 1917 reference GLES, sensors and buttons (session 103, 2026-12-16)
+
+## GLES benchmark (ported pvr-gles-bench on a QNX Screen pixmap)
+EGL 1.4: QNX Software Systems / 1.4 build 1.7@788837
+GL_RENDERER: PowerVR SGX 540
+OpenGL ES 2.0 build 1.7@788837
+
+sync  : one gpu_sync() barrier on a settled FBO:                    21.00 ms  (overhead to subtract)
+
+fill  : 20 full-screen layered quads (12.3 Mpix of blending):    25.0 ms  -> 800.8 fps-equivalent
+many  : 400 draw calls over a bound VBO (femtovg's shape):            6.7 ms  (0.017 ms/draw)
+batch : the same 400 quads in ONE indexed draw call:                  5.0 ms
+        => per-draw-call overhead is about 0.004 ms
+kick  : 50 draw+barrier round trips:                               166.9 ms  ( 3.34 ms/kick)
+femtovg: 400 antialiased paths x8, its REAL per-path sequence:   232.7 ms  (0.073 ms/path,  29.1 ms/frame)
+batched: the same 400 quads, ONE state set + ONE draw, x8:      26.1 ms  (3.266 ms/frame)
+        => femtovg's sequence costs  8.91x the batched one
+        => GATE: if 'batched' is ALSO ~0.065 ms/draw the wall is
+           per-kick and no renderer change fixes it (keep software).
+control: the SAME 12.3 Mpix of fill, ONE indexed draw:
+         draw+glFinish      =   34.49 ms
+         draw+readback(sync)=   55.49 ms   (readback itself 21.00 ms)
+         (the fill arm, 20 SEPARATE draws of the same pixels, is ~5 ms)
+         readback pixel = 7e 7d 78 80 (non-zero = the FBO drew)
+
+## live sensor samples
+== /dev/sensor/accel
+sh: timeout: cannot execute - No such file or directory
+== /dev/sensor/mag
+sh: timeout: cannot execute - No such file or directory
+== /dev/sensor/gyro
+sh: timeout: cannot execute - No such file or directory
+== /dev/sensor/orientation
+sh: timeout: cannot execute - No such file or directory
+== /dev/accel
+nrw-rw-rw-   1 root      nto               0 Dec 17 01:07 /dev/accel
+nrw-rw-rw-   1 root      nto               0 Dec 17 01:10 /dev/input
+
+## PPS input/sensor/keyboard objects
+== buttons/status
+@status
+bid_minus::b_up
+bid_playpause::b_up
+bid_plus::b_up
+bid_power::b_up
+== input/context
+g.......h....... ...25773445191........./....... ...25773137989.p.......q....... ...42955047039.................(...545466220671._not_co................(...146038124703.ed
+ip_o== input/control
+== input/options
+@options
+fluency.complete_word_on_space:b:true
+fluency.prediction_enabled:b:true
+spell_check.enabled:b:true
+spell_check.ignore_acronyms:b:true
+spell_check.ignore_case:b:true
+spell_check.ignore_words_with_digits:b:true
+== accelerometer/status
+@status
+Orientation::FACE_UP
+screenOrientation::0
+== sensor/orientation
+@orientation
+face::FACE_UP
+screen::0
+== keyboard/status
+@status
+layout::automatic
+layoutsAvailable:json:["automatic","qwerty","qwertz","azerty"]
+locale:json:{"variant":" ","code":"en_US"}
+locales:json:[{"locale":{"variant":" ","code":"en_US"},"label":"English (US)"},{"locale":{"variant":" ","code":"en_GB"},"label":"English (UK)"},{"locale":{"variant":" ","code":"fr_FR"},"label":"Fran..ais"},{"locale":{"variant":" ","code":"es"},"label":"Espa..ol"},{"locale":{"variant":" ","code":"de"},"label":"Deutsch"},{"locale":{"variant":" ","code":"it"},"label":"Italiano"},{"locale":{"variant":" ","code":"nl"},"label":"Nederlands"},{"locale":{"variant":" ","code":"pt_BR"},"label":"Portugu..s (Brasil)"},{"locale":{"variant":" ","code":"pt"},"label":"Portugu..s (Europeu)"},{"locale":{"variant":" ","code":"gl"},"label":"Galego"},{"locale":{"variant":" ","code":"ro"},"label":"Rom..n.."},{"locale":{"variant":" ","code":"eu"},"label":"Euskara"},{"locale":{"variant":" ","code":"ca"},"label":"Catal.."},{"locale":{"variant":" ","code":"hr"},"label":"Hrvatski"},{"locale":{"variant":" ","code":"nb"},"label":"Norsk"},{"locale":{"variant":" ","code":"pl"},"label":"Polski"},{"locale":{"variant":" ","code":"sv"},"label":"Svenska"},{"locale":{"variant":" ","code":"cs"},"label":"..esky"},{"locale":{"variant":" ","code":"da"},"label":"Dansk"},{"locale":{"variant":" ","code":"tr"},"label":"T..rk..e"},{"locale":{"variant":" ","code":"hu"},"label":"Magyar"},{"locale":{"variant":" ","code":"ru"},"label":".............."},{"locale":{"variant":" ","code":"el"},"label":"................"},{"locale":{"variant":" ","code":"id"},"label":"Bahasa Indonesia"}]
+showPopup:b:true
+size:n:244
+visible:b:false
+== keyboard/console
+== keyboard/control
+
+## live button monitor (GPIO1/GPIO2 DATAIN + /pps/system/buttons/status)
+btnmon start, 120 s (GPIO1/GPIO2 DATAIN + /pps/system/buttons/status)
+     6.0 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201008  STATUS: @status bid_minus::b_up bid_playpause::b_up bid_plus::b_up bid_power::b_up 
+  9864.2 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+  9941.9 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+  9989.5 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 11584.6 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 11693.4 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 12681.1 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 12730.6 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 12746.8 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 12797.6 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 12895.2 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 12992.4 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 14115.9 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 14267.2 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 14517.5 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 14576.9 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 14648.5 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 14693.5 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 15285.0 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 15345.4 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 15360.4 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 15398.4 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 16033.4 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 16084.1 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 16099.3 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 16250.8 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 16311.6 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 16474.4 ms  GPIO1=20600600 (b20-22=110) GPIO2=0820101c  STATUS: @status bid_minus::b_down bid_playpause::b_up bid_plus::b_up bid_power::b_up 
+ 16498.7 ms  GPIO1=20600600 (b20-22=110) GPIO2=08201018
+ 16526.4 ms  GPIO1=20600600 (b20-22=110) GPIO2=0820101c
+ 16628.7 ms  GPIO1=20600600 (b20-22=110) GPIO2=08201018
+ 17598.5 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018  STATUS: @status bid_minus::b_up bid_playpause::b_up bid_plus::b_up bid_power::b_up 
+ 18812.6 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 18918.4 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 19328.0 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 19477.4 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 19582.5 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 19786.7 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 20244.0 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 20348.7 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 20375.5 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 20411.6 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 21085.4 ms  GPIO1=20500600 (b20-22=101) GPIO2=08201018
+ 21114.6 ms  GPIO1=20500600 (b20-22=101) GPIO2=08201018  STATUS: @status bid_minus::b_up bid_playpause::b_down bid_plus::b_up bid_power::b_up 
+ 21983.2 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018  STATUS: @status bid_minus::b_up bid_playpause::b_up bid_plus::b_up bid_power::b_up 
+ 22238.6 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 22285.9 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 22324.4 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 22428.3 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 24441.1 ms  GPIO1=20300600 (b20-22=011) GPIO2=08201018
+ 24471.7 ms  GPIO1=20300600 (b20-22=011) GPIO2=08201018  STATUS: @status bid_minus::b_up bid_playpause::b_up bid_plus::b_down bid_power::b_up 
+ 25576.8 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 25604.4 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018  STATUS: @status bid_minus::b_up bid_playpause::b_up bid_plus::b_up bid_power::b_up 
+ 27153.8 ms  GPIO1=20300600 (b20-22=011) GPIO2=08201018
+ 27182.2 ms  GPIO1=20300600 (b20-22=011) GPIO2=08201018  STATUS: @status bid_minus::b_up bid_playpause::b_up bid_plus::b_down bid_power::b_up 
+ 27684.9 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018  STATUS: @status bid_minus::b_up bid_playpause::b_up bid_plus::b_up bid_power::b_up 
+ 94436.2 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 94950.0 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 94975.7 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 97812.2 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 97839.2 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 98031.4 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 98056.9 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 98961.6 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 98986.7 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 99034.1 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 99136.9 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 99184.3 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 99209.9 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 99611.8 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 99637.3 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 99673.6 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 99699.9 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+ 99894.8 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+ 99920.5 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+101336.1 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+101362.2 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+101509.4 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+101545.7 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+102027.7 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+102053.5 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+102089.8 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+102116.2 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+102152.7 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+102267.2 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+102525.8 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+102639.5 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+102686.9 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+102712.4 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+102748.8 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+102785.2 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+103143.7 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+103168.7 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+103884.0 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+103942.5 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+104144.6 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+104170.3 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+104228.7 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+104254.4 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+104684.4 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+104732.0 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+104779.4 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+104805.2 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+104897.2 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+104944.7 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+105092.6 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+105118.2 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+105446.9 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+105464.2 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+105759.4 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+105801.7 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+106059.8 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+106163.1 ms  GPIO1=20700600 (b20-22=111) GPIO2=0820101c
+106265.5 ms  GPIO1=20700600 (b20-22=111) GPIO2=08201018
+
+## slog lines: sensors, screen, navigator GLES
+Dec 17 01:06:16    5     8   300 screen: starting up...
+Dec 17 01:06:16    5     8   300 screen: display 78bb0020 port 78bb0058 detachable 0
+Dec 17 01:06:16    5     8   300 screen: display 78bb0020 port 78bb5210 detachable 1
+Dec 17 01:06:17    5     8   300 screen: win_mode_match: 1024x600p @ 60 0:0 matched mode 0
+Dec 17 01:06:17    5     8   300 screen: attached to dc1
+Dec 17 01:06:17    5     8   300 screen: attached to mtouch0
+Dec 17 01:06:17    5     8   300 screen: attached to mtouch1
+Dec 17 01:06:18    5     8   300 screen: attached to keyboard0
+Dec 17 01:06:18    5     8   300 screen: attached to mouse0
+Dec 17 01:07:20    5     8   300 screen: process 3305540 connecting with flags 0x2
+Dec 17 01:07:28    5    33     0 ss_main.c:main: Sensor Framework Starting...
+Dec 17 01:07:28    5    33     0 ss_driver.c:sensor_load_dll: sensor-accel-bma150.so: loading...
+Dec 17 01:07:28    5    33     0 sensor_cal_entry.c:sensor_cal_init: Calibration matrix =
+Dec 17 01:07:28    5    33     0 sensor_cal_entry.c:sensor_cal_init:     1.005468, 0.007017, 0.013688
+Dec 17 01:07:28    5    33     0 sensor_cal_entry.c:sensor_cal_init:     -0.001350, 1.000895, 0.003324
+Dec 17 01:07:28    5    33     0 sensor_cal_entry.c:sensor_cal_init:     -0.004062, 0.015767, 1.001812
+Dec 17 01:07:28    5    33     0 sensor_cal_entry.c:sensor_cal_init: Device offsets =
+Dec 17 01:07:28    5    33     0 sensor_cal_entry.c:sensor_cal_init:     9.014478, -32.212101, 65.003830
+Dec 17 01:07:28    5    33     0 accel_main.c:sensor_dev_discover: discovering
+Dec 17 01:07:28    5    33     0 ss_driver.c:sensor_load_dll: sensor-mag-hmc5883l.so: loading...
+Dec 17 01:07:28    5    33     0 mag_hmc5883l.c:sensor_dev_discover: discovering
+Dec 17 01:07:28    5    33     0 ss_driver.c:sensor_load_dll: sensor-gyro-mpu3050.so: loading...
+Dec 17 01:07:28    5    33     0 gyro_mpu3050.c:sensor_dev_discover: discovering
+Dec 17 01:07:28    5    33     0 ss_driver.c:save_rate: type:10, rate:50000
+Dec 17 01:07:28    5    33     0 ss_driver.c:save_enable: type:10, enable:1
+Dec 17 01:07:28    5    33     0 ss_driver.c:kick_state: type:1, rate requested:50000, actual:0
+Dec 17 01:07:28    5    33     0 accel_main.c:sensor_dev_rate: rate(50000)
+Dec 17 01:07:28    5    33     0 accel_main.c:sensor_dev_enable: enabling(1)
+Dec 17 01:07:28    5    33     0 ss_driver.c:save_reduced_reporting: type:10, reduced reporting:1
+Dec 17 01:07:28    5    33     0 accel_main.c:sensor_dev_rr: reduced reporting(1)
+Dec 17 01:07:28    5    33     0 ss_driver.c:kick_state: type:1, reduced reporting:1
+Dec 17 01:07:28    5    33     0 ss_driver.c:save_reduced_reporting: type:10, reduced reporting:0
+Dec 17 01:07:28    5    33     0 accel_main.c:sensor_dev_rr: reduced reporting(0)
+Dec 17 01:07:28    5    33     0 ss_driver.c:kick_state: type:1, reduced reporting:0
+Dec 17 01:07:28    5    33     0 ss_driver.c:save_reduced_reporting: type:10, reduced reporting:1
+Dec 17 01:07:28    5    33     0 accel_main.c:sensor_dev_rr: reduced reporting(1)
+Dec 17 01:07:28    5    33     0 ss_driver.c:kick_state: type:1, reduced reporting:1
+Dec 17 01:07:29    5     8   300 screen: process 4571250 connecting with flags 0x4
+Dec 17 01:07:29    5     8   300 screen: entering idle on display 1
+Dec 17 01:07:29    5     8   300 screen: process 4714614 connecting with flags 0x8
+Dec 17 01:07:32    7 10000     0 launcher: sys.navigator: requesting access_shared
+Dec 17 01:07:32    7 10000     0 launcher: sys.navigator: requesting priohmi
+Dec 17 01:07:32    7 10000     0 launcher: sys.navigator: requesting nokillmem
+Dec 17 01:07:32    7 10000     0 launcher: sys.navigator: requesting configure_system
+Dec 17 01:07:32    7 10000     0 launcher: sys.navigator: requesting use_installer
+Dec 17 01:07:32    7 10000     0 launcher: sys.navigator: requesting privileged
+Dec 17 01:07:32    7 10000     0 launcher: sys.navigator: requesting hidden
+Dec 17 01:07:32    7 10000     0 launcher: sys.navigator: requesting permanent
+Dec 17 01:07:32    7 10000     0 launcher: sys.navigator: requesting run_native
+Dec 17 01:07:32    7 10000     0 launcher: sys.navigator: requesting access_protected_media
+Dec 17 01:07:32    7 10000     0 launcher: sys.navigator: requesting access_sys
+Dec 17 01:07:32    4 10000     0 launcher: sys.navigator: granting access_shared
+Dec 17 01:07:32    4 10000     0 launcher: sys.navigator: granting group access_shared
+Dec 17 01:07:32    4 10000     0 launcher: sys.navigator: granting priohmi
+Dec 17 01:07:32    4 10000     0 launcher: sys.navigator: granting nokillmem
+Dec 17 01:07:32    4 10000     0 launcher: sys.navigator: granting configure_system
+Dec 17 01:07:32    4 10000     0 launcher: sys.navigator: granting fixed group configure_system
+Dec 17 01:07:32    4 10000     0 launcher: sys.navigator: granting use_installer
+Dec 17 01:07:32    4 10000     0 launcher: sys.navigator: granting fixed group use_installer
+Dec 17 01:07:32    4 10000     0 launcher: sys.navigator: granting privileged
+Dec 17 01:07:32    4 10000     0 launcher: sys.navigator: granting hidden
+Dec 17 01:07:32    4 10000     0 launcher: sys.navigator: granting permanent
+Dec 17 01:07:32    4 10000     0 launcher: sys.navigator: granting run_native
+Dec 17 01:07:32    4 10000     0 launcher: sys.navigator: granting access_protected_media
+Dec 17 01:07:32    4 10000     0 launcher: sys.navigator: granting fixed group access_protected_media
+Dec 17 01:07:32    4 10000     0 launcher: sys.navigator: granting access_sys
+Dec 17 01:07:32    4 10000     0 launcher: sys.navigator: granting group access_sys
+Dec 17 01:07:32    4 10000     0 launcher: sys.navigator: granting access_perimeter_personal
+Dec 17 01:07:32    6 10000     0 launcher: Start sys.navigator produces 5357693
+Dec 17 01:07:32    5     8   300 screen: process 5357693 connecting with flags 0x9
+Dec 17 01:07:32    6 10000     0 navigator: GL_VENDOR = 'QNX Software Systems'
+Dec 17 01:07:32    6 10000     0 navigator: GL_RENDERER = 'PowerVR SGX 540'
+Dec 17 01:07:32    6 10000     0 navigator: Slow GLES config: 0
+Dec 17 01:07:32    6 10000     0 navigator: GL_OES_blend_func_separate supported
+Dec 17 01:07:32    6 10000     0 navigator: GL_OES_draw_texture supported
+Dec 17 01:07:32    6 10000     0 navigator: GL_EXT_texture_format_BGRA8888 supported
+Dec 17 01:07:32    6 10000     0 navigator: found 5 fonts
+Dec 17 01:07:33    6 10000     0 navigator: GL_EXT_texture_format_BGR888 not supported
+Dec 17 01:07:55    6 10000     0 navigator: send to splash screen: fadeout 
+Dec 17 01:07:56    5     8   300 screen: leaving idle on display 1
+Dec 17 01:08:17    5    33     0 ss_driver.c:save_rate: type:0, rate:25000
+Dec 17 01:08:17    5    33     0 ss_driver.c:save_enable: type:0, enable:1
+Dec 17 01:08:17    5    33     0 ss_driver.c:kick_state: type:1, rate requested:25000, actual:50000
+Dec 17 01:08:17    5    33     0 accel_main.c:sensor_dev_rate: rate(25000)
+Dec 17 01:08:17    5    33     0 accel_main.c:sensor_dev_rr: reduced reporting(0)
+Dec 17 01:08:17    5    33     0 ss_driver.c:kick_state: type:1, reduced reporting:0
+Dec 17 01:08:17    5    33     0 ss_driver.c:save_rate: type:1, rate:13333
+Dec 17 01:08:17    5    33     0 ss_driver.c:save_enable: type:1, enable:1
+Dec 17 01:08:17    5    33     0 ss_driver.c:kick_state: type:1, rate requested:13333, actual:25000
+Dec 17 01:08:17    5    33     0 accel_main.c:sensor_dev_rate: rate(13333)
+Dec 17 01:08:17    5    33     0 ss_driver.c:kick_state: type:2, rate requested:13333, actual:0
+Dec 17 01:08:17    5    33     0 mag_hmc5883l.c:sensor_dev_rate: rate(13333)
+Dec 17 01:08:17    5    33     0 mag_hmc5883l.c:sensor_dev_enable: enabling(1)
+Dec 17 01:08:17    5    33     0 ss_driver.c:save_rate: type:14, rate:20000
+Dec 17 01:08:17    5    33     0 ss_driver.c:save_enable: type:14, enable:1
+Dec 17 01:08:17    5    33     0 ss_driver.c:kick_state: type:3, rate requested:20000, actual:0
+Dec 17 01:08:17    5    33     0 gyro_mpu3050.c:sensor_dev_rate: rate(20000)
+Dec 17 01:08:17    5    33     0 gyro_mpu3050.c:sensor_dev_enable: enabling(1)
+Dec 17 01:08:18    5    33     0 ss_driver.c:save_rate: type:2, rate:20000
+Dec 17 01:08:18    5    33     0 ss_driver.c:save_enable: type:2, enable:1
+Dec 17 01:08:18    5    33     0 ss_driver.c:save_rate: type:7, rate:20000
+Dec 17 01:08:18    5    33     0 ss_driver.c:save_enable: type:7, enable:1
+Dec 17 01:08:18    5    33     0 ss_driver.c:save_rate: type:8, rate:20000
+Dec 17 01:08:18    5    33     0 ss_driver.c:save_enable: type:8, enable:1
+Dec 17 01:08:18    5    33     0 ss_driver.c:save_rate: type:9, rate:20000
+Dec 17 01:08:18    5    33     0 ss_driver.c:save_enable: type:9, enable:1
+Dec 17 01:08:18    5    33     0 ss_driver.c:save_enable: type:0, enable:0
+Dec 17 01:08:18    5    33     0 ss_driver.c:save_enable: type:1, enable:0
+Dec 17 01:08:18    5    33     0 ss_driver.c:kick_state: type:1, rate requested:20000, actual:13333
+Dec 17 01:08:18    5    33     0 accel_main.c:sensor_dev_rate: rate(20000)
+Dec 17 01:08:18    5    33     0 ss_driver.c:kick_state: type:2, rate requested:20000, actual:13333
+Dec 17 01:08:18    5    33     0 mag_hmc5883l.c:sensor_dev_rate: rate(20000)
+Dec 17 01:08:18    5    33     0 ss_driver.c:save_enable: type:14, enable:0
+Dec 17 01:08:18    5    33     0 ss_driver.c:save_enable: type:2, enable:0
+Dec 17 01:08:18    5    33     0 ss_driver.c:save_enable: type:7, enable:0
+Dec 17 01:08:18    5    33     0 ss_driver.c:save_enable: type:8, enable:0
+Dec 17 01:08:18    5    33     0 ss_driver.c:save_enable: type:9, enable:0
+Dec 17 01:08:18    5    33     0 ss_driver.c:kick_state: type:1, rate requested:50000, actual:20000
+Dec 17 01:08:18    5    33     0 accel_main.c:sensor_dev_rate: rate(50000)
+Dec 17 01:08:18    5    33     0 accel_main.c:sensor_dev_rr: reduced reporting(1)
+Dec 17 01:08:18    5    33     0 ss_driver.c:kick_state: type:1, reduced reporting:1
+Dec 17 01:08:18    5    33     0 mag_hmc5883l.c:sensor_dev_enable: enabling(0)
+Dec 17 01:08:18    5    33     0 gyro_mpu3050.c:sensor_dev_enable: enabling(0)
+Dec 17 01:14:14    5     8   300 screen: input idle on display 1
+Dec 17 01:14:24    5    33     0 accel_main.c:sensor_dev_enable: enabling(0)
+Dec 17 01:18:05    5    33     0 accel_main.c:sensor_dev_enable: enabling(1)
+Dec 17 01:18:05    5     8   300 screen: leaving idle on display 1
+Dec 17 01:21:49    5    33     0 ss_driver.c:save_enable: type:0, enable:1
+Dec 17 01:21:49    5    33     0 ss_driver.c:kick_state: type:1, rate requested:25000, actual:50000
+Dec 17 01:21:49    5    33     0 accel_main.c:sensor_dev_rate: rate(25000)
+Dec 17 01:21:49    5    33     0 accel_main.c:sensor_dev_rr: reduced reporting(0)
+Dec 17 01:21:49    5    33     0 ss_driver.c:kick_state: type:1, reduced reporting:0
+Dec 17 01:21:49    5    33     0 ss_driver.c:save_enable: type:0, enable:0
+Dec 17 01:21:49    5    33     0 ss_driver.c:kick_state: type:1, rate requested:50000, actual:25000
+Dec 17 01:21:49    5    33     0 accel_main.c:sensor_dev_rate: rate(50000)
+Dec 17 01:21:49    5    33     0 accel_main.c:sensor_dev_rr: reduced reporting(1)
+Dec 17 01:21:49    5    33     0 ss_driver.c:kick_state: type:1, reduced reporting:1
+Dec 17 01:21:50    5    33     0 ss_driver.c:save_enable: type:1, enable:1
+Dec 17 01:21:50    5    33     0 ss_driver.c:kick_state: type:1, rate requested:13333, actual:50000
+Dec 17 01:21:50    5    33     0 accel_main.c:sensor_dev_rate: rate(13333)
+Dec 17 01:21:50    5    33     0 accel_main.c:sensor_dev_rr: reduced reporting(0)
+Dec 17 01:21:50    5    33     0 ss_driver.c:kick_state: type:1, reduced reporting:0
+Dec 17 01:21:50    5    33     0 ss_driver.c:kick_state: type:2, rate requested:13333, actual:13333
+Dec 17 01:21:50    5    33     0 mag_hmc5883l.c:sensor_dev_rate: rate(13333)
+Dec 17 01:21:50    5    33     0 mag_hmc5883l.c:sensor_dev_enable: enabling(1)
+Dec 17 01:21:50    5    33     0 ss_driver.c:save_enable: type:1, enable:0
+Dec 17 01:21:50    5    33     0 ss_driver.c:kick_state: type:1, rate requested:50000, actual:13333
+Dec 17 01:21:50    5    33     0 accel_main.c:sensor_dev_rate: rate(50000)
+Dec 17 01:21:50    5    33     0 accel_main.c:sensor_dev_rr: reduced reporting(1)
+Dec 17 01:21:50    5    33     0 ss_driver.c:kick_state: type:1, reduced reporting:1
+Dec 17 01:21:50    5    33     0 mag_hmc5883l.c:sensor_dev_enable: enabling(0)
+Dec 17 01:21:51    5    33     0 ss_driver.c:save_enable: type:2, enable:1
+Dec 17 01:21:51    5    33     0 ss_driver.c:kick_state: type:1, rate requested:20000, actual:50000
+Dec 17 01:21:51    5    33     0 accel_main.c:sensor_dev_rate: rate(20000)
+Dec 17 01:21:51    5    33     0 accel_main.c:sensor_dev_rr: reduced reporting(0)
+Dec 17 01:21:51    5    33     0 ss_driver.c:kick_state: type:1, reduced reporting:0
+Dec 17 01:21:51    5    33     0 ss_driver.c:kick_state: type:2, rate requested:20000, actual:13333
+Dec 17 01:21:51    5    33     0 mag_hmc5883l.c:sensor_dev_rate: rate(20000)
+Dec 17 01:21:51    5    33     0 mag_hmc5883l.c:sensor_dev_enable: enabling(1)
+Dec 17 01:21:51    5    33     0 gyro_mpu3050.c:sensor_dev_enable: enabling(1)
+Dec 17 01:21:51    5    33     0 ss_driver.c:save_enable: type:2, enable:0
+Dec 17 01:21:51    5    33     0 ss_driver.c:kick_state: type:1, rate requested:50000, actual:20000
+Dec 17 01:21:51    5    33     0 accel_main.c:sensor_dev_rate: rate(50000)
+Dec 17 01:21:51    5    33     0 accel_main.c:sensor_dev_rr: reduced reporting(1)
+Dec 17 01:21:51    5    33     0 ss_driver.c:kick_state: type:1, reduced reporting:1
+Dec 17 01:21:51    5    33     0 mag_hmc5883l.c:sensor_dev_enable: enabling(0)
+Dec 17 01:21:51    5    33     0 gyro_mpu3050.c:sensor_dev_enable: enabling(0)
+Dec 17 01:21:51    5    33     0 ss_driver.c:save_reduced_reporting: type:10, reduced reporting:0
+Dec 17 01:21:51    5    33     0 accel_main.c:sensor_dev_rr: reduced reporting(0)
+Dec 17 01:21:51    5    33     0 ss_driver.c:kick_state: type:1, reduced reporting:0
+Dec 17 01:21:51    5    33     0 ss_driver.c:save_reduced_reporting: type:10, reduced reporting:1
+Dec 17 01:21:51    5    33     0 accel_main.c:sensor_dev_rr: reduced reporting(1)
+Dec 17 01:21:51    5    33     0 ss_driver.c:kick_state: type:1, reduced reporting:1
+Dec 17 01:21:52    5    33     0 ss_driver.c:save_enable: type:7, enable:1
+Dec 17 01:21:52    5    33     0 ss_driver.c:kick_state: type:1, rate requested:20000, actual:50000
+Dec 17 01:21:52    5    33     0 accel_main.c:sensor_dev_rate: rate(20000)
+Dec 17 01:21:52    5    33     0 accel_main.c:sensor_dev_rr: reduced reporting(0)
+Dec 17 01:21:52    5    33     0 ss_driver.c:kick_state: type:1, reduced reporting:0
+Dec 17 01:21:52    5    33     0 mag_hmc5883l.c:sensor_dev_enable: enabling(1)
+Dec 17 01:21:52    5    33     0 gyro_mpu3050.c:sensor_dev_enable: enabling(1)
+Dec 17 01:21:52    5    33     0 ss_driver.c:save_enable: type:7, enable:0
+Dec 17 01:21:52    5    33     0 ss_driver.c:kick_state: type:1, rate requested:50000, actual:20000
+Dec 17 01:21:52    5    33     0 accel_main.c:sensor_dev_rate: rate(50000)
+Dec 17 01:21:52    5    33     0 accel_main.c:sensor_dev_rr: reduced reporting(1)
+Dec 17 01:21:52    5    33     0 ss_driver.c:kick_state: type:1, reduced reporting:1
+Dec 17 01:21:52    5    33     0 mag_hmc5883l.c:sensor_dev_enable: enabling(0)
+Dec 17 01:21:52    5    33     0 gyro_mpu3050.c:sensor_dev_enable: enabling(0)
+Dec 17 01:22:00    5     8   300 screen: entering idle on display 1
+Dec 17 01:22:00    5    33     0 accel_main.c:sensor_dev_enable: enabling(0)
+Dec 17 01:22:00    5    33     0 accel_main.c:sensor_dev_enable: enabling(1)
+Dec 17 01:25:59    5    33     0 ss_driver.c:save_enable: type:0, enable:1
+Dec 17 01:25:59    5    33     0 ss_driver.c:kick_state: type:1, rate requested:25000, actual:50000
+Dec 17 01:25:59    5    33     0 accel_main.c:sensor_dev_rate: rate(25000)
+Dec 17 01:25:59    5    33     0 accel_main.c:sensor_dev_rr: reduced reporting(0)
+Dec 17 01:25:59    5    33     0 ss_driver.c:kick_state: type:1, reduced reporting:0
+Dec 17 01:25:59    5    33     0 ss_driver.c:save_enable: type:0, enable:0
+Dec 17 01:25:59    5    33     0 ss_driver.c:kick_state: type:1, rate requested:50000, actual:25000
+Dec 17 01:25:59    5    33     0 accel_main.c:sensor_dev_rate: rate(50000)
+Dec 17 01:25:59    5    33     0 accel_main.c:sensor_dev_rr: reduced reporting(1)
+Dec 17 01:25:59    5    33     0 ss_driver.c:kick_state: type:1, reduced reporting:1

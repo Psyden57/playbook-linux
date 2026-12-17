@@ -14,16 +14,48 @@
  *   taskset -c 0 /tmp/membw
  */
 #define _GNU_SOURCE
-#if defined(__ARM_NEON)
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
 #include <arm_neon.h>
 #endif
 #include <pthread.h>
 #include <sched.h>
+#ifdef __QNX__
+#include <sys/neutrino.h>
+#include <sys/syspage.h>
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+static int g_ncpu = 1;
+
+static void pin_cpu(int c)
+{
+#ifdef __QNX__
+	ThreadCtl(_NTO_TCTL_RUNMASK, (void *)(uintptr_t)(1ul << c));
+#else
+	cpu_set_t set;
+	CPU_ZERO(&set);
+	CPU_SET(c, &set);
+	sched_setaffinity(0, sizeof set, &set);
+#endif
+}
+
+static void unpin_cpu(void)
+{
+#ifdef __QNX__
+	unsigned long mask = (g_ncpu > 0 && g_ncpu < 32) ? ((1ul << g_ncpu) - 1) : ~0ul;
+	ThreadCtl(_NTO_TCTL_RUNMASK, (void *)(uintptr_t)mask);
+#else
+	cpu_set_t all;
+	CPU_ZERO(&all);
+	CPU_SET(0, &all);
+	CPU_SET(1, &all);
+	sched_setaffinity(0, sizeof all, &all);
+#endif
+}
 
 static double now_ms(void)
 {
@@ -95,7 +127,7 @@ NOINLINE uint64_t read_64(const uint32_t *a, size_t n)
 }
 
 /* 128-bit NEON loads with two accumulators */
-#if defined(__ARM_NEON)
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
 NOINLINE uint64_t read_neon(const uint32_t *a, size_t n)
 {
 	uint32x4_t acc0 = vdupq_n_u32(0), acc1 = vdupq_n_u32(0);
@@ -289,10 +321,7 @@ struct job { const uint32_t *a; size_t n; uint64_t sum; double ms; volatile int 
 static void *worker(void *p)
 {
 	struct job *j = p;
-	if (j->cpu >= 0) {
-		unsigned long mask = 1ul << j->cpu;
-		sched_setaffinity(0, sizeof mask, (void *)&mask);
-	}
+	if (j->cpu >= 0) pin_cpu(j->cpu);
 	while (!*j->go) sched_yield();
 	double t0 = now_ms();
 	j->sum = read_sum(j->a, j->n);
@@ -313,10 +342,9 @@ static double thread_agg(int nthreads, uint32_t *a, size_t bytes)
 	int i;
 	/* the main thread was pinned to CPU0 above; threads inherit the mask,
 	 * so lift it here — otherwise every "thread" is on one core */
-	cpu_set_t all; CPU_ZERO(&all); CPU_SET(0, &all); CPU_SET(1, &all);
-	sched_setaffinity(0, sizeof all, &all);
+	unpin_cpu();
 	for (i = 0; i < nthreads; i++) {
-		j[i] = (struct job){ a + i * per, per, 0, 0, &go, i % 2 };
+		j[i] = (struct job){ a + i * per, per, 0, 0, &go, i % (g_ncpu > 1 ? 2 : 1) };
 		if (pthread_create(&th[i], NULL, worker, &j[i]) != 0) return 0;
 	}
 	double t0 = now_ms();
@@ -453,9 +481,13 @@ int main(void)
 	 * not memory bandwidth */
 	memset(a, 0x11, maxn * sizeof(uint32_t));
 	memset(b, 0x22, maxn * sizeof(uint32_t));
-	cpu_set_t set; CPU_ZERO(&set); CPU_SET(0, &set); sched_setaffinity(0, sizeof set, &set);
-
+#ifdef __QNX__
+	g_ncpu = _syspage_ptr->num_cpu;
+	printf("cpus %d (QNX, no cpufreq sysfs; main pinned to cpu0)\n", g_ncpu);
+#else
 	printf("cpu0 %u kHz, cpu1 %u kHz (main pinned to cpu0)\n", cpu_khz(0), cpu_khz(1));
+#endif
+	pin_cpu(0);
 	printf("%7s %8s %8s %8s %8s %8s %8s %8s %8s %8s %8s\n", "size", "read", "ldrd", "neon", "8st", "arm", "asmneon", "nv12", "write", "copy", "2thr");
 	for (si = 0; si < NS; si++) {
 		size_t bytes = sizes[si], n = bytes / 4;
@@ -475,8 +507,7 @@ int main(void)
 				volatile int go = 0;
 				struct job j0 = { a, n / 2, 0, 0, &go, 0 }, j1 = { a + n / 2, n / 2, 0, 0, &go, 1 };
 				pthread_t t0h, t1h;
-				cpu_set_t all2; CPU_ZERO(&all2); CPU_SET(0, &all2); CPU_SET(1, &all2);
-				sched_setaffinity(0, sizeof all2, &all2);
+				unpin_cpu();
 				pthread_create(&t0h, NULL, worker, &j0);
 				pthread_create(&t1h, NULL, worker, &j1);
 				go = 1;
@@ -484,10 +515,10 @@ int main(void)
 				double mx = j0.ms > j1.ms ? j0.ms : j1.ms;
 				double gb = gbs(bytes, mx);
 				if (gb > bt) bt = gb;
-				CPU_ZERO(&all2); CPU_SET(0, &all2); sched_setaffinity(0, sizeof all2, &all2);
+				pin_cpu(0);
 			}
 		}
-		printf("%6zuK %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f\n", bytes / 1024, br, b64, bn, b8, ba, ban, b12, bw, bc, bt);
+		printf("%6luK %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f %8.2f\n", (unsigned long)(bytes / 1024), br, b64, bn, b8, ba, ban, b12, bw, bc, bt);
 	}
 
 	/* PLD lookahead sweep on the 64 MiB working set: how much MLP can the
@@ -519,7 +550,7 @@ int main(void)
 			uint32_t *p = make_chase(n);
 			if (!p) continue;
 			size_t steps = (csizes[ci] <= (1 << 20)) ? (8u << 20) : (2u << 20);
-			printf("chase %6zuK: %6.1f ns/access\n", csizes[ci] / 1024, chase_ns(p, n, steps));
+			printf("chase %6luK: %6.1f ns/access\n", (unsigned long)(csizes[ci] / 1024), chase_ns(p, n, steps));
 			free(p);
 		}
 	}

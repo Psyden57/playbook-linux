@@ -6173,6 +6173,67 @@ report 121 §3/§11/§12.
            and overlay composition, not bandwidth); if it does not, the memory
            path configuration is the fix target.  (Session 65 first measured
            it; session 102 re-measured it independently.  Report 301.)
+           **Session-103 update:** the reference A/B is done — the reference
+           reads **0.32–0.44 GB/s with ~47 ns** DRAM latency, so it is *not*
+           the same; the anomaly is a Linux memory-path difference with the
+           DDR/EMIF registers identical (trap 531).  The "platform-intrinsic"
+           branch did not happen.
+
+           527. **QNX 6.6 `off_t` is 32-bit by default: reads past 2 GiB need
+           `_FILE_OFFSET_BITS=64`.**  With the default headers an `lseek` past
+           2 GiB returned `EINVAL` for random 4 KiB reads, and an 8 GiB
+           sequential read silently wrapped to offset 0 (it "succeeded" at
+           full speed from the start of the disk).  Fix: define
+           `_FILE_OFFSET_BITS=64` (and `_LARGEFILE64_SOURCE 1`) before the
+           includes and use `pread64`/`lseek64`; verify with `peek`s of known
+           offsets.  `tools/bench/qnx_disk.c` does this.  (Session 103.)
+
+           528. **The 1917 reference `/tmp` image has no `head` or `timeout`.**  Commands
+           piped to `head` print `sh: head: cannot execute - No such file or
+           directory`; run `timeout` on the host side.  Also a `dd` with a
+           huge `skip` blocks for a long time (it appears to walk the blocks
+           rather than seek) and must be slayed; use a `pread64` probe.
+           (Session 103.)
+
+           529. **The reference's hardware buttons: three are GPIO1_20/21/22; the power
+           button is the TWL6030 PMIC PWRON IRQ.**  Live on the 1917
+           reference: `winchester-avcontrols` reads `GPIO1 DATAIN`
+           (`0x4A310138`) and enables both-edge interrupts on bits 20–22
+           (`IRQENABLE_SET_0 = 0x00700000`); an operator press test showed
+           **bit 20 = volume down, bit 21 = play/pause, bit 22 = volume up**
+           (active low; idle high; pads `0x4A1001C0/0x1C4`, mux 3, no internal
+           pull; `startup-playbook` rows 41–43).  Power changed no GPIO: it is
+           the TWL6030 PMIC's PWRON key, handled by `battery_win`'s
+           `pmic_interrupt_thread` (it woke the panel and opened the power
+           dialog).  Linux already has `CONFIG_INPUT_TWL4030_PWRBUTTON=m`
+           with a `ti,twl6030-pwrbutton` compatible; the three GPIO buttons
+           need a `gpio-keys` node.  (Session 103; updates trap 377.)
+
+           530. **`CM_SGX_SGX_CLKCTRL` reads `0x01070000` live on the reference, not the
+           `0x01000002` of the older captures, and does not change while GLES
+           renders.**  Bit 24 (the `dpll_per_m7x2` mux) is set in both, and the
+           live DPLL_PER (`0x2801` = 768 MHz) and M7 divider (`0x25` = ÷5)
+           give 307.2 MHz.  The module-state field ([1:0] = 0, IDLEST
+           [17:16] = 3) reads disabled/idle even with a live `PowerVR SGX 540`
+           GLES context.  Which state the older capture was taken in is not
+           established (contradiction file
+           `docs/contradictions/sgx-clkctrl-module-state.md`).  (Session 103.)
+
+           531. **The 1917 reference reads DRAM ~2–3× faster and with ~6× lower latency
+           than Linux on identical EMIF/DDR registers.**  Same
+           `tools/bench/membw.c` at 1008 MHz: reference 64 MiB read
+           **0.32–0.44 GB/s**, dependent-load latency **47.2 ns** at 4M/64M,
+           thread scaling 0.40/0.46/0.47 GB/s (1/2/4); Linux **0.16 GB/s** and
+           **197.3/291.8 ns**, flat 0.16.  Live EMIF1/EMIF2 on the reference
+           equal report 263 §4b's Linux values exactly (`SDRAM_CONFIG
+           0x80001AB9`, `REFRESH 0x00000618`, `TIM1 0x10EB0662`, `PWR_MGMT 0`,
+           `L3_CONFIG 0x070700FF`), DPLL_CORE is 800 MHz, and DMM
+           `LISA_MAP_0 = 0x80640300`.  Candidates for the difference: QNX's
+           variable page sizes / TLB (documented; the Linux ladder steps at
+           the L2/512-entry-TLB boundary) and the PL310 latency registers
+           (`0x000`/`0x111` on the reference vs the DTS `<3 3 3>` →
+           `0x222`; AUX `0x1E070000` vs Linux `0x7E470000`).  Not yet
+           isolated.  (Session 103; updates trap 523.)
 
 524. **The eMMC is 8-bit High-Speed (52 MHz): ~30 MB/s sequential read and
            ~870 random 4K IOPS, with no queue-depth gain.**  `mmcblk1`
@@ -6200,6 +6261,62 @@ report 121 §3/§11/§12.
            perf-based profiling (cache/TLB counters) is not available; use
            timing probes (as `membw.c` does) instead.  (Session 102; report
            301 §4.)
+
+527. **QNX 6.6 `off_t` is 32-bit by default: reads past 2 GiB need
+           `_FILE_OFFSET_BITS=64`.**  With the default headers an `lseek` past
+           2 GiB returned `EINVAL` for random 4 KiB reads, and an 8 GiB
+           sequential read silently wrapped to offset 0 (it "succeeded" at
+           full speed from the start of the disk).  Fix: define
+           `_FILE_OFFSET_BITS=64` (and `_LARGEFILE64_SOURCE 1`) before the
+           includes and use `pread64`/`lseek64`; verify with `peek`s of known
+           offsets.  `tools/bench/qnx_disk.c` does this.  (Session 103.)
+
+528. **The 1917 reference `/tmp` image has no `head` or `timeout`.**
+           Commands piped to `head` print `sh: head: cannot execute - No such
+           file or directory`; run `timeout` on the host side.  Also a `dd`
+           with a huge `skip` blocks for a long time (it appears to walk the
+           blocks rather than seek) and must be slayed; use a `pread64` probe.
+           (Session 103.)
+
+529. **The reference's hardware buttons: three are GPIO1_20/21/22; the power
+           button is the TWL6030 PMIC PWRON IRQ.**  Live on the 1917 reference:
+           `winchester-avcontrols` reads `GPIO1 DATAIN` (`0x4A310138`) and
+           enables both-edge interrupts on bits 20–22 (`IRQENABLE_SET_0 =
+           0x00700000`); an operator press test showed **bit 20 = volume down,
+           bit 21 = play/pause, bit 22 = volume up** (active low; idle high;
+           pads `0x4A1001C0/0x1C4`, mux 3, no internal pull; `startup-playbook`
+           rows 41–43).  Power changed no GPIO: it is the TWL6030 PMIC's PWRON
+           key, handled by `battery_win`'s `pmic_interrupt_thread` (it woke the
+           panel and opened the power dialog).  Linux already has
+           `CONFIG_INPUT_TWL4030_PWRBUTTON=m` with a `ti,twl6030-pwrbutton`
+           compatible; the three GPIO buttons need a `gpio-keys` node.
+           (Session 103; updates trap 377.)
+
+530. **`CM_SGX_SGX_CLKCTRL` reads `0x01070000` live on the reference, not the
+           `0x01000002` of the older captures, and does not change while GLES
+           renders.**  Bit 24 (the `dpll_per_m7x2` mux) is set in both, and the
+           live DPLL_PER (`0x2801` = 768 MHz) and M7 divider (`0x25` = ÷5) give
+           307.2 MHz.  The module-state field ([1:0] = 0, IDLEST [17:16] = 3)
+           reads disabled/idle even with a live `PowerVR SGX 540` GLES context.
+           Which state the older capture was taken in is not established
+           (contradiction file
+           `docs/contradictions/sgx-clkctrl-module-state.md`).  (Session 103.)
+
+531. **The 1917 reference reads DRAM ~2–3× faster and with ~6× lower latency
+           than Linux on identical EMIF/DDR registers.**  Same
+           `tools/bench/membw.c` at 1008 MHz: reference 64 MiB read
+           **0.32–0.44 GB/s**, dependent-load latency **47.2 ns** at 4M/64M,
+           thread scaling 0.40/0.46/0.47 GB/s (1/2/4); Linux **0.16 GB/s** and
+           **197.3/291.8 ns**, flat 0.16.  Live EMIF1/EMIF2 on the reference
+           equal report 263 §4b's Linux values exactly (`SDRAM_CONFIG
+           0x80001AB9`, `REFRESH 0x00000618`, `TIM1 0x10EB0662`, `PWR_MGMT 0`,
+           `L3_CONFIG 0x070700FF`), DPLL_CORE is 800 MHz, and DMM
+           `LISA_MAP_0 = 0x80640300`.  Candidates for the difference: QNX's
+           variable page sizes / TLB (documented; the Linux ladder steps at
+           the L2/512-entry-TLB boundary) and the PL310 latency registers
+           (`0x000`/`0x111` on the reference vs the DTS `<3 3 3>` → `0x222`;
+           AUX `0x1E070000` vs Linux `0x7E470000`).  Not yet isolated.
+           (Session 103; updates trap 523.)
 
 ## 3. Corrections to older reports
 These corrections are preserved deliberately.
@@ -6593,6 +6710,17 @@ baseline.**  It was a lucky window: the same catacomb hand stack now fails
 the immediate auths and reproduces the same firmware watchdog, and
 associates only after the same multi-minute retries.  The **retry
 behaviour**, not an 11/11 count, is the property to preserve.  (Session 97.)
+
+**3.41 Report 300 §1/§6 says "the reference DDK is the same 1.17@4948957" and
+summarises the reference display as DISPC overlay composition with no
+per-layer GPU draw.**  Both are superseded by live reads on the reference
+(session 103): its GLES reports `OpenGL ES 2.0 build 1.7@788837` (an older DDK
+than Linux's `1.17@4948957`), the navigator is a GLES2 SGX client
+(`GL_RENDERER = PowerVR SGX 540`), and QNX Screen owns the display
+(`graphics.conf` `usage = pvr2d gles2 rotation`, `gpu-string =
+SGX540rev120`).  The DISPC/overlay path is real but the UI is not overlay-only.
+(Session 103; capture
+`docs/captures/playbook-live-2026-12-16-gles-sensors-and-buttons.txt`.)
 
 ## 4. Documentation and tree defects (not behavioural bugs)
 

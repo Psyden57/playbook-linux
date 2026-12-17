@@ -5571,3 +5571,42 @@ the reference or from kernel code.
 **Evidence.** `docs/reports/301-memory-and-storage-speed-2026-12-16.md`;
 `docs/sessions/session-102.md`; traps 523–526; `tools/bench/membw.c`;
 report 263 §4b (the first measurement) and report 185 §1 (reference DPLL_PER).
+
+## 159. The memory anomaly is a Linux memory-path configuration, not the DDR: pursue the Linux side (session 103)
+
+**Decision.**  The "RAM is broken" question is recorded as **answered against a
+platform-wide limit**: on the same hardware the 1917 reference reads DRAM at
+0.32–0.44 GB/s with ~47 ns dependent-load latency, while Linux reads 0.16 GB/s
+at ~280 ns, with **identical EMIF/DDR/L3 register values** and the same
+800 MHz DPLL_CORE.  The next work is on the **Linux memory-path
+configuration** (candidates: the PL310 TAG/DATA latency values the board DTS
+sets to `<3 3 3>`, and large pages / TLB behaviour), tested one variable per
+boot image with `tools/bench/membw.c`.
+
+**Why.**  Session 103 flashed the 1917 TabletOS oracle, ran the same
+`membw.c` source on both OSes at 1008 MHz, and read the clock/memory
+registers live on the reference (report 301, session-103 note, trap 531):
+EMIF1/EMIF2 `SDRAM_CONFIG 0x80001AB9`, `REFRESH 0x00000618`,
+`TIM1 0x10EB0662`, `PWR_MGMT 0`, `L3_CONFIG 0x070700FF` (both EMIFs), DMM
+`LISA_MAP_0 0x80640300`, DPLL_CORE `0x7D05` (800 MHz).  The reference's
+latency ladder is flat at DRAM latency from 4 MiB to 64 MiB, while Linux
+steps up exactly when the working set passes the 1 MiB L2 and the
+512-entry L2 TLB for 4 KiB pages; QNX documents that its VMM may use
+variable page sizes for fewer TLB misses.  The PL310 registers also differ:
+reference `TAG_LATENCY 0x00000000`, `DATA_LATENCY 0x00000111`,
+`AUX_CTRL 0x1E070000`; Linux DTS `<3 3 3>` encodes `0x222`/`0x222`, and
+report 301 logged `AUX_CTRL 0x7E470000`.
+
+**Constraint.**  One variable per boot.  The board DTS comment records that
+QNX's 1-cycle L2 config was a suspect in earlier wedges/corruption, so a
+latency experiment keeps the fallback image ready and checks the panel and
+the PVR stack.  Do not write EMIF/DMM/DPLL registers on the reference (read
+only).  The eMMC is not the issue: both OSes are in the same 52 MHz 8-bit
+High-Speed class (reference 22.8–26.3 MB/s and 812–821 4K IOPS vs Linux ~30
+MB/s and ~870).
+
+**Evidence.** `docs/sessions/session-103.md`; traps 531 and 523;
+`local/work/build103/{oracle-membw.txt,linux-membw-2026-12-16.txt,
+oracle-regs.txt}`; capture
+`docs/captures/playbook-live-2026-12-16-qnx-clocks-and-memory.txt`;
+`tools/bench/membw.c`; report 301; report 263 §4b.

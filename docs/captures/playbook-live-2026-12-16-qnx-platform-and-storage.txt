@@ -1,0 +1,390 @@
+# QNX 1917 reference platform and storage (session 103, 2026-12-16)
+
+## uname/pidin/mount
+QNX localhost 6.6.0 2014/03/19-01:28:41EDT OMAP4430_ES2.2_HS_Winchester_Rev:07 armle
+CPU:ARM Release:6.6.0  FreeMem:613Mb/1024Mb BootTime:Dec 17 00:46:43 GMT 2026
+Processes: 155, Threads: 585
+Processor1: 1092599954 Cortex A9 MPCore 1008MHz FPU 
+Processor2: 1092599954 Cortex A9 MPCore 1008MHz FPU 
+/dev/hd3 on / type qnx6 
+none on /BlackBerry type BB_WEBDAV 
+/dev/hd1t179 on /base type qnx6 
+bootctr: wrote 0x32, readback ok (was 0x29 (decimal 41)) (Wed Nov 16 10:59:35 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x2E (decimal 46)) (Wed Nov 16 11:12:17 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x31 (decimal 49)) (Wed Nov 16 11:24:07 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x2C (decimal 44)) (Wed Nov 16 11:56:19 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x2B (decimal 43)) (Wed Nov 16 12:18:23 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x2C (decimal 44)) (Wed Nov 16 12:33:15 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x2E (decimal 46)) (Wed Nov 16 12:46:05 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x2B (decimal 43)) (Wed Nov 16 13:34:06 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x2F (decimal 47)) (Tue Nov 15 11:53:23 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x2E (decimal 46)) (Tue Nov 15 12:04:39 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x2F (decimal 47)) (Tue Nov 15 12:13:46 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x25 (decimal 37)) (Tue Nov 15 12:47:30 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x2E (decimal 46)) (Tue Nov 15 11:54:10 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x30 (decimal 48)) (Tue Nov 15 15:17:43 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x30 (decimal 48)) (Tue Nov 15 15:43:03 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x2F (decimal 47)) (Tue Nov 15 15:51:25 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x30 (decimal 48)) (Tue Nov 15 15:57:40 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x30 (decimal 48)) (Tue Nov 15 16:07:14 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x2F (decimal 47)) (Wed Nov 16 04:41:32 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x2E (decimal 46)) (Wed Nov 16 05:05:31 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x2C (decimal 44)) (Wed Nov 16 06:12:03 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x30 (decimal 48)) (Wed Nov 16 06:49:03 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x30 (decimal 48)) (Wed Nov 16 10:21:34 ART 2011)
+bootctr: wrote 0x32, readback ok (was 0x31 (decimal 49)) (Wed Nov 16 10:49:51 ART 2011)
+bootctr: wrote 0x32, readback ok (was '/') (Thu Dec 17 00:50:20 GMT 2026)
+Thu Dec 17 01:02:23 GMT 2026
+
+## pidin arg
+     pid Arguments
+       1 procnto-smp-instr -v -m~xrg -ae -d 066
+   16387 devc-seromap -o devperm=0600 -e -F -b115200 -c48000000/16 0x48020000^2,106
+   16388 slogger -U 99:99 -s2048k
+   16389 pipe -U 99:99
+   16390 trustzone-omap4 -U99:102
+   16391 shm_lock_init
+   16392 i2c-omap35xx-omap4 -p 0x48070000 -i 88 -l 420 -f
+   16393 i2c-omap35xx-omap4 -p 0x48072000 -i 89 -l 420 -f
+   16394 i2c-omap35xx-omap4 -p 0x48350000 -i 94 -l 420 -f
+   16395 omap4430-wdtkick -t 15000 -P -U 99:99
+   20492 pmic-winchester-twl6030 -U 99:99
+   40973 random -U 107:107 -l entropy.so:10:86400000:256
+   40974 devb-mmcsd-winchester blk cache=10M,noatime,ra=128k:128k,hookdll=vfs-hooks-rim.so cam quiet,cache qnx6 crypto=enable
+   40975 spi-master -P 0600 -u 3 -U 99:99 -d omap4430 base=0x480ba100,irq=80,sdma=0
+   90128 backlight_win -U 99:99
+   90129 rpmb-omap4 -U99:102 -f0:102
+   90132 nvram_resource_manager -U 99:0 /dev/hd0 0x48000000 0x483FFFFF
+  139285 sh
+ 1024023 sh -c sh
+ 1024024 multilog t n20 s500000 /var/log/sloginfo/ -* +*:* +* * * -*:*TIWLDRV:* -*:*navigator:* /var/log/boot/
+ 1040409 sloginfo -w
+ 1040411 sleep 300
+ 1138714 pps -U 339:0 -C -t 300000 -p /var/pps -l 2
+ 1376284 powerman -c devpm-omap4.so -o1 -l5000 -d /etc/system/config/winchester.pm
+ 1417245 omap4_lpddr_temp_monitor
+ 1445918 thermal -d /etc/system/config/thermal_win.conf -m /etc/system/config/thermal_mitigation_win.conf -v 6 -s -U 340:0
+ 1478687 winchester_phy_ctrl -U 344:99
+ 1515552 battery_win -U 99:0 -r 71
+ 1691682 dumper -S -F -m -d /var/log
+ 1744931 io-hid -dbt
+ 1757220 devi-hid -U 338:99 -P -r mouse kbd
+ 1818661 tiler -L150 -U 310
+ 1830950 screen
+ 1876007 drmclock -U 349
+ 1904680 authman -U 505
+ 1962026 coreServices
+ 1990697 coreServices
+ 1990699 perimeter_mgr
+ 2007084 /bin/pbntpd time.blackberry.com
+ 2072621 io-audio -d omap4abe-wm8994 aif=0,secure_capture -o enable_buffering
+ 2109486 devc-pty
+ 2261040 /sbin/io-pkt-v6-hc -ptcpip ipsec,pfil_ipsec,random,timertol=500,tickstop_max=300,stacksize=4736,min_fperms,rgroup_allowed
+ 2592817 net_pps -s -p /base -S 42 -m -d vpn0 asix0 ti0 ppp0 bb0 -r enterprise vpn0 asix0 bb2 bb1 ti0 ppp0 bb0
+ 2592818 multilog t s100000 n10 /var/log/net_pps/
+ 2609203 proxyserver -au 99
+ 2617396 proxyserver -au 99 -p /pps/services/networking/enterprise/
+ 2662447 certmgr_pps
+ 2662453 multilog t s100000 n10 /var/log/certmgr
+ 2736182 iked -F -v3
+ 2736183 multilog t s100000 n10 /var/log/iked
+ 2760760 vpn_pps
+ 2760761 multilog t s100000 n10 /var/log/vpn_pps
+ 2822203 wpa_supplicant_ti -t -Dti -iti0 -dddd
+ 2822204 multilog t s100000 n10 /var/log/wpa_supplicant/
+ 2854973 wpa_pps -t -d -D libpps_wlandriver_ti.so.1 -i ti0
+ 2854974 multilog t s100000 n10 /var/log/wpa_pps/
+ 2891840 inetd
+ 2900033 ifwatchd -u /scripts/dtm-up.sh -D /scripts/dtm-down.sh rndis0 ecm0
+ 2932794 RIM_usbmgr-Winchester
+ 2961471 rimusb
+ 3080258 winchester-lc -d led-fan5702.so -d ls-cm3217.so
+ 3092547 led_pps_server
+ 3305540 keyboard-imf -U 334:0,1002
+ 3334213 input_service
+ 3366984 crypto-service
+ 3407945 io-bb -U 0:320,321
+ 3436618 bbidd
+ 3465291 bbio-ippp -U 0:320
+ 3514444 bbio-httpproxy -U 0:0,320
+ 3547213 bbio-drp -U 0:320
+ 3579982 bbio-cm -U 0:320
+ 3612751 devc-seromap-winbt -U 510:99 -I8192 -O8192 -a -E -t56 -T16 -f -b115200 -c48000000/16 0x4806c000^2,105
+ 3625040 io-bluetooth -U 512:0,301
+ 3641425 pps-bluetooth -U 513:301 -n PlayBook
+ 3649618 pps-bt-media -U 514:0
+ 3657811 devc-seriobt -U 511:0 -tdun -u2 -c -o devperm=0660
+ 3694676 io-locp -U 321:0 -p /base/etc/system/config/location/gps.xml
+ 3694677 multilog t /var/log/gps/io-locp-gps
+ 3711062 io-locp -U 321:0 -p /base/etc/system/config/location/wifi.xml -- -c /base/etc/system/config/location/glconfig.xml
+ 3711063 multilog t /var/log/gps/io-locp-wifi
+ 3727448 ee_provider -U 322:0
+ 3727449 multilog t /var/log/gps/ee_provider
+ 3743834 time_provider -U 323:0
+ 3743835 multilog t /var/log/gps/time_provider
+ 3760220 aiding_manager -U 324:0
+ 3760221 multilog t /var/log/gps/aiding_manager
+ 3792990 location_manager -U 325:0
+ 3792991 multilog t /var/log/gps/location_manager
+ 3821665 location_service -U 326:0
+ 3858503 syslink -U 348
+ 3895396 syslink_daemon -S /lib/firmware/ducati/Notify_MPUSYS_reroute_Test_Core0.xem3 -A /lib/firmware/ducati/base_image_app_m3.xem3 -U 348
+ 4071526 audioman -h 1 -w 1 -r 1
+ 4317254 mm-renderer -c -U 520:102
+ 4350053 soundplayerd -c /etc/soundplayerd.xml -U 335:0
+ 4382823 proxyserver -au 99
+ 4391016 adl -runtime /base/air/runtimeSDK/ -airfork
+ 4391017 multilog t /var/log/airfork
+ 4444266 sensor-services -U 345:0 -d sensor-accel-bma150.so -d sensor-mag-hmc5883l.so -d sensor-gyro-mpu3050.so
+ 4489324 SapphireProxy -U99:0,301 -p 127.0.0.2:188 -p 127.0.0.2:189 -b0 -p 127.0.0.1:188 -p 127.0.0.3:188
+ 4497517 Squidlet -U99:0,1000,1002,1100,1102 -1 server=127.0.0.1:187 -2 server=127.0.0.2:187 -n256
+ 4505710 Notifications -U99:0,203 -p 127.0.0.2:188 -h 127.0.0.2:187 -t 127.0.0.1:188 -C 127.0.0.2:188 -e 127.0.0.3:188
+ 4513903 PasswordManager -U99:0 -p 127.0.0.2:188
+ 4530288 BBSDCard -U99:0,1000,1001,1002,1100,1101,1102 -m /BlackBerry -p /accounts/1000/sysdata/sapphire/sdcache -c /accounts/1000-corp/sysdata/sapphire/sdcache -s 127.0.0.2:188 -P 0770 -w
+ 4538481 BitmapGenerator -U99:0 -p 0550
+ 4571250 power_brain-winch -U 333
+ 4669555 fsevmgr -U 336:99
+ 4698228 camera2-omap -U 521:0,1001 -r /accounts/1000/shared/camera -mResearch In Motion -MBlackBerry PlayBook -s /var/log/system.info -vvvv
+ 4706421 camera-pps -U 521 -vvvv
+ 4714614 screencapture -U 521 -mResearch In Motion -MBlackberry PlayBook -vvvv
+ 5357693 sys.navigator -U 89:0
+ 5374078 init
+ 5374079 app/air/SystemTray-app.xml -runtime /base/air/runtimeSDK/ -airfork
+ 5525628 restart /base/usr/bin/python3.2 -W ignore:XX_SERVICE_pim -m pim.services.pimmain
+ 5525632 multilog t /var/log/pim.pimmain
+ 5566587 /bin/winchester-avcontrols
+ 5603457 ksh /base/scripts/startup.sh
+ 5636227 mmsynclite -U 80:0,1001,101 -m /accounts/1000/shared -d /accounts/1000/db/mmlibrary.db -f audio:jpeg:180x180,photo:jpeg:180x180,video:jpeg:240x212 -e ^(AlbumArt_{.*\.jpg$|AlbumArtSmall\.jpg$|\.DS_Store$|\.metadata_never_index$|\._) -i ^(protected_media/wallpaper) -T -D 20
+ 5689474 /base/usr/bin/python3.2 -W ignore:XX_SERVICE_pim -m pim.services.pimmain
+ 5722244 paymentsystem -U 341:0
+ 5755014 pmic-twl6030-ctl -U 99:99 -p regen1,regen2,vaux3
+ 5783687 appupdatenotifier
+ 5869701 RLogging -e
+ 5902472 qconnDoor
+ 5943433 restart /base/bin/EBMService
+ 5951627 /base/bin/EBMService
+ 5976202 securedatamon
+ 6209676 python3.2 -W ignore:XX_SERVICE_ema /usr/lib/ema/ema.pyc
+ 6209677 multilog t s102400 n10 /var/log/ema
+ 6250638 discoveryd -U 342:0,91
+ 6254735 printd -U 343:0,91,1001,1002,1201,1202
+ 7057552 /bin/sh /scripts/samba/smbifwatch.sh
+ 7086230 ifwatchd -u /scripts/samba/smbiface.sh -D /scripts/samba/smbiface.sh rndis0 ecm0
+ 7094420 cat /pps/services/networking/status_public?wait,delta,f=wifi_ip_ok
+ 7098513 /bin/sh /scripts/samba/smbifwatch.sh
+ 7733369 /base/usr/sbin/qconn port=9090
+ 7770259 /usr/sbin/sshd -D
+ 8286226 io-usb-dcd -d RIM_rndis_mux-omap4430-musbmhdrc ioport=0x4a0ab000,irq=124,chargerpoll=2000000,chargerthresh=1,ser=3e23c121f32175ef4b4410c71168660d8415af27,no_cfg_pmic,no_session_poll,inherit_cfg
+ 8544408 dhcpd -q -ne -cf /var/usb/usbd/system/config/dhcpd_usbdnet.conf -lf /var/usb/usbd/system/dhcpd_usbdnet.leases rndis0
+ 8773730 /base/usr/sbin/bozohttpd -b -i 169.254.0.1 -I 80 -c /base/opt/www/cgi /base/opt/www/root
+ 8835168 /base/usr/sbin/bozohttpd -b -i 169.254.0.1 -I 443 -c /base/opt/www/scgi -Z /etc/www/cacert.pem /etc/www/privkey.pem /base/opt/www/root
+ 8917011 nmbd -s /accounts/1000/sys/samba/smb.conf -U22:0,22,25,1001,1002
+ 8921187 smbd -s /accounts/1000/sys/samba/smb.conf -U22:0,22,25,1001,1002 -u22,99,101 -g0,22,25,99,101,1001-1003 -T /base/scripts/samba
+ 8925217 smbd -s /accounts/1000/sys/samba/smb.conf -U22:0,22,25,1001,1002 -u22,99,101 -g0,22,25,99,101,1001-1003 -T /base/scripts/samba
+ 9117816 lowmemorykiller
+ 9130106 logd
+ 9150610 binder
+ 9195627 /system/bin/servicemanager
+ 9195639 zygote -Xzygote /system/bin --zygote --start-system-server
+ 9195673 /system/bin/mediaserver
+ 9195675 /system/bin/installd
+ 9203866 /system/bin/keystore /data/misc/keystore
+ 9232533 system_server    
+ 9232540 /system/bin/logcat -f /data/log/death.log -v time -r 256 -n 4
+ 9236637 com.android.systemui    
+ 9236639 system.apps    
+ 9236640 /apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/sbin/adbd
+ 9318402 /usr/sbin/sshd -D -R
+ 9334942 sh -c sh
+ 9343139 pidin arg
+
+## /dev and /pps
+==DEV==
+RIM_usbmgr
+accel
+airfork
+android
+authman
+backlight
+bat
+binder
+bpf
+bpf0
+camera1
+camera2
+console
+crypto
+dbgmem
+devi
+fsevents
+geolocation
+hd0
+hd1
+hd1t179
+hd2
+hd2t179
+hd3
+hd4
+hd5
+hd6
+i2c0
+i2c1
+i2c3
+input
+io-bluetooth
+io-hid
+io-net
+io-usb-dcd
+log
+mem
+name
+null
+nvram
+pf
+pipe
+pmic
+profiler
+ptyp0
+ptyp1
+ptyp2
+ptyp3
+ptyp4
+ptyp5
+ptyp6
+ptyp7
+random
+rpmb
+sapphire
+screen
+sem
+sensor
+ser1
+ser2
+seriobt2
+shmem
+slog
+snd
+socket
+spi3
+stderr
+stdin
+stdout
+syslink
+tap
+tap0
+tap1
+tap2
+tap3
+temp
+text
+tiler
+touch
+trustzone
+tty
+ttyp0
+ttyp1
+ttyp2
+ttyp3
+ttyp4
+ttyp5
+ttyp6
+ttyp7
+tun0
+tun1
+tun2
+tun3
+tymem
+urandom
+zero
+==PPS==
+accounts
+services
+system
+==PPS_SERVICES==
+accelerometer
+alarm
+alarmservice
+android
+audio
+authentication
+automation
+bbads
+bbid
+bbio
+bluetooth
+camera
+carriermanager
+certmgr
+clock
+confstr
+cryptoservice
+csn
+deviceproperties
+dialog
+forensics
+geolocation
+hdmi
+hw_info
+input
+launcher
+led
+light_controller
+light_sensor
+multimedia
+navigator
+network-time
+networking
+notification
+paymentsystem
+pim
+power
+private
+radioctrl
+rtc
+samba
+sensor
+system_info
+timerservice
+timezoneservice
+usb
+usbd
+videochat
+vpn
+wifi
+wipe
+==PPS_SYSTEM==
+air
+authorization
+bookmarks
+buttons
+development
+dtm
+ema
+filebrowser
+installer
+keyboard
+launcher_priority
+navigator
+nvram
+ota
+perimeter
+power
+ppsnetd
+printd
+quincy
+quip
+sapphire
+settings
+splash
+
+## eMMC probe (read-only, 64-bit offsets)
+qnx_disk: /dev/hd0, cpus 2 (read-only)
+peek 0 MiB: 00 40 00 00 70 4d 00 00
+peek 1024 MiB: 00 00 00 00 00 00 00 00
+peek 8192 MiB: 02 24 00 00 68 48 0c 00
+peek 16384 MiB: 00 00 00 00 00 00 00 00
+seq 64M 64 MiB @ off 1024 MiB: 22.81 MB/s (2941.8 ms)
+seq 256M 256 MiB @ off 8192 MiB: 23.08 MB/s (11629.5 ms)
+rand 4K 1 thread(s), 4096 reads over 16384 MiB: 821.5 IOPS (3.36 MB/s, avg 1.217 ms)
+rand 4K 2 thread(s), 4096 reads over 16384 MiB: 816.0 IOPS (3.34 MB/s, avg 2.451 ms)
+rand 4K 4 thread(s), 4096 reads over 16384 MiB: 812.5 IOPS (3.33 MB/s, avg 4.923 ms)
