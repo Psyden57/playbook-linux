@@ -1433,7 +1433,7 @@ Files:
  		fck = clk_round_rate(dss->dss_clk, max_dss_fck);
  	} else {
  		prate = clk_get_rate(dss->parent_clk);
-@@ -1457,6 +1467,50 @@
+@@ -1457,6 +1467,51 @@
  	if (r)
  		goto err_put_clocks;
  
@@ -1480,6 +1480,7 @@ Files:
 +		} else {
 +			pr_err("pb dss: no parent clock\n");
 +		}
++	}
 +
  	/* Setup the video PLLs and the DPI and SDI ports. */
  	r = dss_video_pll_probe(dss);

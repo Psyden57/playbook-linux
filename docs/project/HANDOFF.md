@@ -38,11 +38,11 @@ session-104 close.  See `docs/sessions/NUMBERING.md`.
 
 | item | value |
 |---|---|
-| OS | **Linux `7.3.3 #22-winchester SMP`**, clean `ui=cheip`; shell Skia `exp9` (`d041e4cc…`) on `linuxkms-skia-opengl` (GPU) |
-| region 0 | crc **`0x3C311F04`** (r21 image, `0xA34498` B; media trailer `04 1f 31 3c`; sha256 `87d21ac9fd548f9f063cda214b4fe0cdd0115e5cc11120183fd9948bf86c82d2`) |
+| OS | **Linux `7.3.3 #24-winchester SMP`**, clean `ui=cheip`; shell Skia `exp9` (`d041e4cc…`) on `linuxkms-skia-opengl` (GPU) |
+| region 0 | crc **`0x655B2CCA`** (r23 image, `0xA33BF0` B; media trailer `ca 2c 5b 65`; sha256 `730785cbcdd9af9a446e3f98700597ac9257a70b3d150fdce41b6f62cf7f3606`) |
 | region 1 | sha256 **`3662f2623d71e2b15ea6a86a5918c0f0403d98370e4bb7d7590a38461e97b462`** (unchanged) |
 | hd3 | `cheip5`; modules = r13 tree + r14 `twl4030-pwrbutton.ko`; backup `/root/modules-7.3.3-r12.bak` |
-| `BOOTCTR_FCTRY` | **`0x22`** at the last boot (`/init` tops up below `0x1e`) |
+| `BOOTCTR_FCTRY` | **`0x21`** at the last boot (`/init` tops up below `0x1e`) |
 | `wlan0` | connected, `192.168.0.232/24` |
 | net / console | **SSH `172.16.42.1`** (host `enp8s0f3u1i2` = `172.16.42.2/24`), gadget `1d6b:0104`; ACM `/dev/ttyACM0` |
 | panel / touch | panel connected; `PlayBook Munin Touch` = event0 |
@@ -54,15 +54,14 @@ session-104 close.  See `docs/sessions/NUMBERING.md`.
 | sensors | `bma150` IIO (`in_accel_*`, scale 0.002452, identity), `mpu3050`, `hmc5883l` (`-x,-y,z`), `cm3217` |
 
 **No restore is needed.**  Fallbacks (gitignored): `local/work/build104/`
-r21 `0x3C311F04` (current), r20 `0xF0BC74AF`, r19 `0x214AE209`, r18
-`0x609A85B8`, r16 `0x90D7E705`, r15 `0x31ED58E4`, r14 `0x3D374560`, r13
-`0x6FCB616C`, r12 `0x35930518`, r11 `0xE7BCDFF2`, `kernel-r10-prev.img`
-(`0x25A28CD3`).  **Never flash r22 (`0xB8A0861E`)** — it wedges the unit.
+r23 `0x655B2CCA` (current), r21 `0x3C311F04`, r20 `0xF0BC74AF`, r19
+`0x214AE209`, r18 `0x609A85B8`, r16 `0x90D7E705`, r15 `0x31ED58E4`, r14
+`0x3D374560`, r13 `0x6FCB616C`, r12 `0x35930518`, r11 `0xE7BCDFF2`,
+`kernel-r10-prev.img` (`0x25A28CD3`).
 
-**Caveat:** the r21 image predates the session-close patch cleanup (the PL310
-diagnostics were removed and `0005-board-hacks` was restored to pristine).
-The cleaned series was dry-run against pristine 7.3.3 but **not rebuilt or
-flashed**; rebuild it before trusting any memory numbers from a new image.
+The cleaned canonical series was rebuilt and flashed as **r23** (`#24`);
+boot, clock, button, sensor and panel checks passed.  The r22 direct-PL310
+image was proven unbootable and deleted.
 
 ## 2. What session 104 established (do not re-derive)
 
@@ -137,7 +136,8 @@ the mounted root), flash `local/work/build103/oracle-set.signed` (shim IFS at
 allowed there; **never write** EMIF/DMM/DPLL/PL310), then restore
 `local/work/build103/restore-linux.signed` (imgpmb10 at 16,
 `rootfs-cheip5.img` at 16640) and untar the saved root.  `restore-linux`
-restores the **r10** image, so reflash r21 (`0x3C311F04`) afterwards.
+  restores the **r10** image, so reflash the current image (r23,
+  `0x655B2CCA`) afterwards.
 
 ## 4. Full TO-DO list (operator-reviewed; updated session 104)
 
@@ -209,8 +209,8 @@ restores the **r10** image, so reflash r21 (`0x3C311F04`) afterwards.
   Linux 0.16): the reference was not re-run this session.
 * **PL310 `PREFETCH_CTRL`/`POWER_CTRL` and Cortex-A9 ACTLR on the reference**:
   not captured; a reference boot is needed.
-* **Whether the cleaned patch series rebuilds identically**: it was dry-run
-  against pristine 7.3.3 only (see the caveat in §1).
+* **Whether the cleaned patch series rebuilds identically**: rebuilt and
+  booted as r23 (`#24`, `0x655B2CCA`) at the close; verified.
 * **Cheip auto-rotate end-to-end**: the BMA150 IIO device exists; the UI
   toggle was not exercised.
 * **The Android Store app end-to-end** (Waydroid still crashes in SwiftShader
@@ -254,9 +254,9 @@ docs/sessions/session-104.md and session-103.md, traps 523-532,
 DECISIONS 159-160, reports 300/301/263 section 4b, devices/blackberry-playbook/
 device.json.
 
-WHERE IT STANDS.  Linux 7.3.3 #22-winchester (r21, crc 0x3C311F04) on
+WHERE IT STANDS.  Linux 7.3.3 #24-winchester (r23, crc 0x655B2CCA) on
 region 0, region 1 3662f262..., hd3 cheip5 with r13 modules + r14
-twl4030-pwrbutton.ko, BOOTCTR 0x22, battery Full 100%, WiFi 192.168.0.232, SSH
+twl4030-pwrbutton.ko, BOOTCTR 0x21, battery Full 100%, WiFi 192.168.0.232, SSH
 172.16.42.1.  Session 104: buttons in the DTS and verified (KEY_POWER/
 VOLUMEUP/VOLUMEDOWN/PLAYPAUSE); TWL6030 power-key polarity fixed; SGX at
 307.2 MHz; BMA150 now an IIO device; and the session-103 47 ns reference
@@ -271,8 +271,7 @@ HANDOFF section 3.
 
 BENCH: SSH root@172.16.42.1 (host 172.16.42.2/24 on enp8s0f3u1i2); reset
 with SysRq-b (reboot -f hung); flash region 0 at block 0x825 via
-tools/bbusb.py --from-bootrom --password 0000.  Never flash r22
-(0xB8A0861E): it wedges the unit with no watchdog recovery.
+tools/bbusb.py --from-bootrom --password 0000.
 
 SAFETY: agent never writes RPMB; NVRAM read-only; one variable/boot; no
 sync on the eMMC; never run the monitor SMC on CPU 1; never write

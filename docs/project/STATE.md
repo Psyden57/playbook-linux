@@ -36,11 +36,11 @@ region 1 is unchanged; hd3 modules are the r13 tree plus r14's
 
 | item | value |
 |---|---|
-| OS | **Linux `7.3.3 #22-winchester SMP`**, clean `ui=cheip`; shell Skia `exp9` (`d041e4cc…`) on `linuxkms-skia-opengl` (GPU) |
-| region 0 | crc **`0x3C311F04`** (r21 image `0xA34498` B; media trailer `04 1f 31 3c`; sha256 `87d21ac9fd548f9f063cda214b4fe0cdd0115e5cc11120183fd9948bf86c82d2`) |
+| OS | **Linux `7.3.3 #24-winchester SMP`**, clean `ui=cheip`; shell Skia `exp9` (`d041e4cc…`) on `linuxkms-skia-opengl` (GPU) |
+| region 0 | crc **`0x655B2CCA`** (r23 image `0xA33BF0` B; media trailer `ca 2c 5b 65`; sha256 `730785cbcdd9af9a446e3f98700597ac9257a70b3d150fdce41b6f62cf7f3606`) |
 | region 1 | sha256 **`3662f2623d71e2b15ea6a86a5918c0f0403d98370e4bb7d7590a38461e97b462`** (unchanged) |
 | hd3 | `cheip5`; modules = r13 tree + r14 `twl4030-pwrbutton.ko`; backup `/root/modules-7.3.3-r12.bak` |
-| `BOOTCTR_FCTRY` | **`0x22`** at the last boot (`/init` tops up below `0x1e`) |
+| `BOOTCTR_FCTRY` | **`0x21`** at the last boot (`/init` tops up below `0x1e`) |
 | `wlan0` | connected `192.168.0.232/24` |
 | net | **SSH `172.16.42.1`**, gadget `1d6b:0104`; ACM `/dev/ttyACM0` |
 | panel / touch | panel connected; `PlayBook Munin Touch` = `event0` |
@@ -51,12 +51,12 @@ region 1 is unchanged; hd3 modules are the r13 tree plus r14's
 | buttons | `gpio-keys` event1 (`KEY_VOLUMEDOWN/PLAYPAUSE/VOLUMEUP`), `twl4030_pwrbutton` event2 (`KEY_POWER`) |
 | sensors | `bma150` IIO (`-45, 1, 233`, scale 0.002452), `mpu3050`, `hmc5883l` (`-x,-y,z`), `cm3217` |
 
-**No restore is needed.**  The unit is on the r21 Linux image and boots.
-Fallbacks (gitignored): `local/work/build104/r21/kernel.img` (`0x3C311F04`,
-current), r20 `0xF0BC74AF`, r19 `0x214AE209`, r18 `0x609A85B8`, r16
-`0x90D7E705`, r15 `0x31ED58E4`, r14 `0x3D374560`, r13 `0x6FCB616C`, r12
-`0x35930518`, r11 `0xE7BCDFF2`, and `kernel-r10-prev.img` (`0x25A28CD3`).
-**Do not flash r22 (`0xB8A0861E`)**: its direct PL310 write wedges the unit.
+**No restore is needed.**  The unit is on the r23 Linux image and boots.
+Fallbacks (gitignored): `local/work/build104/r23/kernel.img` (`0x655B2CCA`,
+current), r21 `0x3C311F04`, r20 `0xF0BC74AF`, r19 `0x214AE209`, r18
+`0x609A85B8`, r16 `0x90D7E705`, r15 `0x31ED58E4`, r14 `0x3D374560`, r13
+`0x6FCB616C`, r12 `0x35930518`, r11 `0xE7BCDFF2`, and `kernel-r10-prev.img`
+(`0x25A28CD3`).
 
 **Next step:** see `HANDOFF.md` §3.  The one open memory experiment is the
 sequential-read A/B (QNX 0.32–0.44 GB/s vs Linux 0.16 GB/s without PLD, 0.52

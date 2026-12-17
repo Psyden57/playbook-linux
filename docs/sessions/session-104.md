@@ -100,9 +100,9 @@ wrap-up.
   HMC5883L reports `-1, 0, 0; 0, -1, 0; 0, 0, 1` (the reference's `-x,-y,z`),
   MPU3050 identity, both matching `sensor_config.xml`.  Values: accel
   `-45, 1, 233` (raw); gyro `255, -21, 0`; magnetometer `-16, -171, -510`.
-* **Bench at the end:** region 0 `0x3C311F04` (r21), region 1
-  `3662f262…`, `BOOTCTR_FCTRY 0x22`, battery Full 100 % (3.92 V), WiFi
-  `192.168.0.232`, SSH up, `#22-winchester`.
+* **Bench at the end:** region 0 `0x655B2CCA` (r23, `#24-winchester`), region
+  1 `3662f262…`, `BOOTCTR_FCTRY 0x21`, battery Full 100 % (3.92 V), WiFi
+  `192.168.0.232`, SSH up.
 
 ## Inferred (reasoning from evidence, not directly measured)
 
@@ -191,8 +191,9 @@ wrap-up.
   `0x31ED58E4` (`#16`), r16 DPLL autoidle `0x90D7E705` (`#17`), r18 AUX
   `0x609A85B8` (`#19`), r19 runtime chase `0x214AE209` (`#20`), r20
   prefetch-SMC attempt `0xF0BC74AF` (`#21`), r21 `&L2` prefetch `0x3C311F04`
-  (`#22`, current), r22 direct PL310 write `0xB8A0861E` (`#23`, wedged the
-  unit; not on media).
+  (`#22`), r22 direct PL310 write
+  `0xB8A0861E` (`#23`, wedged the unit; deleted), r23 cleaned series
+  `0x655B2CCA` (`#24`, current).
 * Captures/evidence (gitignored): `local/work/build104/{power-retest-r14.txt,
   r15-diag.txt, r19-chase.txt, r20-chase.txt, chasebias.out,
   membw-r13-baseline.txt, membw-r14-pl310-latency.txt,
@@ -202,5 +203,7 @@ wrap-up.
   `twl4030-pwrbutton.ko`; pre-r13 tree backed up at
   `/root/modules-7.3.3-r12.bak`.
 * Final patch cleanup (removed the PL310 diagnostics; restored
-  `0005-board-hacks` to pristine) was dry-run against pristine 7.3.3 but not
-  rebuilt or flashed; r21 predates it.
+  `0005-board-hacks` to pristine) was rebuilt and flashed as **r23**
+  (`#24-winchester`, crc `0x655B2CCA`) at the close; boot, clock, button,
+  sensor and panel checks passed.  The r22 image was proven unbootable and
+  deleted.
