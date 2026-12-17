@@ -59,6 +59,11 @@ r21 `0x3C311F04` (current), r20 `0xF0BC74AF`, r19 `0x214AE209`, r18
 `0x6FCB616C`, r12 `0x35930518`, r11 `0xE7BCDFF2`, `kernel-r10-prev.img`
 (`0x25A28CD3`).  **Never flash r22 (`0xB8A0861E`)** — it wedges the unit.
 
+**Caveat:** the r21 image predates the session-close patch cleanup (the PL310
+diagnostics were removed and `0005-board-hacks` was restored to pristine).
+The cleaned series was dry-run against pristine 7.3.3 but **not rebuilt or
+flashed**; rebuild it before trusting any memory numbers from a new image.
+
 ## 2. What session 104 established (do not re-derive)
 
 * **The 47 ns reference latency is a QNX `rand()` artifact.**  QNX

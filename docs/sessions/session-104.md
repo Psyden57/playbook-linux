@@ -201,3 +201,6 @@ wrap-up.
 * hd3 module tree: r13 modules installed, then r14's
   `twl4030-pwrbutton.ko`; pre-r13 tree backed up at
   `/root/modules-7.3.3-r12.bak`.
+* Final patch cleanup (removed the PL310 diagnostics; restored
+  `0005-board-hacks` to pristine) was dry-run against pristine 7.3.3 but not
+  rebuilt or flashed; r21 predates it.
