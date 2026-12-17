@@ -256,7 +256,7 @@ device.json.
 
 WHERE IT STANDS.  Linux 7.3.3 #22-winchester (r21, crc 0x3C311F04) on
 region 0, region 1 3662f262..., hd3 cheip5 with r13 modules + r14
-twl4030-pwrbutton.ko, BOOTCTR 0x22, battery 36%, WiFi 192.168.0.232, SSH
+twl4030-pwrbutton.ko, BOOTCTR 0x22, battery Full 100%, WiFi 192.168.0.232, SSH
 172.16.42.1.  Session 104: buttons in the DTS and verified (KEY_POWER/
 VOLUMEUP/VOLUMEDOWN/PLAYPAUSE); TWL6030 power-key polarity fixed; SGX at
 307.2 MHz; BMA150 now an IIO device; and the session-103 47 ns reference
