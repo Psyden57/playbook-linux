@@ -5536,3 +5536,38 @@ and `system/cheip-web/cheip-web`;
 `local/kernel-tree/drivers/gpu/drm/pvrsgx/1.17.4948957/eurasia_km/`
 (omap system code, Makefile, `sysconfig-am4.h`); `omap443x.dtsi`,
 `omap4-winchester.dts`, `omap44xx-clocks.dtsi`; `local/work/build102/pvr-gles-bench`.
+
+## 158. When the unit next runs the reference TabletOS, measure the memory/storage baseline and the SGX clock before anything else (session 102)
+
+**Decision (operator, session-102 close).**  The next session that flashes the
+1917 reference TabletOS (the oracle) will first run the same memory and storage
+probes on it, and read its SGX clock, so the Linux numbers have a reference
+counterpart.  This adds to the reference-session list the two questions that
+the Linux-side measurements left open:
+* the memory read throughput and dependent-load latency (`tools/bench/membw.c`)
+  and the eMMC throughput/IOPS;
+* the SGX clock/OPP (the reference's DPLL_PER 768 MHz / M7 ÷5 = 307.2 MHz is
+  from register captures; the live `sgx_clk_mux` rate is not in them).
+
+**Why.**  On Linux the DRAM read path measures **0.16 GB/s** with **~280 ns**
+dependent-load latency, shared and non-scaling across pinned threads, while
+writes reach ~2 GB/s (report 301).  The DDR is running (400 MHz LPDDR2-800),
+and the EMIF configuration is the shared bootloader's, so the reference is
+expected to behave the same — but that is unproven.  If the reference reads at
+the same rate, the anomaly is platform-intrinsic and the "RAM is broken"
+question is closed (the reference's 60 fps then comes from cache hits and
+overlay composition, not bandwidth); if it reads at several GB/s, the SoC
+memory-path configuration is a real fix target, and the same session can read
+the EMIF/L3/DMM registers live (the reference oracle allows privileged reads;
+on r10 `/dev/mem` refuses MMIO, trap 525).  The eMMC side is already at the
+52 MHz High-Speed class (trap 524), but the reference number settles it.
+
+**Constraint.**  The reference runs the QNX oracle image; no RPMB/NVRAM/MCT
+write, no `sync` on the eMMC.  Push the probe binaries over the door/USB and
+record the outputs in the session note.  On Linux, `/dev/mem` cannot read MMIO
+and the A9 PMU reads 0 (traps 525/526), so the register side must be done on
+the reference or from kernel code.
+
+**Evidence.** `docs/reports/301-memory-and-storage-speed-2026-12-16.md`;
+`docs/sessions/session-102.md`; traps 523–526; `tools/bench/membw.c`;
+report 263 §4b (the first measurement) and report 185 §1 (reference DPLL_PER).

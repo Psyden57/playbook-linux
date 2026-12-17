@@ -577,8 +577,22 @@ command, the three states, the A/B),
 * **(7a-pkg) package the libdbm pitch fix as a `pvr-dbmfix` APK** — it is
   currently loose files in `/usr/local`; the source patch is deployed as
   `/usr/lib/libdbm.so.1.17.4948957` (`fb3b3350…`), so this is now packaging only.
-* **(7a-mem) re-measure the memory throughput** (report 263 §4b) — the old figure
-  is single-core.
+* **(7a-mem) memory/storage throughput: measured on Linux, the reference A/B is the open step**
+  (report 263 §4b, report 301).  Session 102 re-measured with an independent
+  calibrated probe (`tools/bench/membw.c`, CPU 1008 MHz): sequential DRAM
+  reads **0.16 GB/s** for every load form, **~0.5 GB/s with software
+  prefetch**, **writes ~2 GB/s**, dependent-load latency **~280 ns** at
+  64 MiB (L1 ~4 ns, L2 ~23–35 ns), `memcpy` 0.30 GB/s.  Threads pinned to
+  both cores: **1/2/4 threads = 0.16/0.18/0.18 GB/s** → the read path is
+  shared and serialised.  The host does 21 GB/s / 82 ns with the same code,
+  and the DDR is running (400 MHz LPDDR2-800; writes prove it).  eMMC is
+  8-bit High-Speed: **~30 MB/s** sequential read, **~870 random 4K IOPS** flat
+  with queue depth.  **Closes when** the same probe runs on the 1917 reference
+  TabletOS and the two are compared: if the reference reads the same, this is
+  a platform characteristic (record it and close the "RAM is broken"
+  question); if it reads several GB/s, the SoC memory-path configuration is
+  the fix target (EMIF/L3/DMM registers, read live on the reference).
+  `/dev/mem` cannot read MMIO on r10 and the A9 PMU reads 0 (traps 525/526).
 
 **Closes when:** the unit boots a real rootfs from hd3 unattended, and a trivial
 EGL/GLES 2.0 program runs on SGX540 — **both met since session 55/56** on the

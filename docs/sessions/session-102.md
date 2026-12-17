@@ -10,12 +10,14 @@ region 1 sha256 **`3662f2623d71e2b15ea6a86a5918c0f0403d98370e4bb7d7590a38461e97b
 (64 MiB @ raw `0x29000000`, both read from `/dev/mmcblk1` read-only this
 session); `cheip5` hd3 rootfs (shell Skia `exp9` md5 `d041e4cc…`, shell.env
 `91f75079…`, cheip-web `a5d6753f…`, helper `76d08652…`, 843 modules);
-`BOOTCTR_FCTRY` **`0x31`** read at this boot (dmesg at session start: `pbrpmb:
-topup: 0x31 >= threshold 0x1e, no write`; dmesg wrapped later in the session);
-wlan0 `192.168.0.232/24`; battery Full 100 % 4.141 V at the close; SSH
+`BOOTCTR_FCTRY` **`0x30`** at the close (read at boot; `0x31` at the session's
+first boot, then the operator rebooted host+tablet and this boot read `0x30`;
+each boot decrements, the Linux `/init` tops up below `0x1e`); wlan0
+`192.168.0.232/24`; battery Full 100 % 4.147 V at the close; SSH
 `172.16.42.1`.  Waydroid at the close: **Session STOPPED**, Vendor MAINLINE,
-`/var/lib/cheip/android-soft` present.  No restore is required; **no media
-write**.
+`/var/lib/cheip/android-soft` present.  The browser `gpu` pref was `1` at the
+close (the operator had toggled the GPU option; it had been `0`, the CPU
+fallback, earlier).  No restore is required; **no media write**.
 
 ## Goal of this session
 
@@ -23,8 +25,10 @@ HANDOFF §3: explain the Linux GPU/UI performance gap — measure the SGX
 clock/OPP Linux vs the 1917 reference, run the same GLES workload on both if
 possible, profile Cheip Web (CPU vs GPU), and check whether the 2D game "Tower"
 is on the GPU or SwiftShader.  Then HANDOFF §3b (Android Store verification)
-after the GPU question.  Operator stopped at the close; no code/rootfs/image
-change was made.
+after the GPU question.  The operator then asked to investigate core things
+(RAM and storage speeds) because an earlier session had found the RAM slower
+than it should be; that became the session's second phase (report 301).  The
+operator stopped at the close; no code/rootfs/kernel/image change was made.
 
 ## Confirmed (measured, read in a file, or seen on the bench)
 
@@ -235,6 +239,16 @@ change was made.
   the shell profiler (`CHEIP_SKIA_FRAME_PROF=1`, already on) and reading
   `skia-frame`/`skia-prof` lines.
 * **Quiet-readback-image hang** (carried from session 101) remains open.
+* **Memory/storage, phase 2 (report 301):** sequential DRAM reads **0.16 GB/s**
+  (all load forms; **~0.5 GB/s** with software prefetch), **writes ~2 GB/s**,
+  dependent-load latency **~280 ns** at 64 MiB (204 at 4 MiB; L1 ~4, L2 ~23–35),
+  `memcpy` 0.30 GB/s, and **no scaling with 1/2/4 pinned threads**
+  (0.16/0.18/0.18 GB/s).  The x86 host runs the same code at 21 GB/s / 82 ns.
+  DDR is running (400 MHz LPDDR2-800; writes prove it).  eMMC is 8-bit
+  High-Speed: ~30 MB/s sequential read, ~870 random 4K IOPS flat with queue
+  depth.  **Whether the 1917 reference OS reads the same is the open
+  question** (next reference session); `/dev/mem` refuses MMIO on r10 and the
+  A9 PMU reads 0.
 
 ## Superseded / uncertain
 
@@ -252,14 +266,19 @@ change was made.
 
 ## Artefacts produced
 
-* Report: `docs/reports/300-gpu-ui-performance-gap-2026-12-16.md`.
+* Reports: `docs/reports/300-gpu-ui-performance-gap-2026-12-16.md`,
+  `docs/reports/301-memory-and-storage-speed-2026-12-16.md`.
 * Capture: `docs/captures/playbook-live-2026-12-16-waydroid-swiftshader-crash.txt`
   (+ `docs/captures/README.md` entry).
 * Session note: `docs/sessions/session-102.md`.
+* Tools (tracked): `tools/bench/membw.c` (the memory/storage probe),
+  `tools/bench/pmu.c` (the PMU probe that failed).
 * Unit `/tmp` (volatile, not tracked): `/tmp/pvr-gles-bench` (built from
-  `tools/bench/gpu/pvr-gles-bench.c`), `/tmp/bench-{page,static,css,empty}.html`,
-  `/tmp/prof.py`, `/tmp/sample.py`, `/tmp/waydroid-session.out`.
-* Host gitignored: `local/work/build102/pvr-gles-bench`.
+  `tools/bench/gpu/pvr-gles-bench.c`), `/tmp/membw`, `/tmp/pmu`, `/tmp/pmutest`,
+  `/tmp/bench-{page,static,css,empty}.html`, `/tmp/prof.py`, `/tmp/sample.py`,
+  `/tmp/waydroid-session.out`.
+* Host gitignored: `local/work/build102/{pvr-gles-bench,membw,membw-host,pmu,pmutest}`.
 * No code, rootfs, DT, module, image or media change.  No RPMB/NVRAM write;
   Waydroid started/stopped; manual test browser killed; operator's browser
-  later closed by the operator; shell untouched.
+  later closed by the operator; shell untouched.  The eMMC bench file
+  `/var/tmp/iobench.dat` was removed.

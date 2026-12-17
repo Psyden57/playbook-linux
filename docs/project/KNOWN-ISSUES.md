@@ -6156,6 +6156,51 @@ report 121 §3/§11/§12.
            Tower ~15 fps ceiling is the Skia render time vs the DRM page flip
            (trap 510), not a 30 fps setting.  (Session 102; report 300 §4.)
 
+523. **DRAM reads run at ~0.16 GB/s with ~280 ns latency and do not scale
+           with threads; writes run at ~2 GB/s.**  Measured on the clean stack
+           (`tools/bench/membw.c`, CPU at 1008 MHz): 0.16 GB/s for every load
+           form (C, LDRD, NEON, `LDMIA` into 8 registers, 12 NEON quads),
+           ~0.5 GB/s with software prefetch (saturates by 128 B), writes
+           1.9–2.3 GB/s, `memcpy` 0.30 GB/s; dependent-load latency 280 ns at
+           64 MiB / 204 ns at 4 MiB (L1 ~4 ns, L2 ~23–35 ns).  Threads pinned
+           to CPU0/CPU1: 1/2/4 threads = 0.16/0.18/0.18 GB/s → the read path is
+           shared and serialised, not per-core MLP.  The x86 host runs the same
+           code at 21 GB/s / 82 ns.  DDR is running (400 MHz LPDDR2-800,
+           `ddrphy_ck` 400, L3 200; writes prove it), so this is not "DDR off".
+           **It is not yet known whether the 1917 reference OS reads the same**
+           (next session's measurement on the reference TabletOS); if it does,
+           this is the platform (the reference's 60 fps comes from cache hits
+           and overlay composition, not bandwidth); if it does not, the memory
+           path configuration is the fix target.  (Session 65 first measured
+           it; session 102 re-measured it independently.  Report 301.)
+
+524. **The eMMC is 8-bit High-Speed (52 MHz): ~30 MB/s sequential read and
+           ~870 random 4K IOPS, with no queue-depth gain.**  `mmcblk1`
+           (MCGAFA 59.4 GiB): raw cold read 30 MB/s (O_DIRECT 28–38), O_DIRECT
+           write 61.6 MB/s, random 4K reads 890/877/867 IOPS at 1/2/4 threads
+           (3.5 MB/s) — latency-bound, not parallel.  The 52 MHz bus is
+           ~52 MB/s theoretical.  Do not expect SDR104-class storage; plan
+           around ~30 MB/s streaming and ~900 IOPS.  The `mmc1: Card stuck
+           being busy` WRITE stall and a lost async write still appear in
+           dmesg (traps 49/300).  (Session 102; report 301 §3.)
+
+525. **`/dev/mem` cannot read MMIO on r10; it can read RAM.**  r10's config has
+           `CONFIG_STRICT_DEVMEM=y` and `CONFIG_IO_STRICT_DEVMEM=y`, so
+           `pread(/dev/mem, …)` at 0x4c000008 (EMIF), 0x4e000040 (DMM),
+           0x4a004100 (CM1) or 0x4a008b00 (CM2) returns `EFAULT`, while a RAM
+           address (0x80000000) reads.  Use kernel code / a debugfs or sysfs
+           path for PRCM/EMIF/DMM registers; do not expect a userspace devmem
+           poke to work.  (`/proc/vmallocinfo` shows the kernel has 0x4e000000
+           mapped.)  (Session 102; report 301 §4.)
+
+526. **The Cortex-A9 PMU is exposed by the kernel but unusable from
+           userspace in this build.**  `perf_event_open` with the raw A9 type
+           opens (fd) but every event reads back 0 (cycles, loads, L1 refill,
+           TLB refill), and the generic hardware events return `EINVAL`.  So
+           perf-based profiling (cache/TLB counters) is not available; use
+           timing probes (as `membw.c` does) instead.  (Session 102; report
+           301 §4.)
+
 ## 3. Corrections to older reports
 These corrections are preserved deliberately.
 
