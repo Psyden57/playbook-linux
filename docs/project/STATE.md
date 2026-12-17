@@ -44,7 +44,7 @@ region 1 is unchanged; hd3 modules are the r13 tree plus r14's
 | `wlan0` | connected `192.168.0.232/24` |
 | net | **SSH `172.16.42.1`**, gadget `1d6b:0104`; ACM `/dev/ttyACM0` |
 | panel / touch | panel connected; `PlayBook Munin Touch` = `event0` |
-| battery | 36 %, 3.862 V at the close |
+| battery | Full, 100 %, 3.92 V at the close |
 | SGX/DRM | `dpll_per_ck` 768, `sgx_clk_mux` **307.2 MHz**; `pvrsrvkm` 1.17@4948957 |
 | memory | `ddrphy_ck` 400, L3 200; 4 MiB chase ~201 ns kernel / ~203 ns user (fair shuffle); no thread scaling |
 | storage | eMMC 8-bit HS 52 MHz: ~30 MB/s sequential, ~870 random 4K IOPS |

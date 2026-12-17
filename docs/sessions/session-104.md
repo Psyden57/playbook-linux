@@ -12,8 +12,8 @@ region 1 sha256
 `3662f2623d71e2b15ea6a86a5918c0f0403d98370e4bb7d7590a38461e97b462` (unchanged);
 hd3 = `cheip5` rootfs with the r13 module tree plus r14's
 `twl4030-pwrbutton.ko`; `BOOTCTR_FCTRY` `0x22` at the last boot; battery
-36 % (3.862 V); `wlan0` connected `192.168.0.232/24`; SSH `172.16.42.1`;
-panel connected.  **No restore is needed.**
+Full, 100 % (3.92 V); `wlan0` connected `192.168.0.232/24`; SSH
+`172.16.42.1`; panel connected.  **No restore is needed.**
 
 ## Goal of this session
 
@@ -101,7 +101,7 @@ wrap-up.
   MPU3050 identity, both matching `sensor_config.xml`.  Values: accel
   `-45, 1, 233` (raw); gyro `255, -21, 0`; magnetometer `-16, -171, -510`.
 * **Bench at the end:** region 0 `0x3C311F04` (r21), region 1
-  `3662f262…`, `BOOTCTR_FCTRY 0x22`, battery 36 % / 3.862 V, WiFi
+  `3662f262…`, `BOOTCTR_FCTRY 0x22`, battery Full 100 % (3.92 V), WiFi
   `192.168.0.232`, SSH up, `#22-winchester`.
 
 ## Inferred (reasoning from evidence, not directly measured)

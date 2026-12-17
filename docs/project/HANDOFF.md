@@ -1,6 +1,6 @@
 # Handoff — session 104 (absolute) → session 105
 
-Self-contained.  **A paste-ready kickoff prompt is at the end (§7).**
+Self-contained.  **A paste-ready kickoff prompt is at the end (§8).**
 Numbering: reports call Linux-era sessions "session 1…N", i.e. absolute
 `N+6` — this handoff is for **absolute 105 = Linux-era 99**, written at the
 session-104 close.  See `docs/sessions/NUMBERING.md`.
@@ -31,7 +31,7 @@ session-104 close.  See `docs/sessions/NUMBERING.md`.
 * Kernel build/flash: `docs/project/KERNEL-PORT.md`,
   `docs/project/DEVELOPMENT.md` §3–4; kernel package
   `local/work/nura/pmaports/device/community/linux-blackberry-playbook/`.
-* Reference-oracle procedure: §1 below (from session 103; artefacts in
+* Reference-oracle procedure: §3 below (from session 103; artefacts in
   `local/work/build103/`).
 
 ## 1. Bench state at the session-104 close (measured)
@@ -46,7 +46,7 @@ session-104 close.  See `docs/sessions/NUMBERING.md`.
 | `wlan0` | connected, `192.168.0.232/24` |
 | net / console | **SSH `172.16.42.1`** (host `enp8s0f3u1i2` = `172.16.42.2/24`), gadget `1d6b:0104`; ACM `/dev/ttyACM0` |
 | panel / touch | panel connected; `PlayBook Munin Touch` = event0 |
-| battery | **36 %**, 3.862 V at the close — charge before long bench work (SAFETY §2: stop at ≤3.0 V / 0 %) |
+| battery | **Full, 100 %**, 3.92 V at the close |
 | SGX/DRM | `dpll_per_ck` 768 MHz, `sgx_clk_mux` **307.2 MHz**; `pvrsrvkm` 1.17@4948957 |
 | memory | `ddrphy_ck` 400, L3 200; fair-shuffle 4 MiB chase ~201 ns kernel / ~203 ns user; reads 0.16 GB/s (0.52 with PLD) |
 | storage | eMMC 8-bit HS 52 MHz: ~30 MB/s, ~870 4K IOPS |
@@ -136,22 +136,91 @@ the mounted root), flash `local/work/build103/oracle-set.signed` (shim IFS at
 16, the 1917 RCFS at 192, devuser UFS at 16640), boot QNX, read (`/dev/mem` is
 allowed there; **never write** EMIF/DMM/DPLL/PL310), then restore
 `local/work/build103/restore-linux.signed` (imgpmb10 at 16,
-`rootfs-cheip5.img` at 16640) and untar the saved root.  The unit was on
-`0x3C311F04` before; reflash it after.
+`rootfs-cheip5.img` at 16640) and untar the saved root.  `restore-linux`
+restores the **r10** image, so reflash r21 (`0x3C311F04`) afterwards.
 
-## 4. Other carried work (not this session's job)
+## 4. Full TO-DO list (operator-reviewed; updated session 104)
 
-* 7a-dpms power-button DPMS binding (the operator says the UI now reacts
-  correctly; decide whether to neutralise the initrc binding).
-* BMA150 NVRAM calibration `0x282F` (captured, not applied; no IIO calib
-  attributes), magnetometer calibration (reference DSP `0x2831` absent).
-* `reboot -f` hangs after long uptime; use SysRq-b and capture the stuck task.
-* Graceful reboot slowness, eMMC WRITE stall, browser render-node wiring
-  (DECISIONS §157), Waydroid SwiftShader crash, CONFIG_USER_NS browser slowness.
-* Carried: `cheip-shell` 0.6.42-r2 apk, NM autoconnect delay, console SIGSEGV,
+**A. GPU / desktop**
+1. Paced Skia flushing — success: live panel, no ≥0.5 s transition freeze.
+2. **7a-cheip-gl** glyph reproducer.
+3. **7a-browser (Kumo/WebKit)** end-to-end (needs B5).
+4. **7a-a2** heavy-redraw/frame-latency measurement; re-measure the
+   GPU/UI gain at the new 307.2 MHz SGX clock (session 104).
+
+**B. Kernel / browser unblock**
+5. **`CONFIG_USER_NS=y`** is done (session 100); browser opens but is slow.
+6. **HW buttons DTS node** — DONE (session 104): `gpio-keys` +
+   `twl6030-pwrbutton`, `KEY_POWER/VOLUME*/PLAYPAUSE` verified; the TWL6030
+   power-key polarity fix is in patch `0003`.
+
+**C. Cheip-detection gaps**
+7. Battery freeze (`smooth_battery` 2%/min + 2220 mAh Nokia profile).
+8. Audio through Cheip (no `DAC1 Volume`; asound/UCM vs bare `pbplay`).
+9. Accel/rotate (BMA150 is now an IIO device, session 104; verify Cheip's
+   auto-rotate end-to-end).
+10. Magnetometer calibration (HMC5883L; reference config `-x,-y,z` now in the
+    DTS, DSP cal record absent; BMA150 cal is NVRAM `0x282F`).
+
+**D. Sensors/peripherals still missing**
+11. Bluetooth controller open (stray H4 `0x30`, trap 250); ship
+    l2cap/sco/rfcomm/hidp; LE enable if it exists.
+12. Camera front+back, GPS, FM radio; suspend; smooth video.
+
+**E. Wi-Fi**
+13. **7a-wifi** NM autoconnect delay/offline tuning (closes <~30 s unattended).
+14. Bad-window association soak.
+
+**F. Packaging / upstreaming**
+15. **cheip-shell 0.6.42 apk** from branch `playbook-0.6.42`.
+16. Device-folder upstream gaps: `install.json`, `site/devices.json`,
+    `kernel/*.config`, WM8994 `ucm/`.
+17. **7a-port-clean** remainder: `dtbs_check`; **7a-cpu** supply/clamp (G19).
+18. **7a-pkg** `pvr-dbmfix` APK.
+
+**G. Kernel/platform debt**
+19. **7a-cpu** CPU supply / 1.35 V OPPs + `twl6030_uv_to_vsel` clamp.
+20. **7a-affinity** kernel PID-1 affinity fix.
+21. **7a-usb** intermittent USB teardown (trap 337).
+22. **7a-gem** GEM growth unexplained.
+23. **7a-dpms** power-button DPMS binding decision.
+24. **7a-mem** memory throughput: the latency gap is a benchmark artifact
+    (session 104); the open step is the **sequential-read A/B** (§3).
+25. eMMC WRITE-busy stall cause.
+26. Touch power/reset GPIOs for cold boots.
+27. **Graceful `reboot` is slow** on the loop root (operator: it does reset
+    eventually; the UI reboot is quick) — find out why; `reboot -f` also hung
+    once (session 104), use SysRq-b.
+
+**H. Reference captures**
+28. **DONE (session 103)** — the live TabletOS capture: buttons, BMA150,
+    HMC5883L, plus the SGX/clock/EMIF baseline.  Remaining follow-ups: the
+    MPU3050 register reads return 0 (why?), `nvram get_record_count`'s two
+    numbers, the SGX clkctrl module-state discrepancy, and (session 104) the
+    reference PL310 `PREFETCH_CTRL`/`POWER_CTRL` + ACTLR.
+
+**I. Parked (do not start without operator)**
+29. BB10 port, PlayBook OS image rebuild, Kumo line, open `powervr_sgx` stack
+    (DECISIONS §140).
+
+## 5. What could not be verified
+
+* **The cause of the sequential-read difference** (QNX 0.32–0.44 GB/s vs
+  Linux 0.16): the reference was not re-run this session.
+* **PL310 `PREFETCH_CTRL`/`POWER_CTRL` and Cortex-A9 ACTLR on the reference**:
+  not captured; a reference boot is needed.
+* **Whether the cleaned patch series rebuilds identically**: it was dry-run
+  against pristine 7.3.3 only (see the caveat in §1).
+* **Cheip auto-rotate end-to-end**: the BMA150 IIO device exists; the UI
+  toggle was not exercised.
+* **The Android Store app end-to-end** (Waydroid still crashes in SwiftShader
+  Vulkan).
+* **The console intermittent SIGSEGV** (trap 516), the `l3_noc` warning from
+  `ti_sysc_idle`, and the quiet-readback hang.
+* Carried: 60 fps Skia pacing, `cheip-shell` 0.6.42-r2 apk, NM autoconnect,
   upstream packaging gaps.
 
-## 5. Bench procedure (short)
+## 6. Bench procedure (short)
 
 * SSH `root@172.16.42.1`; the host needs `172.16.42.2/24` on
   `enp8s0f3u1i2`.  ACM is `/dev/ttyACM0`.
@@ -166,7 +235,7 @@ allowed there; **never write** EMIF/DMM/DPLL/PL310), then restore
 * Read media state **read-only** via `python3` on `/dev/mmcblk1` (region 0 at
   `0x8100000 + len - 4` for the CRC; region 1 is 64 MiB at `0x29000000`).
 
-## 6. Safety (unchanged)
+## 7. Safety (unchanged)
 
 Agent never writes RPMB; NVRAM read-only; one variable per boot; no `sync` on
 the eMMC; never run the monitor SMC (`/dev/pbseal`, `/dev/pbunseal`, `pbrpmb`)
@@ -174,7 +243,7 @@ on CPU 1; never write EMIF/DMM/DPLL registers on the reference (read only);
 **never write PL310 registers directly from non-secure Linux** (session 104
 wedged the unit).  Read `SAFETY.md` before any write.
 
-## 7. Paste-ready kickoff prompt
+## 8. Paste-ready kickoff prompt
 
 ```
 PlayBook (OMAP4430 "winchester") — session 105 (absolute; Linux-era 99)
