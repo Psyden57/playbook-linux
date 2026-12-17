@@ -22,8 +22,8 @@ same probes as Linux, and the memory anomaly is **not** platform-intrinsic:
   registers also differ (`0x000`/`0x111`/`AUX 0x1E070000` vs the DTS
   `<3 3 3>` / `AUX 0x7E470000`).  **Fix target: the Linux memory-path
   configuration, not the DDR.**
-* **eMMC** is the same class: reference sequential **22.8–26.3 MB/s**, random
-  4 KiB **812–821 IOPS** at 1/2/4 threads; Linux ~30 MB/s and ~870 IOPS.
+* **eMMC** is the same class: reference sequential **22.8–26.9 MB/s**, random
+  4 KiB **812–822 IOPS** at 1/2/4 threads; Linux ~30 MB/s and ~870 IOPS.
 
 **Reference captures also done (session 103).**
 * **Buttons:** `winchester-avcontrols` reads GPIO1: live `IRQENABLE_SET_0 =

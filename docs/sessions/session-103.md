@@ -116,8 +116,8 @@ registers are the second.
 **eMMC A/B (read-only).**  QNX `devb-mmcsd-winchester blk cache=10M,noatime,
 ra=128k:128k,…`; probe `/dev/hd0` with 64-bit offsets (`_FILE_OFFSET_BITS=64` +
 `pread64`):
-* sequential 64 MiB @ 1 GiB: **22.8–26.3 MB/s** across runs; 256 MiB @ 8 GiB:
-  **23.1 MB/s**;
+* sequential 64 MiB @ 1 GiB: **22.8–26.3 MB/s** across runs (final run
+  22.81 MB/s); 256 MiB @ 8 GiB: **23.1 MB/s** (final run 23.08);
 * random 4 KiB over a 16 GiB window: **821.5 IOPS** (1 thread), **816.0**
   (2), **812.5** (4) — 3.3 MB/s, flat with queue depth;
 * offset sanity `peek`: 0 MiB `00 40 00 00 70 4d 00 00`, 1 GiB zeros,

@@ -5602,7 +5602,7 @@ QNX's 1-cycle L2 config was a suspect in earlier wedges/corruption, so a
 latency experiment keeps the fallback image ready and checks the panel and
 the PVR stack.  Do not write EMIF/DMM/DPLL registers on the reference (read
 only).  The eMMC is not the issue: both OSes are in the same 52 MHz 8-bit
-High-Speed class (reference 22.8–26.3 MB/s and 812–821 4K IOPS vs Linux ~30
+High-Speed class (reference 22.8–26.9 MB/s and 812–822 4K IOPS vs Linux ~30
 MB/s and ~870).
 
 **Evidence.** `docs/sessions/session-103.md`; traps 531 and 523;

@@ -8,9 +8,9 @@ session-103 close. See `docs/sessions/NUMBERING.md`.
 > **SESSION 103, one line each:** the 1917 reference A/B was run: **SGX
 > 307.2 MHz confirmed** (DPLL_PER `0x2801` 768 MHz, M7 `0x25` ÷5), **EMIF/DDR
 > registers identical to Linux**, but the reference reads **0.32–0.44 GB/s with
-> ~47 ns** DRAM latency vs Linux **0.16 GB/s / ~280 ns** (same source, 1008
+> ~47 ns** DRAM latency vs Linux **0.16 GB/s / ~280–292 ns** (same source, 1008
 > MHz) → the memory anomaly is a **Linux memory-path configuration** issue, not
-> the DDR; eMMC same class (ref 22.8–26.3 MB/s, 812–821 4K IOPS); reference GLES
+> the DDR; eMMC same class (ref 22.8–26.9 MB/s, 812–822 4K IOPS); reference GLES
 > DDK is **1.7@788837** (femtovg 0.073 ms/path vs Linux 0.115); **buttons
 > mapped** (GPIO1_20/21/22 = vol−/playpause/vol+, power = TWL6030 PMIC via
 > `battery_win`); sensors captured (BMA150 `0x38`, HMC5883L `0x1E` `-x,-y,z`,
@@ -22,7 +22,7 @@ session-103 close. See `docs/sessions/NUMBERING.md`.
 > DTS from the captured evidence; (2) **fix the SGX clock** (DPLL_PER 768 MHz in
 > a one-variable boot image); (3) **bring up the sensors** from the reference
 > config/calibration; (4) **look into the memory fix** (the Linux memory-path
-> configuration behind the 47 vs 280 ns gap).  See §3 and the full list §4.
+> configuration behind the ~47 vs ~280 ns gap).  See §3 and the full list §4.
 
 ## 0. Documents to follow (read these first)
 
@@ -60,7 +60,7 @@ session-103 close. See `docs/sessions/NUMBERING.md`.
 | battery | **Full, 100 %**, 4.055 V |
 | SGX/DRM | `pvrsrvkm` 1.17@4948957; clock **192 MHz**; `renderD128` omapdrm, `renderD129` pvrsrvkm |
 | memory | Linux reads ~0.16 GB/s, latency ~197–292 ns (the reference: 0.32–0.44 GB/s, ~47 ns) |
-| storage | eMMC 8-bit HS: ~30 MB/s, ~870 4K IOPS (reference: 22.8–26.3 MB/s, 812–821 IOPS) |
+| storage | eMMC 8-bit HS: ~30 MB/s, ~870 4K IOPS (reference: 22.8–26.9 MB/s, 812–822 IOPS) |
 | Waydroid | **Session STOPPED**, Vendor MAINLINE; no Android app verified |
 
 **No restore is needed.**  Fallbacks: r9 `imgpmb9/kernel.img` (`0x7D4912E9`)
@@ -90,8 +90,10 @@ rootfs is overwritten by the UFS and must be restored):
   flat threads.  Linux's jump is at the L2/512-entry-TLB boundary; QNX
   documents variable page sizes; PL310 latency/AUX differ (`0x000/0x111/
   0x1E070000` vs `<3 3 3>`/`0x7E470000`).
-* **eMMC.**  Reference sequential 22.8–26.3 MB/s; 4K random 812–821 IOPS flat.
-  The QNX probe needs `_FILE_OFFSET_BITS=64` (`off_t` is 32-bit by default).
+* **eMMC.**  Reference sequential 22.8–26.9 MB/s (1 GiB runs; ~23.1 MB/s at
+  8 GiB); 4K random 812–822 IOPS flat (final run 821.5/816.0/812.5 at 1/2/4
+  threads).  The QNX probe needs `_FILE_OFFSET_BITS=64` (`off_t` is 32-bit by
+  default).
 * **Graphics.**  QNX Screen owns the display (1024x600@60, `graphics.conf`
   `gpu-string = SGX540rev120`, `usage = pvr2d gles2 rotation`); the navigator is
   GLES2 on the SGX with DDK **1.7@788837** (EGL 1.4 build 1.7@788837); its
@@ -277,7 +279,7 @@ A/B: SGX 307.2 MHz confirmed (DPLL_PER 0x2801, M7 0x25), EMIF/DDR registers
 identical to Linux, but the reference reads 0.32-0.44 GB/s at ~47 ns DRAM
 latency vs Linux 0.16 GB/s at ~197-292 ns (same membw source, 1008 MHz) ->
 the memory anomaly is a Linux memory-path configuration, not the DDR; eMMC
-same class (ref 22.8-26.3 MB/s, 812-821 4K IOPS); reference GLES DDK is
+same class (ref 22.8-26.9 MB/s, 812-822 4K IOPS); reference GLES DDK is
 1.7@788837; buttons mapped (GPIO1_20/21/22 = vol-/playpause/vol+, power =
 TWL6030 PMIC via battery_win); sensors captured (BMA150 0x38, HMC5883L
 0x1E -x,-y,z, MPU3050 0x68, BMA150 cal NVRAM 0x282F, DSP 0x2831 absent).
