@@ -5379,3 +5379,43 @@ Fallbacks: r9 `local/work/build96/imgpmb9/kernel.img` (`0x7D4912E9`) with
 > PASS.  Android Store verification deferred to session 102.  Details:
 > `docs/sessions/session-101.md`, trap 518, DECISIONS §156,
 > `docs/captures/playbook-live-2026-12-15-boot-stall-smc-cpu1.txt`.
+
+## Session 102 mid-session snapshot — superseded at the session-102 wrap-up (memory/storage phase)
+
+## Current state — 2026-12-16 (session 102 close: GPU/UI performance gap measured — SGX 192 vs 307.2 MHz, browser CPU-bound with the GPU option mis-wired to renderD128, Tower is the shell's Skia game; Waydroid blocked in SwiftShader Vulkan)
+
+**The GPU/UI performance gap is explained (session 102, report 300).**
+The SGX540 runs at **192 MHz** under Linux (`dpll_per_ck` 192, `dpll_per_m7x2_ck`
+192, `l3-gfx-clkctrl:0000:24` `sgx_clk_mux` 192) vs **307.2 MHz** on the 1917
+reference (DPLL_PER 768 MHz, M7 ÷5); the DT's 307.2 MHz `&sgx_module` rate is
+lost because `dpll_per` is shared with DSS and the closed `pvrsrvkm` never sets
+a rate.  The closed DDK's per-draw/state round trip is the renderer wall
+(`pvr-gles-bench` at 192 MHz: femtovg-like 400 paths 0.115 ms/path = 46.0
+ms/frame; batched 1.94 ms/frame; fill 13.4 ms).  **Cheip Web is CPU-bound and
+never gets GL:** its GPU option (and the shell's linux-dmabuf feedback) gates
+on `/dev/dri/renderD128`, which is **omapdrm** here (the SGX is `renderD129`);
+the GPU start failed and the CPU path forces cairo/no-GL/WebKit
+`HardwareAccelerationPolicy.NEVER`.  Profile: WebKit's single main thread
+93 % of one core (animated JS page), 96 % (CSS-only), 18 % (google idle); both
+cores 73–75 % busy.  **"Tower" is the shell's built-in Slint/Skia game on the
+SGX** (not Waydroid/SwiftShader); its ~15 fps is the Skia render/page-flip
+pacing (the cap pref is `frame_rate`, absent ⇒ panel 60 fixed; `fps` is the
+overlay).  **Waydroid/Android does not boot:** the container/session run and
+binder works, but `sys.boot_completed` never becomes 1; SurfaceFlinger
+SIGSEGV-loops in SwiftShader Vulkan (`vulkan.pastel.so
+sw::DrawCall::setupSolidTriangles`).  No Android app verified.
+
+**Core memory and storage speeds measured (session 102, report 301).**  DRAM
+**reads ~0.16 GB/s** (every load form; **~0.5 GB/s** with software prefetch),
+**writes ~2 GB/s**, `memcpy` 0.30 GB/s, dependent-load latency **~280 ns** at
+64 MiB (204 ns at 4 MiB; L1 ~4 ns, L2 ~23–35 ns), and **no scaling with
+1/2/4 pinned threads** (0.16/0.18/0.18 GB/s) → the read path is shared and
+serialised.  The x86 host runs the same code at 21 GB/s / 82 ns.  DDR is running
+(400 MHz LPDDR2-800; writes prove it), so this is not "DDR off".  eMMC is 8-bit
+High-Speed: **~30 MB/s** sequential read, **~870 random 4K IOPS** flat with
+queue depth.  **Whether the 1917 reference OS behaves the same is unmeasured**;
+it is the next reference session's job (DECISIONS §158).
+
+(The bench table of this snapshot is superseded by the session-102 final
+STATE.md: `BOOTCTR_FCTRY` `0x30`, battery Full 100 % 4.147 V, browser `gpu`
+pref `1`, and the region-0/region-1 hashes re-read at the close.)
