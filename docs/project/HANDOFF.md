@@ -14,10 +14,10 @@ session-105 close.  See `docs/sessions/NUMBERING.md`.
 > file-for-file.
 
 > **NEXT DIRECTION (operator, session-105 close): do not rely on an hd3 backup;
-> rebuild the hd3 rootfs image correctly instead.**  The restored root still
-> carries stale base-image files (7.2 GB used vs 4.9 GB) and came from a tar
-> restore whose BusyBox extraction dropped symlinks/hardlinks until repaired.
-> See §3 and DECISIONS §162.
+> rebuild the hd3 rootfs image correctly instead.**  The restored tree verifies
+> file-for-file and is back to 4.9 GB after removing the 2.4 GB restore tar, but
+> it came from a tar restore whose BusyBox extraction dropped symlinks/hardlinks
+> until repaired.  See §3 and DECISIONS §162.
 
 ## 0. Documents to follow (read these first)
 
@@ -40,12 +40,12 @@ session-105 close.  See `docs/sessions/NUMBERING.md`.
 
 | item | value |
 |---|---|
-| OS | **Linux `7.3.3 #26-winchester SMP`** (r25), clean `ui=cheip`; shell Skia `exp9` (`d041e4cc…`) on `linuxkms-skia-opengl` (GPU) |
+| OS | **Linux `7.3.3 #26-winchester SMP`** (r25), `ui=cheip`; shell Skia `exp9` (`d041e4cc…`) (UI renderer carried from session 104, not re-checked here) |
 | region 0 | crc **`0x80009960`** (r25 image `0xA34914` B; media trailer `60 99 00 80`; sha256 `f0531002fa7c1c135fbb85e1768e7a9b0ec6c18c296db4268824a1a61b6b5ded`) |
 | region 1 | sha256 **`3662f2623d71e2b15ea6a86a5918c0f0403d98370e4bb7d7590a38461e97b462`** (unchanged) |
 | hd3 | restored session-105 `cheip5` content (all 25,749 files/dirs + 1541 symlinks + 558 hardlinks verified); **4.9 GB used**; modules = r13 tree + r14 `twl4030-pwrbutton.ko`; only `/root/membw-linux` added as a bench file |
 | `BOOTCTR_FCTRY` | **`0x2f`** at the last boot (`/init` tops up below `0x1e`) |
-| `wlan0` | up, `-33 dBm` |
+| `wlan0` | up, `192.168.0.232/24`, `-33 dBm` |
 | net / console | **SSH `172.16.42.1`** (host `172.16.42.2/24` on `enp8s0f3u1i2`), gadget `1d6b:0104`; ACM `/dev/ttyACM0` |
 | panel / touch | panel connected; `cheip-shell` running; input `event0`–`event2` |
 | battery | `bq27541-0` Full, 100 %, 4.017 V; `isl9519` + `twl6030_usb` Charging/online (4.56 V) |
@@ -99,7 +99,8 @@ current), `local/work/build105/r24/kernel.img` (`0x3B21D3EA`), and
 
 Do **not** rely on an hd3 backup/restore (the restored tree is verified and
 back to 4.9 GB, but a tar restore already dropped links once).  Build a fresh,
-flasher-restorable ext4 rootfs image from the recipe (DECISIONS §150/§162;
+flasher-restorable ext4 rootfs image from the recipe (DECISIONS §74 for the
+hd3 root design, §162 for this direction;
 `rootfs-cheip5.img` was built by pmbootstrap from the pmaports device package
 and the cheip packages, then modified live in sessions 100/104).  The existing
 `tools/rebake_hd3.py` is a delta-on-old-base tool (session 71), not this
@@ -120,8 +121,9 @@ than a tar overlay:
   (`local/work/build105/hd3-root-s105.tar.gz`) for content comparison, not as
   the way back.
 Flash the resulting image to hd3 at loader block `0x4915` (raw `0x49000000`,
-`SAFETY.md` §4); the way back is the pre-OS reflash.  The base image's stale
-files must not end up in the new image (the restored root's 7.2 GB vs 4.9 GB).
+`SAFETY.md` §4); the way back is the pre-OS reflash.  Confirm the new image
+carries only packaged content (the earlier 7.2 GB reading was the restore tar
+itself, removed; the restored tree is 4.9 GB).
 
 ## 4. Full TO-DO list (operator-reviewed; updated session 105)
 
@@ -198,8 +200,12 @@ files must not end up in the new image (the restored root's 7.2 GB vs 4.9 GB).
 
 ## 5. What could not be verified
 
-* **Cortex-A9 ACTLR on the reference / on Linux**: no userland read path on
-  the minimal oracle; not needed because `PREFETCH_CTRL=5` closed the read gap.
+* **Cortex-A9 ACTLR was not captured on the reference.**  On Linux,
+  `l2c310_starting_cpu` (which would set ACTLR bits 1–3) is registered only when
+  AUX `FULL_LINE_ZERO` (bit 0) is set; AUX reads `0x1e470000` (bit 0 clear), so
+  Linux likely runs with only the `__v7_ca9mp_setup` bits 0/6.  This is
+  inferred, not measured, and was not needed: the prefetch offset closed the
+  read gap.
 * **AUX shared-override bit 22** (`0x1e470000` Linux vs `0x1e070000`
   reference): not tested; likely no effect on the read arm.
 * **Residual QNX-vs-Linux differences** after the fix (C-read 0.44 vs 0.36;
@@ -224,10 +230,11 @@ files must not end up in the new image (the restored root's 7.2 GB vs 4.9 GB).
   `chmod 666` via pkexec when needed).
 * Reference oracle boot: `tools/bbusb.py flash --signed
   local/work/build103/oracle-set.signed --from-bootrom --password 0000 --apply`
-  then reset; it serves **QCONN 9090** (`tools/QCL.py`), not SSH.  Restore with
-  `restore-linux.signed` then the saved root **only if** no rebuilt hd3 image
-  is available (prefer the rebuild; the tar restore loses links unless
-  repaired).
+  then reset; it serves **QCONN 9090** (`tools/QCL.py`), not SSH.  Reset from
+  the oracle with `tools/QCL.py exec /proc/boot/shutdown -S reboot`.  Restore
+  with `local/work/build103/restore-linux.signed` then the saved root **only
+  if** no rebuilt hd3 image is available (prefer the rebuild; the tar restore
+  loses links unless repaired).
 * **Reset: `echo b > /proc/sysrq-trigger`** (plain `reboot -f` hung in session
   104).  Never `sync` on the eMMC.
 * Flash region 0 (from a booted Linux image): start
@@ -268,8 +275,8 @@ DECISIONS 159-162, reports 300/301/263 section 4b, devices/blackberry-playbook/
 device.json.
 
 WHERE IT STANDS.  Linux 7.3.3 #26-winchester (r25, crc 0x80009960) on
-region 0, region 1 3662f262..., hd3 restored cheip5 content (7.2 GB used;
-stale base files), BOOTCTR 0x2f, battery Full 100%, SSH 172.16.42.1.  Session
+region 0, region 1 3662f262..., hd3 restored cheip5 content (4.9 GB used),
+BOOTCTR 0x2f, battery Full 100%, WiFi 192.168.0.232, SSH 172.16.42.1.  Session
 105 closed 7a-mem: QNX reads 0.35-0.44 GB/s with PL310 PREFETCH_CTRL=5
 (written via the PPA L2 POR service 0x23, not the HLOS 0x113 service, which
 leaves 0xF60=0); patch 0011 + arm,prefetch-offset=<5> reproduces it on Linux
