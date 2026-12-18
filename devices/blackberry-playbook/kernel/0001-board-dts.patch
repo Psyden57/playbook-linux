@@ -99,7 +99,7 @@ Files:
  			      <0xb4010 0x4>;
 --- a/arch/arm/boot/dts/ti/omap/omap4-winchester.dts
 +++ b/arch/arm/boot/dts/ti/omap/omap4-winchester.dts
-@@ -0,0 +1,1589 @@
+@@ -0,0 +1,1593 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * BlackBerry PlayBook (RIM "winchester", OMAP4430 ES2.2 HS).
@@ -277,14 +277,18 @@ Files:
 +/*
 + * The L2 node lives in omap4.dtsi as `L2`; override it by label, never with a
 + * second node at the same reg (of_find_matching_node() takes the first match).
-+ * The live latency registers already match the reference (0x000/0x111).  The
-+ * monitor's PREFETCH_CTRL write does not stick (it reads back 0) and a direct
-+ * non-secure write wedges the unit (session 104) - do not retry.
++ * The live latency registers already match the reference (0x000/0x111).
++ * PREFETCH_CTRL must be the reference's offset 5 (6 lines ahead): the HLOS
++ * monitor service 0x113 leaves 0xF60 unchanged on this device, so the kernel
++ * writes it through the PPA L2 POR service 0x23 (patch 0011, session 105).
++ * Never write the PL310 directly from non-secure Linux (session 104 wedged
++ * the unit).
 + */
 +&L2 {
 +	arm,early-bresp-disable;
 +	prefetch-data = <1>;
 +	prefetch-instr = <0>;
++	arm,prefetch-offset = <5>;
 +};
 +
 +/* PMIC — TWL6030 on I2C1 (0x48070000), slave 0x48, IRQ_SYS_1N */

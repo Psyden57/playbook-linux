@@ -140,6 +140,15 @@ Other open leads:
 * A candidate software mitigation (not a fix): deeper prefetch in hot copy
   paths, and keeping working sets under the 1 MiB L2.
 
+**Session-105 update (answered):** the reference reads 0.35–0.44 GB/s with
+PL310 `PREFETCH_CTRL = 0x5` (6 lines ahead); Linux read 0.16 GB/s with `0`.
+The HLOS monitor service `0x113` leaves `0xF60` unchanged; the reference sets
+it through the PPA L2 POR service `0x23`.  Patch `0011` +
+`arm,prefetch-offset = <5>` gives Linux `PREFETCH_CTRL = 0x5` and 0.35–0.36
+GB/s.  The DTS `<3 3 3>` latency-register claim was already superseded in
+session 104 (hardware read `0x000`/`0x111`).  Traps 533–535; DECISIONS §161;
+`docs/sessions/session-105.md`.
+
 ## 5. Artefacts
 
 * `tools/bench/membw.c` (tracked), `tools/bench/pmu.c` (tracked; the PMU probe

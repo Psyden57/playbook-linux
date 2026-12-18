@@ -1,20 +1,20 @@
 # Kernel base — 7.3.3 (port complete; the SGX driver vendored)
 
 * Base: **upstream 7.3.3**.  The canonical patch set is
-  `devices/blackberry-playbook/kernel/` (`0001-board-dts` … `0010-debug-ll-backend`,
-  `0900-debug-instrumentation` optional), mirrored by symlink in
-  `kernel/patches/7.3.3-series/`.  The production series `0001–0010` boots
-  without `0900` (session 96; `docs/sessions/session-96.md`).  The old
-  single-file monolith is archived at
+  `devices/blackberry-playbook/kernel/` (`0001-board-dts` …
+  `0011-l2-prefetch-ppa`, `0900-debug-instrumentation` optional), mirrored by
+  symlink in `kernel/patches/7.3.3-series/`.  The production series
+  `0001–0011` boots without `0900` (session 96; `0011` added session 105).
+  The old single-file monolith is archived at
   `kernel/archive/monolith/0001-playbook-winchester-7.3.3-monolith.patch`.
   The full port plan and checkpoint log are in
   [`docs/history/KERNEL-PORT.md`](../history/KERNEL-PORT.md).
 * Build path: pmbootstrap package
   `local/work/nura/pmaports/device/community/linux-blackberry-playbook/`
   (`APKBUILD`, `config-winchester.armv7`, `initramfs-root.tar.xz`, numbered
-  patches); `local/work/build96/run-build-linux.sh` (via `pkexec`) builds the
+  patches); `local/work/build105/run-build-linux.sh` (via `pkexec`) builds the
   apk.  `KBUILD_BUILD_VERSION="$((pkgrel + 1))-winchester"` sets the `#N-winchester`
-  version string (current **pkgrel 10 → `#11-winchester`**).  `pkgrel` is bumped
+  version string (current **pkgrel 25 → `#26-winchester`**).  `pkgrel` is bumped
   every time the config or initramfs changes; `sha512sums` must match.
   `local/kernel-tree` is the older direct-build tree (arm-linux-gcc); it is
   not the unit's current build path.
@@ -58,22 +58,26 @@
   before any monitor SMC call (traps 515/518, DECISIONS §156); `pbrpmb` is
   rebuilt with `arm-linux-gcc -static -O2 -Wall -o initramfs/root/pbrpmb
   initramfs/rpmb.c` and repacked into the same tarball.
-* Current region-0 image: **`local/work/build96/imgpmb10/kernel.img`**, crc
-  **`0x25A28CD3`**, chainloader size `1000` B, LoadEnd `0x80B3432C`, sha256
-  `7d07111fd1f03d835e180fa7abb7edcaf7bb60dcf160b01ed6410e0572961be3` (r10,
-  10 701 612 B = `0xA34B2C`; media trailer last-4 `d3 8c a2 25` read in
-  session 101; flash at loader block `0x825`).  `tools/
-  build_kernel_image.py` writes `boot/chainloader/kernel.img` from the apk's
-  `boot/vmlinuz` + `boot/dtbs/ti/omap/omap4-winchester.dtb`.
-  Fallbacks on the host: `imgpmb9/kernel.img` (`0x7D4912E9`, r9 `#10`),
-  `imgpmb6/kernel.img` (`0x29EF6F00`, r6 `#7`),
-  `imgpmb7/kernel.img` (`0x5DBB0F73`, r7 `#8`), `imgpmb8/kernel.img`
-  (`0xC124A125`, r8 `#9`), `imgpmb5/kernel.img` (`0x8A551A42`, r5 `#6`), and
-  older `0x3547D613` / `0xC9FEE2D1` known-good images.
+* Current region-0 image: **`local/work/build105/r25/kernel.img`**, crc
+  **`0x80009960`**, version `#26-winchester`, image `0xA34914` B = 10 701 076 B,
+  LoadEnd `0x80B34114`, sha256
+  `f0531002fa7c1c135fbb85e1768e7a9b0ec6c18c296db4268824a1a61b6b5ded` (media
+  trailer `60 99 00 80`, read session 105; flash at loader block `0x825`).  It
+  carries `arm,prefetch-offset = <5>` and patch `0011` (PPA `0x23` prefetch
+  path; session 105).  The running r25 image was built before the wrap-up
+  `0001` DTS-comment-only sync (DTB/kernel unchanged; `0011` byte-identical).
+  `tools/build_kernel_image.py` writes `boot/chainloader/kernel.img` from the
+  apk's `boot/vmlinuz` + `boot/dtbs/ti/omap/omap4-winchester.dtb`.
+  Fallbacks on the host: `local/work/build105/r24/kernel.img` (`0x3B21D3EA`,
+  `#25`), `local/work/build104/r23/kernel.img` (`0x655B2CCA`, `#24`), r21
+  `0x3C311F04`, r20 `0xF0BC74AF`, r19 `0x214AE209`, r18 `0x609A85B8`, r16
+  `0x90D7E705`, r15 `0x31ED58E4`, r14 `0x3D374560`, r13 `0x6FCB616C`, r12
+  `0x35930518`, r11 `0xE7BCDFF2`, `kernel-r10-prev.img` (`0x25A28CD3`).
 * 6.15.11 reference only: `local/pristine/linux-6.15.11.tar.xz` and
   `kernel/patches/0001-playbook-winchester-6.15.11.patch`.
 
 Build and flash loop: `docs/project/DEVELOPMENT.md` §3–4; the session-100
 kernel-bring-up evidence is in `docs/sessions/session-100.md` and traps
 509–515; the session-101 top-up pin and r10 are in `docs/sessions/session-101.md`,
-traps 515/518 and DECISIONS §156.
+traps 515/518 and DECISIONS §156; the session-105 prefetch/PPA fix is in
+`docs/sessions/session-105.md`, traps 533–534 and DECISIONS §161.

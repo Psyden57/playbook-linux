@@ -5638,3 +5638,63 @@ non-secure Linux: it wedged the unit with no watchdog recovery (session 104).
 note; `tools/bench/chasebias.c`; `local/work/build104/{chasebias.out,
 membw-r13-baseline.txt,membw-r14-pl310-latency.txt,membw-r18-aux.txt,
 membw-r21-prefetch.txt,r19-chase.txt}`.
+
+## 161. The sequential-read gap is the PL310 PREFETCH_CTRL offset; the HS path to set it is the PPA L2 POR service 0x23 (session 105)
+
+**Decision.**  The RAM question of §159/§160 is closed.  The same
+`tools/bench/membw.c` (explicit xorshift32 shuffle, identical chain
+fingerprints) reads **0.35–0.44 GB/s** on the reference QNX with PL310
+`PREFETCH_CTRL = 0x5` (6 lines ahead), versus **0.16 GB/s** on Linux with
+`PREFETCH_CTRL = 0`.  The OMAP4 HLOS monitor service `0x113` leaves `0xF60`
+at 0 on this device (both the direct `omap_smc1` and the DTS `&L2` attempt);
+the reference writes it through the **PPA L2 POR service `0x23`**
+(`OMAP4_PPA_L2_POR_INDEX`, parameter block `{1, value}`), the same path as the
+HS resume code in `sleep44xx.S`.  Patch `0011-l2-prefetch-ppa.patch` routes
+`L310_PREFETCH_CTRL` through `omap_secure_dispatcher(0x23, 4, 1, val, 0, 0, 0)`
+and `&L2` sets `arm,prefetch-offset = <5>`.  r25 reads back `PREFETCH_CTRL =
+0x5`, dmesg reports "D prefetch enabled, offset 6 lines", and `membw` 64 MiB
+reads **0.35–0.36 GB/s** (PLD sweep 0.45–0.48), matching QNX; fair-shuffle
+latency is ~272 ns vs ~221 ns (same class; the 47 ns was the §160 shuffle
+artifact).  QNX's page size is 4096, so the TLB/large-page candidate is dead.
+Cortex-A9 ACTLR was not captured on the reference and is not needed.
+
+**Why.**  PL310 prefetch control semantics (UG585 / L2C-310 TRM): AUX bits
+28/29 enable data/instruction prefetch, bits [4:0] of `PREFETCH_CTRL` set the
+line offset; offset 0 prefetches the next line, offset 5 prefetches 6 lines
+ahead.  The reference's `0x5` gives the A9/L2 more memory-level parallelism on
+sequential reads; reproducing it on Linux reproduces the reference rate.
+
+**Constraint.**  Do **not** write PL310 registers directly from non-secure
+Linux (session 104 wedged the unit).  The PPA `0x23` path via
+`omap_secure_dispatcher` is the secure-monitor route.  The reference may be
+read (`memdump3`); `pread(/dev/mem)` on Linux returns `EFAULT` for MMIO, but a
+read-only `mmap(/dev/mem, PROT_READ, 0x48242000)` works (`l2read.c`).
+
+**Evidence.**  `docs/sessions/session-105.md`; traps 533–534; report 301;
+report 263 §4b; `tools/bench/membw.c`; `local/work/build105/{pl310.hex,
+l2read.c,pageinfo.txt,membw-qnx-ref.txt,membw-linux-r23.txt,
+membw-linux-r24-prefetch.txt,membw-linux-r25-prefetch5.txt}`.
+
+## 162. The hd3 rootfs image must be rebuilt from the recipe, not restored from a tar backup (operator, session 105)
+
+**Decision.**  Do not rely on an hd3 tar backup/restore.  The hd3 rootfs image
+must be rebuilt correctly from the recipe (pmaports device package + cheip
+packages/shell + module tree + any live deltas encoded in packages), then
+flashed at loader block `0x4915`.
+
+**Why.**  The session-105 restore via `restore-linux.signed` + base
+`rootfs-cheip5.img` + a streamed tar left the tree correct only after repairing
+what the unit's BusyBox 1.38 tar silently skipped: 435 symlinks (all at
+uncompressed archive offset ≥ 2,793,165,824 B) and 557/558 hardlinks, while all
+25,749 regular files/dirs verified.  The restored tree is verified and back to
+4.9 GB after removing the 2.4 GB restore tar, but the restore path is fragile
+and is not a repeatable image build.
+
+**Constraint.**  The rebuilt image must boot from hd3 unattended with only
+packaged content and match the intended package set (`df` and the file list).
+`tools/rebake_hd3.py` is a delta-on-old-base tool (session 71), not this
+rebuild.  The session-105 saved root (`local/work/build105/hd3-root-s105.tar.gz`)
+is for content comparison only.
+
+**Evidence.**  `docs/sessions/session-105.md` (hd3 restore section); trap 535;
+`docs/sessions/session-96.md` (rootfs-cheip5 build); ROADMAP `7a-hd3-image`.

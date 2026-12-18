@@ -3,6 +3,28 @@
 Archived from `docs/project/ROADMAP.md`.  The canonical roadmap keeps only the
 open items, the parked pointer and the rules.
 
+## 7a-mem — CLOSED (session 105)
+
+* **(7a-mem) memory throughput: the latency "gap" was a benchmark artifact; the
+  sequential-read A/B was the open question** (report 263 §4b, report 301,
+  sessions 103/104).  Linux (`tools/bench/membw.c`, 1008 MHz) read 0.16 GB/s
+  for every load form (0.5 with software prefetch), wrote ~2 GB/s, and had a
+  fair-shuffle dependent-load latency of ~280 ns at 64 MiB; the reference QNX
+  read 0.32–0.44 GB/s.  Session 104 showed the session-103 "47 ns" was QNX's
+  `RAND_MAX = 32767` shuffle bias (trap 532); EMIF/DDR registers are identical
+  (trap 531).
+
+**Closed by (session 105):** the sequential-read difference is the PL310
+`PREFETCH_CTRL` offset — the reference has `0x5` (6 lines ahead), Linux had
+`0x0` (next line).  The HLOS monitor service `0x113` leaves `0xF60=0` on this
+device; the reference writes it through the **PPA L2 POR service `0x23`**
+(`OMAP4_PPA_L2_POR_INDEX`).  Patch `0011` routes `L310_PREFETCH_CTRL` through
+`omap_secure_dispatcher(0x23, …)` and the DTS sets `arm,prefetch-offset = <5>`;
+r25 reads back `PREF=0x5` and the 64 MiB read arm moves 0.16 → 0.35–0.36 GB/s,
+matching QNX (0.35–0.44).  QNX page size is 4096 (TLB hypothesis dead);
+Cortex-A9 ACTLR was not captured and not needed.  Details:
+`docs/sessions/session-105.md`, DECISIONS §161, traps 533–535.
+
 ## Closed items 1–6
 
 ## 1. Force the complete QNX timing set as ONE experiment — **DONE, negative**

@@ -5,7 +5,11 @@ Open work only; closed and parked item history is archived in
 item states the evidence that would close it.  Completed *steps* are kept inline
 only where an open item's sequence needs them (item 7a), marked "Done (session N)".
 
-**Current focus: restore the system stack (session 94's `apk del` purged 215
+**Session-105 direction (operator):** rebuild the hd3 rootfs image from the
+recipe — do not rely on an hd3 tar backup (`7a-hd3-image`, DECISIONS §162).
+`7a-mem` is closed (session 105; history in `ROADMAP-CLOSED.md`).
+
+**Earlier focus: restore the system stack (session 94's `apk del` purged 215
 packages — `7a-restore`), then GPU rendering from the bottom up, and a clean,
 upstreamable port (session 95).**  Brief: `docs/sessions/session-95.md`.  The desktop UI is
 **done** — Cheip OS is the session and catacomb is gone (§146).  What is open is
@@ -577,23 +581,16 @@ command, the three states, the A/B),
 * **(7a-pkg) package the libdbm pitch fix as a `pvr-dbmfix` APK** — it is
   currently loose files in `/usr/local`; the source patch is deployed as
   `/usr/lib/libdbm.so.1.17.4948957` (`fb3b3350…`), so this is now packaging only.
-* **(7a-mem) memory throughput: the latency "gap" was a benchmark artifact; the
-   sequential-read A/B is the open question** (report 263 §4b, report 301,
-   sessions 103/104).  Linux (`tools/bench/membw.c`, 1008 MHz): sequential DRAM
-   reads **0.16 GB/s** for every load form, **~0.5 GB/s with software
-   prefetch**, writes **~2 GB/s**, fair-shuffle dependent-load latency
-   **~280 ns** at 64 MiB (L1 ~4 ns, L2 ~23–35 ns); 1/2/4 pinned threads
-   0.16/0.16/0.16 GB/s.  eMMC 8-bit High-Speed: **~30 MB/s**, **~870 random 4K
-   IOPS**.  **Session 104 showed the reference's session-103 "47 ns" is QNX's
-   `RAND_MAX = 32767` shuffle bias** (trap 532; the same biased chain on Linux:
-   50.8/53.9 ns at 4M/64M vs 210.7/285.5 uniform).  EMIF/DDR registers are
-   identical (trap 531).  The **remaining difference is sequential read
-   throughput** (reference 0.32–0.44 GB/s; eMMC 22.8–26.3 MB/s, 812–821 IOPS).
-   **Closes when** a single binary run on both OSes (or a reference boot reading
-   PL310 `PREFETCH_CTRL`/`POWER_CTRL` and A9 ACTLR) explains the read-arm
-   difference.  `/dev/mem` cannot read MMIO on r10 and the A9 PMU reads 0
-   (traps 525/526); **do not write PL310 registers directly** (session 104
-   wedged the unit).
+* **(7a-hd3-image) rebuild the hd3 rootfs image from the recipe** (operator,
+  session 105).  The restored root is verified and back to 4.9 GB after the
+  restore tar was removed, but it came from a tar restore whose BusyBox
+  extraction dropped 435 symlinks and 557/558 hardlinks until repaired (trap
+  535).  Do not rely on an hd3 tar backup; rebuild a flasher-restorable ext4
+  image from the pmaports device package, the cheip packages/shell (exp9 +
+  `shell.env` + helper + Waydroid state) and the modules (r13 tree + r14
+  `twl4030-pwrbutton.ko`), flash at loader block `0x4915`, and verify
+  unattended boot.  **Closes when** the rebuilt image boots from hd3
+  unattended with only packaged content and `df` matches the package set.
 
 **Closes when:** the unit boots a real rootfs from hd3 unattended, and a trivial
 EGL/GLES 2.0 program runs on SGX540 — **both met since session 55/56** on the

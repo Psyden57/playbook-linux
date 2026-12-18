@@ -1,15 +1,15 @@
 # Session numbering
 
-The project spans **104 sessions** so far (and continues).  Two numbering schemes are in use and they
+The project spans **105 sessions** so far (and continues).  Two numbering schemes are in use and they
 must not be confused:
 
 > **Scope.**  These sessions are *this* project: a native, CRC-path boot of
 > a clean mainline kernel.  The pre-Linux sessions are boot-chain research, not a
 > separate OS project.
 
-* **Absolute** (`session-01` … `session-104`, with **73–88 archived**) — chronological, used by the note
+* **Absolute** (`session-01` … `session-105`, with **73–88 archived**) — chronological, used by the note
   files in this directory.  This is the scheme the backfill uses.
-* **Linux-era** ("session 1…98") — used inside the reports and handoffs, because
+* **Linux-era** ("session 1…99") — used inside the reports and handoffs, because
   numbering only began when the CRC boot path was confirmed and the Linux work
   started.  **Linux session N = absolute session N + 6.**
 
@@ -80,6 +80,8 @@ So:
 | **68** | **62** | **The Wayland-client GPU wall identified and broken: catacomb now serves a PRIME-only `wl_drm`** (report 269).  Mesa 21.3.9's Wayland EGL platform gets its DRM fd only from `wl_drm` (`platform_wayland.c:1567`); without it `eglInitialize()` silently retries with `ForceSoftware = TRUE` and loads `swrast_dri`, so `MESA_LOADER_DRIVER_OVERRIDE=pvr` is never read.  catacomb (Smithay) advertised none; **stock phoc proved the wlroots path** (SGX renderer, then `GL_EXT_unpack_subimage` — exactly pvrports' patch), and **pvrports' phoc** served `wl_drm` and gave a client `PowerVR SGX 540`.  Phosh was rejected (too heavy for 1 GB), so the fix went into catacomb: a PRIME-only `wl_drm` global (`wl-drm-prime.patch`, `catacomb-1.5.0-r10002`) reusing Smithay's dmabuf import.  Validated: `global(32, "wl_drm", 2)`; `epitaph`/`tabula`/`catacomb` map `pvr_dri`, `epitaph` logs `PowerVR SGX 540`; no import/render errors.  The fix is on the live root — the hd3 rebake must include it.  No region-0/patch/flash change.  Trap 345 fixed; DECISIONS §101. |
 | **67** | **61** | **The mailbox fault fixed; the second core was doing no userspace work; the GPU session planned** (reports 265–268).  First, `twl6030_usb_probe()` registered `&twl->comparator` in the `omap-usb2` PHY **before** `twl6030_usb_ldo_init()`, and that function returned `-ENODEV` for every `regulator_get("usb")` error — so a deferred `vusb` failed the probe permanently, devres freed the `devm_kzalloc`'d `twl`, and `phy->comparator` dangled (report 264's `kmalloc-192` devm object whose first word was a `kmalloc-1k` heap pointer).  Fix: propagate `PTR_ERR()`, clear the comparator with a `devm_add_action_or_reset()` action, `usb_put_phy()`; remove the winchester early return and run the stock call.  Image `0x3547D613` (`#109 SMP`, `panic=0`): 3/3 clean dual-core boots.  Then: **PID 1 was affinity-masked to `{0}`**, so every userspace process inherited it and `nproc` read 1 with `online=0-1` (only kernel threads had `0-1`) — the reason report 263 §4b's "two cores in parallel" scaled flat.  hd3's `/etc/inittab` gains `::sysinit:/usr/sbin/taskset -p 3 1` (verified 2 boots with it, 3 without: `nproc` 2, load balanced); a kernel-side fix is owed.  `cpufreq-dt` is bound and scales (the "no cpufreq policy" note was stale); no CPU supply, and the `OUT OF RANGE` lines are VC init clamped to 1.35 V.  Then: **SSH was not broken on the unit — the host's WireGuard VPN** blackholed `169.254.0.1` (`ip rule` 32765 → table 51820 `default dev utun420`), proven by `tcpdump` seeing zero packets while raw `arping` replied; VPN off → 0.5 ms ping and `PB_LINK=usb tools/pbssh.sh` works; `ufw` also needed an interface rule.  `epitaph` on hd3 was the broken `r0`, fixed by installing `1.4.0-r10005`.  **The SGX works through libEGL's GBM/DRM platform** (12 window configs, `PowerVR SGX 540`, dmabuf export), while a Wayland client gets `swrast`/`softpipe` even with `MESA_LOADER_DRIVER_OVERRIDE=pvr`; why is session 68's first measurement (report 268).  Patch 67 files / 9 136 lines (`d19adff8…`).  Traps 339–344; DECISIONS §98–§100. |
 | **66** | **60** | **The MUSB mailbox fault's bad indirect transfer is identified** (report 264).  Sessions 63–65 brought up dual-core at 1008 MHz (fast chainloader, ARMv7, 6/6 boots + 376 s soak), found the wedge is the gadget bind (reports 258–262), showed the mutex is not the fix (263), and put the Nura root back on hd3.  Session 66 ran the `PBMBX` marker experiment with `panic=0`: valid entry pointers (`otg->set_vbus = 0xc0729b94` = `omap_usb_set_vbus` text) then an Oops at `PC = 0xc2c05800` (slab) — the fault is `omap_usb_set_vbus()`'s tail call `phy->comparator->set_vbus`, a stale TWL6030 `phy_companion` (trap 338).  Next: audit the comparator lifetime, not more markers; the device-mode-only workaround stays.  Region 0 restored to `0xC9FEE2D1`; patch unchanged (65 files / 9 110 lines, `6f9bef24…`).  DECISIONS §97; capture `musb-mailbox-fault-2026-11-19.txt`. |
+
+| **105** | **99** | **The sequential-read gap is the PL310 `PREFETCH_CTRL` offset (0 vs 5), fixed via the PPA 0x23 service; 7a-mem closed.** Details: `docs/sessions/session-105.md`. |
 
 ## Anchors (evidence for the mapping)
 

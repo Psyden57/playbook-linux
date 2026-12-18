@@ -356,6 +356,21 @@ static double thread_agg(int nthreads, uint32_t *a, size_t bytes)
 
 /* -------------------------------------------------------------- pointer chase */
 
+/* Explicit 32-bit xorshift: the permutation must not depend on libc's rand()
+ * (QNX's RAND_MAX is 32767, which biased the shuffle; trap 532). */
+static uint32_t g_rng;
+static uint32_t chase_fp;
+
+static uint32_t rnd32(void)
+{
+	uint32_t x = g_rng;
+	x ^= x << 13;
+	x ^= x >> 17;
+	x ^= x << 5;
+	g_rng = x;
+	return x;
+}
+
 static uint32_t *make_chase(size_t n)
 {
 	uint32_t *p = malloc(n * sizeof(uint32_t));
@@ -363,10 +378,13 @@ static uint32_t *make_chase(size_t n)
 	size_t i;
 	if (!p || !idx) { free(p); free(idx); return NULL; }
 	for (i = 0; i < n; i++) idx[i] = i;
+	g_rng = 0x1234567u;
 	for (i = n - 1; i > 0; i--) { /* shuffle the visit order */
-		size_t j = (size_t)rand() % (i + 1);
+		size_t j = (uint64_t)rnd32() * (i + 1) >> 32;
 		uint32_t t = idx[i]; idx[i] = idx[j]; idx[j] = t;
 	}
+	chase_fp = 0x811c9dc5u;
+	for (i = 0; i < n; i++) chase_fp = (chase_fp ^ idx[i]) * 16777619u;
 	/* idx is the visit order; link each node to the next, last back to first */
 	for (i = 0; i + 1 < n; i++) p[idx[i]] = idx[i + 1];
 	p[idx[n - 1]] = idx[0];
@@ -545,12 +563,13 @@ int main(void)
 	{
 		static const size_t csizes[] = { 8 << 10, 32 << 10, 128 << 10, 256 << 10, 512 << 10, 1 << 20, 4 << 20, 64 << 20 };
 		size_t ci;
+		printf("chase shuffle: xorshift32 seed 0x1234567\n");
 		for (ci = 0; ci < sizeof csizes / sizeof csizes[0]; ci++) {
 			size_t n = csizes[ci] / 4;
 			uint32_t *p = make_chase(n);
 			if (!p) continue;
 			size_t steps = (csizes[ci] <= (1 << 20)) ? (8u << 20) : (2u << 20);
-			printf("chase %6luK: %6.1f ns/access\n", (unsigned long)(csizes[ci] / 1024), chase_ns(p, n, steps));
+			printf("chase %6luK: %6.1f ns/access (fp %08x)\n", (unsigned long)(csizes[ci] / 1024), chase_ns(p, n, steps), chase_fp);
 			free(p);
 		}
 	}

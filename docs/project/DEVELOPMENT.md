@@ -279,7 +279,7 @@ cp kernel/winchester-7.3.3.config $P/config-winchester.armv7
 sha512sum $P/config-winchester.armv7 $P/initramfs-root.tar.xz
 #    pkgrel also sets the version string: KBUILD_BUILD_VERSION=pkgrel+1
 # 3. build (pkexec is passwordless on this host)
-pkexec local/work/build96/run-build-linux.sh     # ~30 min full, ~5 min cached
+pkexec local/work/build105/run-build-linux.sh   # current runner (buildNN moves per session); ~30 min full, ~5 min cached
 #    -> local/work/nura/work/packages/edge/armv7/linux-blackberry-playbook-7.3.3-rN.apk
 ```
 

@@ -1,0 +1,18 @@
+--- a/arch/arm/mach-omap2/omap4-common.c
++++ b/arch/arm/mach-omap2/omap4-common.c
+@@ -243,8 +243,13 @@
+ 		break;
+ 
+ 	case L310_PREFETCH_CTRL:
+-		smc_op = OMAP4_MON_L2X0_PREFETCH_INDEX;
+-		break;
++		/*
++		 * The reference (QNX) writes PREFETCH_CTRL through the PPA L2
++		 * POR service 0x23 (sleep44xx.S HS path); the HLOS 0x113 call
++		 * leaves 0xF60 unchanged on this device.
++		 */
++		omap_secure_dispatcher(OMAP4_PPA_L2_POR_INDEX, 4, 1, val, 0, 0, 0);
++		return;
+ 
+ 	case L310_POWER_CTRL:
+ 		pr_info_once("OMAP L2C310: ROM does not support power control setting\n");

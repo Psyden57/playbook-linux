@@ -6252,7 +6252,10 @@ report 121 §3/§11/§12.
            address (0x80000000) reads.  Use kernel code / a debugfs or sysfs
            path for PRCM/EMIF/DMM registers; do not expect a userspace devmem
            poke to work.  (`/proc/vmallocinfo` shows the kernel has 0x4e000000
-           mapped.)  (Session 102; report 301 §4.)
+           mapped.)  **Session 105: `pread` still returns `EFAULT`, but a
+           read-only `mmap(/dev/mem, PROT_READ, 0x48242000)` works and reads
+           the PL310 registers (`local/work/build105/l2read.c`).**  (Session
+           102; report 301 §4; session 105.)
 
 526. **The Cortex-A9 PMU is exposed by the kernel but unusable from
            userspace in this build.**  `perf_event_open` with the raw A9 type
@@ -6321,6 +6324,12 @@ report 121 §3/§11/§12.
            `rand()` shuffle artifact (trap 532); the Linux hardware latency
            registers were already `0x000`/`0x111`, the DTS values never
            applied (duplicate L2 node), and the TLB was not the cause.
+           **Session-105 correction (resolved):** the read arm is the PL310
+           `PREFETCH_CTRL` offset (reference `0x5` vs Linux `0x0`), set on
+           Linux through the PPA L2 POR service `0x23` (patch `0011` + DTS
+           `arm,prefetch-offset = <5>`); Linux now reads 0.35–0.36 GB/s,
+           matching QNX.  QNX's page size is 4096.  (Trap 533; DECISIONS
+           §161.)
 
 532. **QNX's `RAND_MAX = 32767` biases `membw.c`'s Fisher-Yates shuffle; the
            reference's ~47 ns DRAM latency was that bias, not faster memory.**
@@ -6330,7 +6339,48 @@ report 121 §3/§11/§12.
            **53.9 ns**, versus uniform **210.7 / 285.5 ns**
            (`tools/bench/chasebias.c`).  An L2 simulation gives 87.5 % hits for
            the biased 4 MiB walk vs 21.8 % uniform.  Use an explicit 32-bit
-           PRNG for any cross-OS shuffle A/B.  (Session 104.)
+           PRNG for any cross-OS shuffle A/B.  **Session 105:** `membw.c`
+           now uses the explicit xorshift32 (seed `0x1234567`) and prints the
+           chain fingerprint; the fixed A/B ran on both OSes (identical
+           fingerprints), and the read-gap closure is trap 533.  (Session
+           104; session 105.)
+
+533. **The OMAP4 HLOS monitor service `0x113` leaves the PL310
+           `PREFETCH_CTRL` at 0; the reference writes it through the PPA L2
+           POR service `0x23`.**  On this ES2.2 (HS) device
+           `omap4_l2c310_write_sec()` → `omap_smc1(0x113, val)` makes no
+           change to `0xF60` (r24: `PREF 0`; session 104 also observed this).
+           The QNX `startup-playbook` loads `0xF60`, clears bits [4:0] and
+           ORs 5, then calls `OMAP4_PPA_L2_POR_INDEX` (`0x23`) with a
+           parameter block `{1, value}` — the HS-resume shape in
+           `sleep44xx.S`.  Patch `0011-l2-prefetch-ppa.patch` routes
+           `L310_PREFETCH_CTRL` through
+           `omap_secure_dispatcher(0x23, 4, 1, val, 0, 0, 0)`; with `&L2`
+           `arm,prefetch-offset = <5>` r25 reads `PREFETCH_CTRL = 0x5` and
+           the 64 MiB sequential read goes 0.16 → 0.35–0.36 GB/s.  Never write
+           the PL310 directly from non-secure Linux (session 104 wedged the
+           unit).  (Session 105; DECISIONS §161;
+           `local/work/build105/pl310.hex`.)
+
+534. **The kernel log ring is 64 KiB (`CONFIG_LOG_BUF_SHIFT=16`), so a noisy
+           boot drops early boot lines including the L2C-310 messages.**  On a
+           noisy boot (gadget/wlcore) `dmesg` starts after ~0.06 s and the
+           `L2C-310 D prefetch enabled, offset N lines` line is gone; on a
+           clean r25 boot it is present.  Read registers directly with
+           `mmap(/dev/mem, PROT_READ, 0x48242000)` (`l2read.c`) rather than
+           relying on the boot log.  (Session 105.)
+
+535. **Extracting the hd3 tar save with the unit's BusyBox 1.38 tar silently
+           drops symlinks and hardlinks.**  Extracting
+           `hd3-root-s105.tar.gz` (5.23 GB uncompressed, old-GNU magic, 2,317
+           `LongLink` headers) with `tar -xzf -C /` produced every regular file
+           and directory (25,749/25,749 verified) but left 435 of 1,541
+           symlinks and 557/558 hardlinks uncreated.  All skipped symlinks had
+           uncompressed archive offsets ≥ 2,793,165,824 B; small test archives
+           from the same stream behaved normally.  Recreating the links from
+           the archive's own link table fixed it (verified 1541 symlinks, 558
+           hardlinks).  Do not rely on an hd3 tar restore; rebuild the rootfs
+           image (DECISIONS §162, ROADMAP `7a-hd3-image`).  (Session 105.)
 
 ## 3. Corrections to older reports
 These corrections are preserved deliberately.

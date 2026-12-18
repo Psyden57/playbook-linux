@@ -1,64 +1,69 @@
 # Current state
 
-## Current state — 2026-12-17 (session 104 close: buttons in the DTS, SGX 307.2 MHz, BMA150 IIO, and the DRAM "latency anomaly" disproved as a QNX `rand()` benchmark artifact)
+## Current state — 2026-12-18 (session 105 close: the sequential-read gap is the PL310 `PREFETCH_CTRL` offset, fixed via the PPA 0x23 service; 7a-mem closed)
 
-**The memory "latency anomaly" is a benchmark artifact (session 104).**  QNX's
-`stdlib.h` defines `RAND_MAX = 32767`, so `membw.c`'s Fisher-Yates shuffle is
-biased for `i > 32767`; on Linux (`RAND_MAX` 2^31-1) it is uniform.  The same
-chain builder run on Linux with the QNX-style bias measures **50.8 ns at 4 MiB
-and 53.9 ns at 64 MiB** versus **210.7 / 285.5 ns** uniform
-(`tools/bench/chasebias.c`) — the reference's 47.2 ns reproduces on Linux
-hardware, so session 103's latency conclusion is withdrawn.  EMIF/DDR/L3
-register equality still stands.
+**The memory question is closed (session 105).**  The sequential-read A/B with
+an explicit xorshift32 shuffle (`tools/bench/membw.c`) ran the same source/flags
+on both OSes: the reference QNX (4 KiB pages) reads 0.35–0.44 GB/s with
+`PREFETCH_CTRL` **`0x5`**, while Linux read 0.16 GB/s with `PREFETCH_CTRL`
+**`0x0`**.  The HLOS monitor service `0x113` leaves `0xF60` unchanged on this
+device; the reference writes it through the **PPA L2 POR service `0x23`**
+(`OMAP4_PPA_L2_POR_INDEX`, `{1, value}` params).  Patch `0011` routes
+`L310_PREFETCH_CTRL` through `omap_secure_dispatcher(0x23, …)` and `&L2` sets
+`arm,prefetch-offset = <5>`.  r25 reads back `PREF=0x5`, and `membw` 64 MiB
+reads **0.35–0.36 GB/s** (was 0.16), matching the reference; fair-shuffle
+latency ~272 ns at 64 MiB on Linux vs ~221 ns QNX (same class; the 47 ns was
+the session-104 shuffle artifact).  Cortex-A9 ACTLR was not captured on the
+reference and is not needed to explain the read arm.
 
-**Hardware buttons are implemented and verified (session 104).**  `gpio-keys`
-on GPIO1_20/21/22 (active-low; `KEY_VOLUMEDOWN`, `KEY_PLAYPAUSE`,
-`KEY_VOLUMEUP`) and `ti,twl6030-pwrbutton` under `&twl`.  Operator press tests
-captured all four `KEY_*` events.  The mainline TWL6030 power-key polarity was
-inverted (the status bit is active-low), leaving `KEY_POWER` stuck down and
-making volume-down act as a chord (screenshot); fixed in patch `0003`.
+**Hardware buttons, SGX 307.2 MHz, BMA150 IIO** (session 104) are unchanged:
+`gpio-keys` event1 (`KEY_VOLUMEDOWN/PLAYPAUSE/VOLUMEUP`), `twl4030_pwrbutton`
+event2 (`KEY_POWER`, polarity fix in patch `0003`); `dpll_per_ck` 768 MHz,
+`sgx_clk_mux` 307.2 MHz; `bma180` IIO at `3-0038`, HMC5883L `-x,-y,z`.
 
-**SGX now runs at 307.2 MHz (session 104).**  A board quirk sets DPLL_PER
-768 MHz with M5=16 (DSS 96), M2=8 (func_96m 96) and M7=5 (SGX 307.2); the panel
-stayed up.  `pvr-gles-bench` stays noisy (best ~0.092–0.10 ms/path vs 0.115 at
-192 MHz); the per-draw wall remains.
+**hd3 was restored from the session-105 save, with a caveat.**  After the
+oracle boot `restore-linux.signed` put back the r10 image and the base
+`rootfs-cheip5.img`; the saved root was streamed back over raw TCP and extracted
+with the unit's BusyBox tar.  Regular files/dirs verified 25,749/25,749, but
+BusyBox tar dropped 435 symlinks and 557/558 hardlinks (all skipped symlinks at
+archive offset ≥ 2,793,165,824 B); both link sets were recreated from the
+archive's link table and verified (1541 symlinks, 558 hardlinks).  The restore
+tar itself raised the count to 7.2 GB; deleting it (and the temporary scripts)
+left the root at **4.9 GB**, matching session 104.
+**Operator direction: do not rely on an hd3 backup; rebuild the hd3 rootfs
+image correctly instead** (ROADMAP `7a-hd3-image`, DECISIONS §162).
 
-**BMA150 is an IIO device now (session 104).**  `CONFIG_BMA180=m`
-(`CONFIG_INPUT_BMA150` off) binds at `3-0038`, exposing
-`in_accel_{x,y,z}_raw` for Cheip's auto-rotate, with fixed always-on supplies.
-HMC5883L carries the reference's `-x,-y,z` mount matrix, MPU3050 identity.
-
-**No media/rootfs change was made beyond the kernel image and modules.**
-region 1 is unchanged; hd3 modules are the r13 tree plus r14's
-`twl4030-pwrbutton.ko`.
-
-**Bench at the session-104 close — measured from media/unit this session.**
+**Bench at the session-105 close — measured from media/unit this session.**
 
 | item | value |
 |---|---|
-| OS | **Linux `7.3.3 #24-winchester SMP`**, clean `ui=cheip`; shell Skia `exp9` (`d041e4cc…`) on `linuxkms-skia-opengl` (GPU) |
-| region 0 | crc **`0x655B2CCA`** (r23 image `0xA33BF0` B; media trailer `ca 2c 5b 65`; sha256 `730785cbcdd9af9a446e3f98700597ac9257a70b3d150fdce41b6f62cf7f3606`) |
+| OS | **Linux `7.3.3 #26-winchester SMP`** (r25), clean `ui=cheip`; shell Skia `exp9` (`d041e4cc…`) on `linuxkms-skia-opengl` (GPU) |
+| region 0 | crc **`0x80009960`** (r25 image `0xA34914` B; media trailer `60 99 00 80`; sha256 `f0531002fa7c1c135fbb85e1768e7a9b0ec6c18c296db4268824a1a61b6b5ded`) |
 | region 1 | sha256 **`3662f2623d71e2b15ea6a86a5918c0f0403d98370e4bb7d7590a38461e97b462`** (unchanged) |
-| hd3 | `cheip5`; modules = r13 tree + r14 `twl4030-pwrbutton.ko`; backup `/root/modules-7.3.3-r12.bak` |
-| `BOOTCTR_FCTRY` | **`0x21`** at the last boot (`/init` tops up below `0x1e`) |
-| `wlan0` | connected `192.168.0.232/24` |
+| hd3 | restored session-105 `cheip5` content (files/dirs/links verified); 4.9 GB used; modules = r13 tree + r14 `twl4030-pwrbutton.ko`; only `/root/membw-linux` added as a bench file |
+| `BOOTCTR_FCTRY` | **`0x2f`** at the last boot (`/init` tops up below `0x1e`) |
+| `wlan0` | up, `-33 dBm` (network at `192.168.0.232/24` in earlier state) |
 | net | **SSH `172.16.42.1`**, gadget `1d6b:0104`; ACM `/dev/ttyACM0` |
-| panel / touch | panel connected; `PlayBook Munin Touch` = `event0` |
-| battery | Full, 100 %, 3.92 V at the close |
+| panel / touch | panel connected; `cheip-shell` running; input `event0`–`event2` |
+| battery | `bq27541-0` Full, 100 %, 4.017 V; `isl9519` + `twl6030_usb` Charging/online (4.56 V) |
 | SGX/DRM | `dpll_per_ck` 768, `sgx_clk_mux` **307.2 MHz**; `pvrsrvkm` 1.17@4948957 |
-| memory | `ddrphy_ck` 400, L3 200; 4 MiB chase ~201 ns kernel / ~203 ns user (fair shuffle); no thread scaling |
+| memory | `ddrphy_ck` 400, L3 200; PL310 `PREFETCH_CTRL` **`0x5`** (PPA 0x23 path); 64 MiB read **0.35 GB/s** (was 0.16), PLD sweep 0.45–0.48; chase ~272 ns (64 MiB, fair shuffle) |
 | storage | eMMC 8-bit HS 52 MHz: ~30 MB/s sequential, ~870 random 4K IOPS |
-| buttons | `gpio-keys` event1 (`KEY_VOLUMEDOWN/PLAYPAUSE/VOLUMEUP`), `twl4030_pwrbutton` event2 (`KEY_POWER`) |
+| buttons | `gpio-keys` event1, `twl4030_pwrbutton` event2 |
 | sensors | `bma150` IIO (`-45, 1, 233`, scale 0.002452), `mpu3050`, `hmc5883l` (`-x,-y,z`), `cm3217` |
 
-**No restore is needed.**  The unit is on the r23 Linux image and boots.
-Fallbacks (gitignored): `local/work/build104/r23/kernel.img` (`0x655B2CCA`,
-current), r21 `0x3C311F04`, r20 `0xF0BC74AF`, r19 `0x214AE209`, r18
-`0x609A85B8`, r16 `0x90D7E705`, r15 `0x31ED58E4`, r14 `0x3D374560`, r13
-`0x6FCB616C`, r12 `0x35930518`, r11 `0xE7BCDFF2`, and `kernel-r10-prev.img`
-(`0x25A28CD3`).
+**No restore is needed.**  The unit is on the r25 Linux image and boots; raw
+evidence and built binaries live in `local/work/build105/`.  The running r25
+image predates the wrap-up canonical `0001` DTS-comment sync (comment-only; the
+DTB/kernel are unchanged, and `0011` is byte-identical to the built one).
+Fallbacks (gitignored): `local/work/build105/r25/kernel.img` (`0x80009960`,
+current), `local/work/build105/r24/kernel.img` (`0x3B21D3EA`), and the
+session-104 images in `local/work/build104/r23/kernel.img` (`0x655B2CCA`),
+r21 `0x3C311F04`, r20 `0xF0BC74AF`, r19 `0x214AE209`, r18 `0x609A85B8`, r16
+`0x90D7E705`, r15 `0x31ED58E4`, r14 `0x3D374560`, r13 `0x6FCB616C`, r12
+`0x35930518`, r11 `0xE7BCDFF2`, and `kernel-r10-prev.img` (`0x25A28CD3`).
 
-**Next step:** see `HANDOFF.md` §3.  The one open memory experiment is the
-sequential-read A/B (QNX 0.32–0.44 GB/s vs Linux 0.16 GB/s without PLD, 0.52
-with), which needs a reference boot to read PL310 `PREFETCH_CTRL`/`POWER_CTRL`
-and Cortex-A9 ACTLR, or one binary run on both OSes.
+**Next step:** see `HANDOFF.md` §3.  The operator direction for the next
+session is to **rebuild the hd3 rootfs image properly** (not restore from a
+backup; DECISIONS §162) and continue the open roadmap items (GPU/UI, browser,
+packaging, sensors/peripherals).
