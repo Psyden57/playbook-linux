@@ -43,7 +43,7 @@ image correctly instead** (ROADMAP `7a-hd3-image`, DECISIONS §162).
 | hd3 | restored session-105 `cheip5` content (files/dirs/links verified); 4.9 GB used; modules = r13 tree + r14 `twl4030-pwrbutton.ko`; only `/root/membw-linux` added as a bench file |
 | `BOOTCTR_FCTRY` | **`0x2f`** at the last boot (`/init` tops up below `0x1e`) |
 | `wlan0` | up, `-33 dBm` (network at `192.168.0.232/24` in earlier state) |
-| net | **SSH `172.16.42.1`**, gadget `1d6b:0104`; ACM `/dev/ttyACM0` |
+| net | **SSH `169.254.0.1`** (the `tools/pbssh.sh` address; dropbear on the live NCM `usb1`), host `169.254.0.2/16` + `172.16.42.2/24` on `enp8s0f3u1i2`; Cheip's own USB link is `172.16.42.1/24`; gadget `1d6b:0104`; ACM `/dev/ttyACM0` |
 | panel / touch | panel connected; `cheip-shell` running; input `event0`–`event2` |
 | battery | `bq27541-0` Full, 100 %, 4.017 V; `isl9519` + `twl6030_usb` Charging/online (4.56 V) |
 | SGX/DRM | `dpll_per_ck` 768, `sgx_clk_mux` **307.2 MHz**; `pvrsrvkm` 1.17@4948957 |

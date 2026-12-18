@@ -46,7 +46,7 @@ session-105 close.  See `docs/sessions/NUMBERING.md`.
 | hd3 | restored session-105 `cheip5` content (all 25,749 files/dirs + 1541 symlinks + 558 hardlinks verified); **4.9 GB used**; modules = r13 tree + r14 `twl4030-pwrbutton.ko`; only `/root/membw-linux` added as a bench file |
 | `BOOTCTR_FCTRY` | **`0x2f`** at the last boot (`/init` tops up below `0x1e`) |
 | `wlan0` | up, `192.168.0.232/24`, `-33 dBm` |
-| net / console | **SSH `172.16.42.1`** (host `172.16.42.2/24` on `enp8s0f3u1i2`), gadget `1d6b:0104`; ACM `/dev/ttyACM0` |
+| net / console | **SSH `169.254.0.1`** (`tools/pbssh.sh`; dropbear on the live NCM `usb1`), host `169.254.0.2/16` + `172.16.42.2/24` on `enp8s0f3u1i2`; Cheip's own USB link is `172.16.42.1/24`; gadget `1d6b:0104`; ACM `/dev/ttyACM0` |
 | panel / touch | panel connected; `cheip-shell` running; input `event0`–`event2` |
 | battery | `bq27541-0` Full, 100 %, 4.017 V; `isl9519` + `twl6030_usb` Charging/online (4.56 V) |
 | SGX/DRM | `dpll_per_ck` 768, `sgx_clk_mux` **307.2 MHz**; `pvrsrvkm` 1.17@4948957 |
@@ -94,6 +94,17 @@ current), `local/work/build105/r24/kernel.img` (`0x3B21D3EA`), and
   hardlinks uncreated while extracting all regular files/dirs; recreate from
   the archive's link table and verify links.  The 2.4 GB restore tar raised
   `df` to 7.2 GB; deleting it left 4.9 GB, matching session 104.
+* **Bench SSH is `169.254.0.1`, not `172.16.42.1`.**  Cheip's `cheip-usb`
+  binds its own NCM gadget (`usb1`) and unbinds the initramfs RNDIS gadget
+  (`usb0`), so dropbear bound by `pb-ssh.start` to `169.254.0.1` on `usb0`
+  becomes unreachable; `172.16.42.1` is Cheip's own link.  The live root has
+  `/usr/libexec/cheip/cheip-usb` patched to move `169.254.0.1/16` to the NCM
+  interface (both normal and `files` rebind paths), verified across a reboot
+  with `tools/pbssh.sh`.  A browser-driven OOM can also kill dropbear
+  (`Out of memory: Killed process ... dropbear`); restart it from the ACM
+  console or reboot.  Original script saved at
+  `local/work/build105/cheip-usb.orig`; re-apply the delta if the Cheip
+  package is upgraded or the image rebuilt (trap 536).
 
 ## 3. Next job — rebuild the hd3 rootfs image properly (operator direction)
 

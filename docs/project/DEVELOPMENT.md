@@ -55,8 +55,9 @@ path.
 
 **First, the link: our Linux image serves ssh over USB.**  Since session 48 the
 gadget carries an RNDIS function, so with the unit on **our** image there is a
-host net interface, `usb0` is `169.254.0.1/16` on the unit, and dropbear
-listens there:
+host net interface, the unit has `169.254.0.1/16` (on the initramfs RNDIS
+`usb0`, or on the live NCM `usb1` when Cheip OS's own `cheip-usb` gadget is
+bound), and dropbear listens there:
 
 ```bash
 tools/pbssh.sh 'uname -a'          # auto-detects: usb when qconn is not answering

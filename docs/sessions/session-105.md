@@ -142,6 +142,22 @@ reliable register readback.
 The temporary restore tar and test scripts were removed from the unit; only
 `/root/membw-linux` remains.  Raw evidence lives in `local/work/build105/`.
 
+**SSH address follow-up (post-wrap, same session).**  The operator rebooted the
+host and unit and found `tools/pbssh.sh` failing.  Cause: Cheip's `cheip-usb`
+service binds its own NCM gadget (`usb1`) and **unbinds the initramfs RNDIS
+gadget** (`g1`, `usb0`); `pb-ssh.start` had put `169.254.0.1/16` and dropbear on
+`usb0`, which is then `NO-CARRIER`.  `172.16.42.1` is Cheip's own USB link
+(`ncm.cheip`, DHCP to the PC), not the project's bench address.  Fix: move
+`169.254.0.1/16` from `usb0` to the live NCM interface (`usb1`) and keep
+dropbear bound to it; patched `/usr/libexec/cheip/cheip-usb` (backup
+`local/work/build105/cheip-usb.orig`) to do this in both its normal and `files`
+rebind paths.  Verified after a full unit reboot:
+`tools/pbssh.sh` connects to `169.254.0.1`, and `usb1` carries both
+`172.16.42.1/24` and `169.254.0.1/16`.  Separately, the browser's memory
+pressure had OOM-killed dropbear (`Out of memory: Killed process ... dropbear`);
+a dead SSH can also be that, not the address.  The host interface is
+`enp8s0f3u1i2` with `169.254.0.2/16` + `172.16.42.2/24`.
+
 ## Inferred (reasoning from evidence, not directly measured)
 
 * **The sequential-read question is closed**: the PL310 `PREFETCH_CTRL` offset

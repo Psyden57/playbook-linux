@@ -6382,6 +6382,21 @@ report 121 §3/§11/§12.
            hardlinks).  Do not rely on an hd3 tar restore; rebuild the rootfs
            image (DECISIONS §162, ROADMAP `7a-hd3-image`).  (Session 105.)
 
+536. **Bench SSH is `169.254.0.1`, but Cheip's USB gadget replaces the
+           initramfs RNDIS gadget.**  `cheip-usb` binds a composite NCM gadget
+           (`ncm.cheip` = `usb1`, configured `172.16.42.1/24` with a DHCP
+           server for the PC) and unbinds the initramfs `g1` gadget
+           (`rndis.usb0` = `usb0`, `169.254.0.1`).  `pb-ssh.start` starts
+           dropbear bound to `169.254.0.1` on `usb0`, so after the switch
+           `tools/pbssh.sh` (default `169.254.0.1`) has no route: `172.16.42.1`
+           is Cheip's link, not the bench address.  Fix on the live root (and
+           needed in any rebuilt image): move `169.254.0.1/16` from `usb0` to
+           the live NCM interface and keep dropbear bound there; the session-105
+           root has `/usr/libexec/cheip/cheip-usb` patched in both its normal
+           and `files` rebind paths.  Verified across a reboot.  An OOM kill of
+           dropbear (browser) also looks like this.  (Session 105; original
+           script in `local/work/build105/cheip-usb.orig`.)
+
 ## 3. Corrections to older reports
 These corrections are preserved deliberately.
 
